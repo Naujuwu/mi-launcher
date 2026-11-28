@@ -15,10 +15,14 @@ import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
+import android.os.CancellationSignal
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.animation.DecelerateInterpolator
+import android.widget.Toast
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -30,6 +34,11 @@ internal const val LIB_SEARCH = 3
 
 // Clave especial: lista con todas las apps
 internal const val LIB_ALL = "@all"
+
+// Categorías especiales
+internal const val LIB_RECENT = "Recientes"
+internal const val LIB_NEW = "Recently Added"
+internal const val LIB_HIDDEN = "Hidden"
 
 private val LIB_ORDER = listOf(
     "Social",
@@ -107,6 +116,17 @@ internal class LibraryState(density: Float) {
     val hits = ArrayList<LibHit>()
     val catCache = HashMap<String, String>()
     val tmp = Rect()
+
+    // Hidden: apps ocultas, se ven solo tras desbloquear con biometría
+    val hidden = HashSet<String>()
+    var hiddenLoaded = false
+    var hiddenUnlocked = false
+
+    val installCache = HashMap<String, Long>()
+
+    val placeholder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x38FFFFFF
+    }
 
     // Desvanecido con blur progresivo arriba (estilo iOS)
     var node: RenderNode? = null
@@ -186,17 +206,141 @@ internal fun HomeView.libProgress(): Float {
 
 internal fun HomeView.libReset() {
     lib.fling?.cancel()
+    lib.hiddenUnlocked = false
     lib.open = null
     lib.scroll = 0f
     lib.savedScroll = 0f
 }
 
 internal fun HomeView.libOpenGroup(key: String) {
+    if (key == LIB_HIDDEN && !lib.hiddenUnlocked) {
+        libAuthenticate {
+            lib.hiddenUnlocked = true
+            libShowGroup(key)
+        }
+
+        return
+    }
+
+    libShowGroup(key)
+}
+
+private fun HomeView.libShowGroup(key: String) {
     lib.fling?.cancel()
     lib.savedScroll = lib.scroll
     lib.open = key
     lib.scroll = 0f
     invalidate()
+}
+
+// Vuelve a bloquear Hidden (por ejemplo al abrir una app)
+internal fun HomeView.libLockHidden() {
+    if (!lib.hiddenUnlocked) return
+
+    lib.hiddenUnlocked = false
+
+    if (lib.open == LIB_HIDDEN) {
+        lib.open = null
+        lib.scroll = lib.savedScroll
+    }
+
+    invalidate()
+}
+
+internal fun HomeView.libAuthenticate(onSuccess: () -> Unit) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+        Toast.makeText(
+            act,
+            "Hidden requiere Android 9 o superior",
+            Toast.LENGTH_SHORT
+        ).show()
+
+        return
+    }
+
+    val executor = act.mainExecutor
+
+    val builder = BiometricPrompt.Builder(act)
+        .setTitle("Hidden")
+        .setSubtitle("Desbloquea para ver las apps ocultas")
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        builder.setAllowedAuthenticators(
+            BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        )
+    } else {
+        builder.setNegativeButton("Cancelar", executor) { _, _ -> }
+    }
+
+    val callback = object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(
+            result: BiometricPrompt.AuthenticationResult?
+        ) {
+            onSuccess()
+        }
+
+        override fun onAuthenticationError(
+            errorCode: Int,
+            errString: CharSequence?
+        ) {
+            // 5 = cancelado, 10 = cancelado por el usuario, 13 = botón negativo
+            if (errorCode != 5 && errorCode != 10 && errorCode != 13) {
+                Toast.makeText(
+                    act,
+                    errString ?: "No se pudo desbloquear",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    try {
+        builder.build().authenticate(
+            CancellationSignal(),
+            executor,
+            callback
+        )
+    } catch (e: Exception) {
+        Toast.makeText(
+            act,
+            "Configura un bloqueo de pantalla para usar Hidden",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+}
+
+// ───────────── Apps ocultas ─────────────
+
+internal fun HomeView.libHidden(): MutableSet<String> {
+    if (!lib.hiddenLoaded) {
+        lib.hidden.addAll(
+            libPrefs().getStringSet("hidden", emptySet()) ?: emptySet()
+        )
+
+        lib.hiddenLoaded = true
+    }
+
+    return lib.hidden
+}
+
+private fun HomeView.libSaveHidden() {
+    libPrefs()
+        .edit()
+        .putStringSet("hidden", HashSet(lib.hidden))
+        .apply()
+}
+
+internal fun HomeView.libHide(pkg: String) {
+    libHidden().add(pkg)
+    libSaveHidden()
+    reloadApps()
+}
+
+internal fun HomeView.libUnhide(pkg: String) {
+    libHidden().remove(pkg)
+    libSaveHidden()
+    reloadApps()
 }
 
 internal fun HomeView.libCloseGroup() {
@@ -272,32 +416,55 @@ private fun HomeView.libCategoryOf(pkg: String): String {
     return result
 }
 
+private fun HomeView.libInstallTime(pkg: String): Long =
+    lib.installCache.getOrPut(pkg) {
+        try {
+            act.packageManager.getPackageInfo(pkg, 0).firstInstallTime
+        } catch (e: Exception) {
+            0L
+        }
+    }
+
 internal fun HomeView.libBuild() {
+    val hidden = libHidden()
+
     val buckets = LinkedHashMap<String, MutableList<String>>()
 
     for (name in LIB_ORDER) {
         buckets[name] = mutableListOf()
     }
 
-    for (pkg in apps.keys) {
+    val visible = apps.keys.filter { it !in hidden }
+
+    for (pkg in visible) {
         buckets.getValue(libCategoryOf(pkg)).add(pkg)
     }
 
     val out = ArrayList<LibGroup>()
 
+    // Primera fila: Recientes y Recently Added
     val recents = libRecents()
-        .filter { apps.containsKey(it) }
+        .filter { apps.containsKey(it) && it !in hidden }
         .take(4)
 
-    if (recents.isNotEmpty()) {
-        out.add(LibGroup("Recientes", recents))
-    }
+    out.add(LibGroup(LIB_RECENT, recents))
+
+    val added = visible
+        .sortedByDescending { libInstallTime(it) }
+        .take(4)
+
+    out.add(LibGroup(LIB_NEW, added))
 
     for ((name, list) in buckets) {
         if (list.isNotEmpty()) {
             out.add(LibGroup(name, list))
         }
     }
+
+    // Hidden siempre es la última categoría
+    val hiddenApps = apps.keys.filter { it in hidden }
+
+    out.add(LibGroup(LIB_HIDDEN, hiddenApps))
 
     lib.groups = out
     invalidate()
@@ -631,6 +798,22 @@ private fun HomeView.drawLibraryOverview(
 
         lib.hits.add(LibHit(RectF(card), LIB_GROUP, g.name))
 
+        // Hidden bloqueado: solo se ven huecos grises, sin iconos reales
+        val locked = g.name == LIB_HIDDEN && !lib.hiddenUnlocked
+
+        if (locked) {
+            drawLibraryPlaceholders(c, card, pad, inner, icon)
+
+            c.drawText(
+                libFit(g.name, cardW),
+                card.centerX(),
+                card.bottom + dp(22f),
+                lib.label
+            )
+
+            continue
+        }
+
         for (slot in 0 until 4) {
             val l = card.left + pad + (slot % 2) * (icon + inner)
             val t = card.top + pad + (slot / 2) * (icon + inner)
@@ -674,6 +857,40 @@ private fun HomeView.drawLibraryOverview(
     val rows = (groups.size + 1) / 2
 
     return y + rows * rowH
+}
+
+// Huecos grises de la categoría Hidden mientras está bloqueada
+private fun HomeView.drawLibraryPlaceholders(
+    c: Canvas,
+    card: RectF,
+    pad: Float,
+    inner: Float,
+    icon: Float
+) {
+    val r = RectF()
+    val rad = icon * 0.24f
+
+    for (slot in 0 until 3) {
+        val l = card.left + pad + (slot % 2) * (icon + inner)
+        val t = card.top + pad + (slot / 2) * (icon + inner)
+
+        r.set(l, t, l + icon, t + icon)
+        c.drawRoundRect(r, rad, rad, lib.placeholder)
+    }
+
+    val mini = icon * 0.46f
+    val mg = icon * 0.08f
+
+    val l0 = card.left + pad + (icon + inner)
+    val t0 = card.top + pad + (icon + inner)
+
+    for (k in 0 until 4) {
+        val ml = l0 + (k % 2) * (mini + mg)
+        val mt = t0 + (k / 2) * (mini + mg)
+
+        r.set(ml, mt, ml + mini, mt + mini)
+        c.drawRoundRect(r, mini * 0.24f, mini * 0.24f, lib.placeholder)
+    }
 }
 
 // Cada app del mini grupo lleva su propia burbuja
@@ -741,7 +958,7 @@ private fun HomeView.drawLibraryGroup(
     val title: String
 
     if (key == LIB_ALL) {
-        pkgs = apps.keys.toList()
+        pkgs = apps.keys.filter { it !in libHidden() }
         title = "Todas las apps"
     } else {
         val g = lib.groups.firstOrNull { it.name == key }
@@ -800,4 +1017,40 @@ private fun HomeView.drawLibraryGroup(
     }
 
     return y0 + blockH
+}
+
+// Mantener pulsada una app de la biblioteca abre su menú
+internal fun HomeView.libLongPress() {
+    val cy = downY + lib.scroll
+
+    for (i in lib.hits.indices.reversed()) {
+        val h = lib.hits[i]
+
+        if (h.kind != LIB_APP || !h.rect.contains(downX, cy)) continue
+
+        val pkg = h.key ?: return
+
+        val r = RectF(h.rect)
+        r.offset(0f, -lib.scroll)
+
+        // Celda grande (categoría abierta) o icono pequeño (tarjeta)
+        val isCell = r.width() >= iconSize * 1.2f
+
+        val icon = if (isCell) {
+            val off = (r.height() - iconSize - dp(18f)) / 2f
+
+            RectF(
+                r.centerX() - iconSize / 2f,
+                r.top + off,
+                r.centerX() + iconSize / 2f,
+                r.top + off + iconSize
+            )
+        } else {
+            r
+        }
+
+        openAppMenu(pkg, icon, true, isCell)
+
+        return
+    }
 }
