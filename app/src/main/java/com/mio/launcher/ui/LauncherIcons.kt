@@ -5,66 +5,130 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import org.json.JSONObject
 
 object LauncherIcons {
 
     private const val FONT_ASSET = "fonts/SFSymbols.ttf"
-
-    private val symbols = mapOf(
-        "house" to 0xECB3,
-        "magnifyingglass" to 0xE92E,
-        "gear" to 0xEC4C,
-        "folder" to 0xEC36,
-        "bell" to 0xEAEB,
-        "wifi" to 0xEF65,
-        "chevronleft" to 0xEB5E,
-        "chevronright" to 0xEB64,
-        "chevrondown" to 0xEB57,
-        "chevronup" to 0xEB6A,
-        "plus" to 0xEDF1,
-        "xmark" to 0xEF81,
-        "trash" to 0xEF1C,
-        "squareandpencil" to 0xEE96,
-        "sliderhorizontal3" to 0xEE6C,
-        "ellipsis" to 0xEBE7,
-        "lock" to 0xED22,
-        "lockfill" to 0xED17,
-        "heart" to 0xECA9,
-        "heartfill" to 0xECA4,
-        "calendar" to 0xEB20,
-        "clock" to 0xEB79,
-        "personcropcircle" to 0xEDAC,
-        "arrowleft" to 0xEA49,
-        "arrowright" to 0xEA56,
-        "checkmark" to 0xEB4E,
-        "listbullet" to 0xED04
-    )
+    private const val JSON_ASSET = "SFSymbols.json"
 
     @Volatile
     private var typeface: Typeface? = null
 
-    fun initialize(context: Context): Boolean {
-        if (typeface != null) return true
+    @Volatile
+    private var loaded = false
 
-        return try {
-            synchronized(this) {
-                if (typeface == null) {
-                    typeface = Typeface.createFromAsset(
-                        context.applicationContext.assets,
-                        FONT_ASSET
-                    )
+    private val symbols = LinkedHashMap<String, Int>()
+
+    private val lock = Any()
+
+    /**
+     * Carga la fuente y el catálogo completo de iconos.
+     */
+    fun initialize(context: Context): Boolean {
+        if (loaded) return true
+
+        synchronized(lock) {
+            if (loaded) return true
+
+            return try {
+                val appContext = context.applicationContext
+
+                val font = Typeface.createFromAsset(
+                    appContext.assets,
+                    FONT_ASSET
+                )
+
+                val jsonText = appContext.assets
+                    .open(JSON_ASSET)
+                    .bufferedReader()
+                    .use { it.readText() }
+
+                val root = JSONObject(jsonText)
+                val icons = root.getJSONArray("icons")
+
+                val newSymbols = LinkedHashMap<String, Int>()
+
+                for (i in 0 until icons.length()) {
+                    val item = icons.getJSONObject(i)
+                    val properties = item.getJSONObject("properties")
+
+                    val name = properties.getString("name")
+                    val code = properties.getInt("code")
+
+                    newSymbols[name] = code
                 }
+
+                symbols.clear()
+                symbols.putAll(newSymbols)
+
+                typeface = font
+                loaded = true
+
+                true
+            } catch (e: Exception) {
+                symbols.clear()
+                typeface = null
+                loaded = false
+                false
             }
-            true
-        } catch (_: Exception) {
-            false
         }
     }
 
+    /**
+     * Comprueba si existe un símbolo.
+     */
     fun contains(name: String): Boolean {
-        return symbols.containsKey(name)
+        return synchronized(lock) {
+            symbols.containsKey(name)
+        }
     }
 
+    /**
+     * Devuelve el código Unicode de un símbolo.
+     */
+    fun codePoint(name: String): Int? {
+        return synchronized(lock) {
+            symbols[name]
+        }
+    }
+
+    /**
+     * Devuelve el carácter correspondiente al símbolo.
+     */
+    fun glyph(name: String): String? {
+        val code = codePoint(name) ?: return null
+        return String(Character.toChars(code))
+    }
+
+    /**
+     * Devuelve todos los nombres disponibles.
+     */
+    fun names(): List<String> {
+        return synchronized(lock) {
+            symbols.keys.toList()
+        }
+    }
+
+    /**
+     * Cantidad de símbolos cargados.
+     */
+    fun count(): Int {
+        return synchronized(lock) {
+            symbols.size
+        }
+    }
+
+    /**
+     * Permite utilizar la fuente en otros componentes.
+     */
+    fun getTypeface(): Typeface? {
+        return typeface
+    }
+
+    /**
+     * Dibuja un símbolo centrado en el Canvas.
+     */
     fun draw(
         canvas: Canvas,
         name: String,
@@ -76,7 +140,7 @@ object LauncherIcons {
     ): Boolean {
 
         val font = typeface ?: return false
-        val codePoint = symbols[name] ?: return false
+        val code = codePoint(name) ?: return false
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = font
@@ -87,12 +151,18 @@ object LauncherIcons {
             style = Paint.Style.FILL
         }
 
-        val glyph = String(Character.toChars(codePoint))
+        val character = String(Character.toChars(code))
         val metrics = paint.fontMetrics
+
         val baseline = centerY -
             (metrics.ascent + metrics.descent) / 2f
 
-        canvas.drawText(glyph, centerX, baseline, paint)
+        canvas.drawText(
+            character,
+            centerX,
+            baseline,
+            paint
+        )
 
         return true
     }
