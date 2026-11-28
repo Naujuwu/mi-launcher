@@ -326,7 +326,11 @@ internal fun HomeView.fitFolderLabel(
     return result + "…"
 }
 
-internal fun HomeView.folderCellAt(x: Float, y: Float): Int {
+internal fun HomeView.folderCellAt(
+    x: Float,
+    y: Float,
+    allowEmpty: Boolean = false
+): Int {
     val id = openFolderId ?: return -1
     val folder = store.folders[id] ?: return -1
 
@@ -353,7 +357,7 @@ internal fun HomeView.folderCellAt(x: Float, y: Float): Int {
 
     val index = folderPage * 9 + row * 3 + col
 
-    return if (index in folder.apps.indices) index else -1
+    return if (allowEmpty || index in folder.apps.indices) index else -1
 }
 
 internal fun HomeView.folderTitleArea(): RectF = RectF(
