@@ -281,6 +281,11 @@ class HomeView(internal val act: Activity) : View(act) {
 
     internal var edgeDir = 0
 
+    // Menú al mantener pulsada una app y modo de edición
+    internal val menu = MenuState(resources.displayMetrics.density)
+    internal var editMode = false
+    internal val editDoneRect = RectF()
+
     // Biblioteca de apps (última página, a la derecha)
     internal val lib = LibraryState(resources.displayMetrics.density)
 
@@ -307,13 +312,24 @@ class HomeView(internal val act: Activity) : View(act) {
     internal val longPress = Runnable {
         if (mode != MODE_PRESS) return@Runnable
 
+        // En la biblioteca abre el menú de la app pulsada
+        if (libOnPage()) {
+            libLongPress()
+            return@Runnable
+        }
+
         val pkg = pkgAt(
             pressInDock,
             pressIndex,
             currentPage
         ) ?: return@Runnable
 
-        startDrag(pkg)
+        // Carpetas y modo edición: arrastre inmediato; apps: menú
+        if (store.isFolderSlot(pkg) || editMode) {
+            startDrag(pkg)
+        } else {
+            openHomeMenu(pkg)
+        }
     }
 
     internal val edgeRunnable = Runnable {
@@ -350,6 +366,17 @@ class HomeView(internal val act: Activity) : View(act) {
     }
 
     fun goToFirstPage() {
+        if (menu.open) {
+            closeAppMenu()
+            return
+        }
+
+        if (editMode) {
+            editMode = false
+            invalidate()
+            return
+        }
+
         if (currentPage != 0 && mode == MODE_NONE) {
             animateToPage(0)
         }
@@ -395,7 +422,7 @@ class HomeView(internal val act: Activity) : View(act) {
             loaded = true
         }
 
-        store.reconcile(apps)
+        store.reconcile(apps.filterKeys { it !in libHidden() })
         store.save()
 
         val wasOnLibrary = currentPage >= store.pages.size
@@ -544,8 +571,9 @@ class HomeView(internal val act: Activity) : View(act) {
 
     override fun onDraw(canvas: Canvas) {
         val folderOpen = openFolderId != null
+        val blurBg = folderOpen || menu.open
 
-        if (folderOpen &&
+        if (blurBg &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             canvas.isHardwareAccelerated
         ) {
@@ -553,7 +581,9 @@ class HomeView(internal val act: Activity) : View(act) {
             node.setPosition(0, 0, width, height)
             node.setRenderEffect(
                 RenderEffect.createBlurEffect(
-                    dp(26f), dp(26f), Shader.TileMode.CLAMP
+                    if (folderOpen) dp(26f) else dp(16f),
+                    if (folderOpen) dp(26f) else dp(16f),
+                    Shader.TileMode.CLAMP
                 )
             )
             val rc = node.beginRecording()
@@ -566,6 +596,14 @@ class HomeView(internal val act: Activity) : View(act) {
 
         if (folderOpen) {
             drawOpenFolder(canvas)
+        }
+
+        if (editMode) {
+            drawEditDone(canvas)
+        }
+
+        if (menu.open) {
+            drawAppMenu(canvas)
         }
     }
 
@@ -594,6 +632,10 @@ class HomeView(internal val act: Activity) : View(act) {
             }
 
             return true
+        }
+
+        if (menu.open) {
+            return handleMenuTouch(e)
         }
 
         if (openFolderId != null) {
@@ -650,6 +692,20 @@ class HomeView(internal val act: Activity) : View(act) {
                         ) {
                             ui.removeCallbacks(longPress)
 
+                            // Modo edición: arrastrar sin mantener pulsado
+                            if (editMode && !libOnPage()) {
+                                val p = pkgAt(
+                                    pressInDock,
+                                    pressIndex,
+                                    currentPage
+                                )
+
+                                if (p != null) {
+                                    startDrag(p)
+                                    return true
+                                }
+                            }
+
                             mode = if (abs(dx) > abs(dy)) {
                                 MODE_SWIPE
                             } else if (libOnPage()) {
@@ -697,6 +753,9 @@ class HomeView(internal val act: Activity) : View(act) {
 
                     MODE_PRESS -> if (libOnPage()) {
                         libTap(e.x, e.y)
+                    } else if (editMode && editDoneRect.contains(e.x, e.y)) {
+                        editMode = false
+                        invalidate()
                     } else {
                         val slot = pkgAt(
                             pressInDock,
@@ -704,7 +763,7 @@ class HomeView(internal val act: Activity) : View(act) {
                             currentPage
                         )
 
-                        if (slot != null) {
+                        if (slot != null && !editMode) {
                             activateSlot(slot)
                         }
                     }
