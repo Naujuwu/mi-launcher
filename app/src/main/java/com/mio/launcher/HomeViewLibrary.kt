@@ -107,6 +107,13 @@ internal class LibraryState(density: Float) {
     val scrim = Paint()
     var scrimH = -1f
 
+    // Degradado más alto, tras la barra de búsqueda cuando hay scroll
+    val scrim2 = Paint()
+    var scrim2H = -1f
+
+    // Barra de búsqueda fija (coordenadas de pantalla, sin scroll)
+    val searchRect = RectF()
+
     // Capa oscura suave bajo el cristal de las tarjetas (da legibilidad)
     val cardTint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0x24000000
@@ -145,7 +152,7 @@ internal class LibraryState(density: Float) {
 
     val title = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = 22f * density
+        textSize = 34f * density
         typeface = Typeface.create("sans-serif", Typeface.BOLD)
         setShadowLayer(2f * density, 0f, 0.5f * density, 0x73000000)
     }
@@ -342,6 +349,12 @@ internal fun HomeView.libReleaseTracker() {
 }
 
 internal fun HomeView.libTap(x: Float, y: Float) {
+    // La barra de búsqueda está fija encima del contenido
+    if (lib.open == null && lib.searchRect.contains(x, y)) {
+        libOpenGroup(LIB_ALL)
+        return
+    }
+
     val cy = y + lib.scroll
 
     for (i in lib.hits.indices.reversed()) {
@@ -353,10 +366,14 @@ internal fun HomeView.libTap(x: Float, y: Float) {
             LIB_APP -> h.key?.let { launch(it) }
             LIB_GROUP -> h.key?.let { libOpenGroup(it) }
             LIB_BACK -> libCloseGroup()
-            LIB_SEARCH -> libOpenGroup(LIB_ALL)
         }
 
         return
+    }
+
+    // Tocar fuera de las apps cierra la categoría abierta
+    if (lib.open != null) {
+        libCloseGroup()
     }
 }
 
@@ -381,13 +398,16 @@ private fun HomeView.libBaseline(p: Paint, centerY: Float): Float {
     return centerY + lib.tmp.height() / 2f
 }
 
+// Misma altura que la primera fila de iconos de las páginas
+internal fun HomeView.libAreaTop(): Float =
+    gridTop + (cellH - iconSize - dp(18f)) / 2f
+
 internal fun HomeView.drawLibrary(c: Canvas, offX: Float) {
     val w = width.toFloat()
 
     lib.hits.clear()
 
-    // Misma altura que la primera fila de iconos de las páginas
-    val areaTop = gridTop + (cellH - iconSize - dp(18f)) / 2f
+    val areaTop = libAreaTop()
     val areaBottom = height.toFloat()
 
     // El contenido sube por detrás de la barra de estado
@@ -415,10 +435,17 @@ internal fun HomeView.drawLibrary(c: Canvas, offX: Float) {
 
 // Oscuro transparente y difuminado sobre la barra de estado.
 // Cubre todo el ancho y aparece según entras a la biblioteca (sin cortes).
+// Con scroll en la vista general, crece para quedar detrás de la barra fija.
 internal fun HomeView.drawLibraryScrim(c: Canvas) {
     val p = libProgress()
 
     if (p <= 0.01f) return
+
+    val sf = if (lib.open == null) {
+        (lib.scroll / dp(36f)).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
 
     val scrimH = topInset + dp(34f)
 
@@ -436,23 +463,55 @@ internal fun HomeView.drawLibraryScrim(c: Canvas) {
         lib.scrimH = scrimH
     }
 
-    lib.scrim.alpha = (255 * p).toInt()
+    lib.scrim.alpha = (255 * p * (1f - sf)).toInt()
 
     c.drawRect(0f, 0f, width.toFloat(), scrimH, lib.scrim)
+
+    if (sf > 0.01f) {
+        val barBottom = libAreaTop() + dp(54f)
+        val h2 = barBottom + dp(26f)
+
+        if (lib.scrim2H != h2) {
+            lib.scrim2.shader = LinearGradient(
+                0f,
+                0f,
+                0f,
+                h2,
+                intArrayOf(
+                    0xCC000000.toInt(),
+                    0xB3000000.toInt(),
+                    0x00000000
+                ),
+                floatArrayOf(0f, barBottom / h2, 1f),
+                Shader.TileMode.CLAMP
+            )
+
+            lib.scrim2H = h2
+        }
+
+        lib.scrim2.alpha = (255 * p * sf).toInt()
+
+        c.drawRect(0f, 0f, width.toFloat(), h2, lib.scrim2)
+    }
 }
 
-private fun HomeView.drawLibraryOverview(
-    c: Canvas,
-    areaTop: Float
-): Float {
+// Barra de búsqueda fija: se queda en su lugar mientras las categorías suben
+internal fun HomeView.drawLibraryBar(c: Canvas) {
+    if (lib.open != null) return
+
+    val offX = (store.pages.size - currentPage) * width + pageOffset
+
+    if (offX <= -width || offX >= width) return
+
     val w = width.toFloat()
     val side = dp(32f)
-    val gap = dp(16f)
-    val cardW = (w - side * 2f - gap) / 2f
-    val rowH = cardW + dp(48f)
+    val areaTop = libAreaTop()
 
-    // Buscador
-    val field = RectF(side, areaTop, w - side, areaTop + dp(54f))
+    val field = lib.searchRect
+    field.set(side, areaTop, w - side, areaTop + dp(54f))
+
+    c.save()
+    c.translate(offX, 0f)
 
     c.drawRoundRect(field, dp(27f), dp(27f), lib.cardTint)
     c.drawRoundRect(field, dp(27f), dp(27f), lib.card)
@@ -489,9 +548,21 @@ private fun HomeView.drawLibraryOverview(
         lib.hint
     )
 
-    lib.hits.add(LibHit(RectF(field), LIB_SEARCH, null))
+    c.restore()
+}
 
-    val y = field.bottom + dp(30f)
+private fun HomeView.drawLibraryOverview(
+    c: Canvas,
+    areaTop: Float
+): Float {
+    val w = width.toFloat()
+    val side = dp(32f)
+    val gap = dp(16f)
+    val cardW = (w - side * 2f - gap) / 2f
+    val rowH = cardW + dp(48f)
+
+    // (la barra de búsqueda se dibuja aparte, fija arriba)
+    val y = areaTop + dp(54f) + dp(30f)
 
     // Tarjetas de categorías
     val groups = lib.groups
@@ -618,8 +689,6 @@ private fun HomeView.drawLibraryGroup(
     c: Canvas,
     areaTop: Float
 ): Float {
-    val w = width.toFloat()
-    val side = dp(20f)
     val key = lib.open ?: return areaTop
 
     val pkgs: List<String>
@@ -640,40 +709,31 @@ private fun HomeView.drawLibraryGroup(
         title = g.name
     }
 
-    // Botón atrás
-    val cy = areaTop + dp(27f)
-    val cx = side + dp(6f)
+    val off = (cellH - iconSize - dp(18f)) / 2f
+    val rows = max(1, (pkgs.size + cols - 1) / cols)
 
-    c.drawLine(cx + dp(6f), cy - dp(9f), cx, cy, lib.glyph)
-    c.drawLine(cx, cy, cx + dp(6f), cy + dp(9f), lib.glyph)
+    // Bloque (título + cuadrícula) centrado; si es largo, empieza arriba y hace scroll
+    val baselineOff = dp(34f)
+    val gapToIcons = dp(48f)
 
-    c.drawText(
-        title,
-        side + dp(26f),
-        libBaseline(lib.title, cy),
-        lib.title
-    )
+    val blockH = baselineOff + gapToIcons - off + rows * cellH
+    val y0 = max(areaTop, height * 0.52f - blockH / 2f)
 
-    lib.hits.add(
-        LibHit(
-            RectF(0f, areaTop - dp(4f), w * 0.7f, areaTop + dp(54f)),
-            LIB_BACK,
-            null
-        )
-    )
+    // Título grande, en negrita, alineado a la izquierda con los iconos
+    val iconLeft0 = gridLeft + (cellW - iconSize) / 2f
 
-    // Cuadrícula de apps
-    val startY = areaTop + dp(70f)
+    c.drawText(title, iconLeft0, y0 + baselineOff, lib.title)
+
+    // Cuadrícula de apps en cuatro columnas
+    val iconTop0 = y0 + baselineOff + gapToIcons
 
     for (i in pkgs.indices) {
         val col = i % cols
         val row = i / cols
 
         val cellLeft = gridLeft + col * cellW
-        val cellTop = startY + row * cellH
-
-        val iconTop = cellTop +
-            (cellH - iconSize - dp(18f)) / 2f
+        val iconTop = iconTop0 + row * cellH
+        val cellTop = iconTop - off
 
         drawSlot(
             c,
@@ -693,7 +753,5 @@ private fun HomeView.drawLibraryGroup(
         )
     }
 
-    val rows = (pkgs.size + cols - 1) / cols
-
-    return startY + rows * cellH
+    return y0 + blockH
 }
