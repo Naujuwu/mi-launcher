@@ -5,10 +5,17 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.RenderEffect
+import android.graphics.RenderNode
+import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.Build
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.animation.DecelerateInterpolator
@@ -100,6 +107,22 @@ internal class LibraryState(density: Float) {
     val hits = ArrayList<LibHit>()
     val catCache = HashMap<String, String>()
     val tmp = Rect()
+
+    // Desvanecido con blur progresivo arriba (estilo iOS)
+    var node: RenderNode? = null
+    var blurNode: RenderNode? = null
+
+    val maskSharp = Paint().apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+    }
+
+    val maskBlur = Paint().apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+    }
+
+    var maskY2 = -1f
+    var maskStart = -1f
+    var maskEnd = -1f
 
     // Barra de búsqueda fija (coordenadas de pantalla, sin scroll)
     val searchRect = RectF()
@@ -392,30 +415,125 @@ private fun HomeView.libBaseline(p: Paint, centerY: Float): Float {
 internal fun HomeView.libAreaTop(): Float =
     gridTop + (cellH - iconSize - dp(18f)) / 2f
 
+// Máscaras del desvanecido superior. Devuelve el alto de la franja.
+private fun HomeView.libEnsureMasks(areaTop: Float) {
+    val bar = lib.open == null
+
+    val holdStart = if (bar) areaTop else topInset * 0.5f
+    val holdEnd = if (bar) areaTop + dp(54f) else topInset + dp(8f)
+    val y2 = holdEnd + dp(24f)
+
+    if (lib.maskY2 == y2 &&
+        lib.maskStart == holdStart &&
+        lib.maskEnd == holdEnd
+    ) {
+        return
+    }
+
+    val pos = floatArrayOf(0f, holdStart / y2, holdEnd / y2, 1f)
+
+    // Contenido nítido: invisible arriba, aparece al bajar de la barra
+    lib.maskSharp.shader = LinearGradient(
+        0f,
+        0f,
+        0f,
+        y2,
+        intArrayOf(0x00FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0xFFFFFFFF.toInt()),
+        pos,
+        Shader.TileMode.CLAMP
+    )
+
+    // Contenido desenfocado: se desvanece hacia el borde de arriba
+    // y también al alejarse de la barra hacia abajo
+    lib.maskBlur.shader = LinearGradient(
+        0f,
+        0f,
+        0f,
+        y2,
+        intArrayOf(0x00FFFFFF, 0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt(), 0x00FFFFFF),
+        pos,
+        Shader.TileMode.CLAMP
+    )
+
+    lib.maskY2 = y2
+    lib.maskStart = holdStart
+    lib.maskEnd = holdEnd
+}
+
 internal fun HomeView.drawLibrary(c: Canvas, offX: Float) {
     val w = width.toFloat()
+    val h = height.toFloat()
 
     lib.hits.clear()
 
     val areaTop = libAreaTop()
-    val areaBottom = height.toFloat()
+    var bottom = areaTop
 
     // El contenido sube por detrás de la barra de estado
-    c.save()
-    c.clipRect(offX, 0f, offX + w, areaBottom)
-    c.translate(offX, -lib.scroll)
+    val drawContent: (Canvas) -> Unit = { cv ->
+        cv.save()
+        cv.clipRect(offX, 0f, offX + w, h)
+        cv.translate(offX, -lib.scroll)
 
-    val bottom = if (lib.open == null) {
-        drawLibraryOverview(c, areaTop)
-    } else {
-        drawLibraryGroup(c, areaTop)
+        bottom = if (lib.open == null) {
+            drawLibraryOverview(cv, areaTop)
+        } else {
+            drawLibraryGroup(cv, areaTop)
+        }
+
+        cv.restore()
     }
 
-    c.restore()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        c.isHardwareAccelerated
+    ) {
+        libEnsureMasks(areaTop)
+
+        val y2 = lib.maskY2
+
+        // Contenido normal, grabado una sola vez
+        val node = lib.node ?: RenderNode("libContent").also { lib.node = it }
+        node.setPosition(0, 0, width, height)
+
+        val rc = node.beginRecording()
+        drawContent(rc)
+        node.endRecording()
+
+        // Copia desenfocada
+        val bnode = lib.blurNode
+            ?: RenderNode("libBlur").also { lib.blurNode = it }
+
+        bnode.setPosition(0, 0, width, height)
+        bnode.setRenderEffect(
+            RenderEffect.createBlurEffect(
+                dp(12f),
+                dp(12f),
+                Shader.TileMode.CLAMP
+            )
+        )
+
+        val bc = bnode.beginRecording()
+        bc.drawRenderNode(node)
+        bnode.endRecording()
+
+        // Nítido: se desvanece al subir hacia la barra
+        val sc = c.saveLayer(offX, 0f, offX + w, h, null)
+        c.drawRenderNode(node)
+        c.drawRect(offX, 0f, offX + w, y2, lib.maskSharp)
+        c.restoreToCount(sc)
+
+        // Desenfocado: toma el relevo arriba y se desvanece hacia el borde
+        val sc2 = c.saveLayer(offX, 0f, offX + w, y2, null)
+        c.drawRenderNode(bnode)
+        c.drawRect(offX, 0f, offX + w, y2, lib.maskBlur)
+        c.restoreToCount(sc2)
+    } else {
+        drawContent(c)
+    }
 
     lib.maxScroll = max(
         0f,
-        bottom - areaBottom + bottomInset + dp(24f)
+        bottom - h + bottomInset + dp(24f)
     )
 
     if (lib.scroll > lib.maxScroll) {
