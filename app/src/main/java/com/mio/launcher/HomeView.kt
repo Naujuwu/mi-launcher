@@ -79,7 +79,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
     internal val searchText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = dp(12f)
+        textSize = dp(11f)
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
 
@@ -197,6 +197,11 @@ class HomeView(internal val act: Activity) : View(act) {
     internal var renamingFolderId: String? = null
 
     internal var folderDragPkg: String? = null
+
+    // Cambio de página de la carpeta al arrastrar una app hacia un borde
+    internal var folderEdgeDir = 0
+
+    internal val folderEdgeRunnable = Runnable { folderEdgeStep() }
 
     internal var dragFromFolderId: String? = null
 
