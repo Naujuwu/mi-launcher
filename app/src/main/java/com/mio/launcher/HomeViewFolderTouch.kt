@@ -1,8 +1,10 @@
 package com.mio.launcher
 
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import kotlin.math.abs
+import kotlin.math.max
 
 internal fun HomeView.handleFolderTouch(e: MotionEvent): Boolean {
     when (e.actionMasked) {
@@ -32,8 +34,10 @@ internal fun HomeView.handleFolderTouch(e: MotionEvent): Boolean {
                 dragY = e.y
 
                 if (!folderPanel.contains(e.x, e.y)) {
+                    folderEdgeStop()
                     leaveFolderWithDrag()
                 } else {
+                    folderEdgeUpdate(e.x)
                     invalidate()
                 }
 
@@ -65,6 +69,7 @@ internal fun HomeView.handleFolderTouch(e: MotionEvent): Boolean {
 
         MotionEvent.ACTION_UP -> {
             ui.removeCallbacks(folderLongPress)
+            folderEdgeStop()
 
             val dx = e.x - folderDownX
             val dy = e.y - folderDownY
@@ -77,8 +82,20 @@ internal fun HomeView.handleFolderTouch(e: MotionEvent): Boolean {
             if (draggedPkg != null) {
                 folderDragPkg = null
 
+                // Si aún está pasando de página, termina el cambio antes de soltar
+                if (folderPageAnimator?.isRunning == true) {
+                    folderPageAnimator?.end()
+                }
+
                 if (folder != null) {
-                    val to = folderCellAt(e.x, e.y)
+                    // También se puede soltar en un hueco vacío (pasa al final)
+                    val raw = folderCellAt(e.x, e.y, true)
+                    val to = if (raw >= 0) {
+                        minOf(raw, folder.apps.size - 1)
+                    } else {
+                        -1
+                    }
+
                     val from = folder.apps.indexOf(draggedPkg)
 
                     if (to >= 0 && from >= 0 && to != from) {
@@ -143,6 +160,7 @@ internal fun HomeView.handleFolderTouch(e: MotionEvent): Boolean {
 
         MotionEvent.ACTION_CANCEL -> {
             ui.removeCallbacks(folderLongPress)
+            folderEdgeStop()
             folderDragPkg = null
             animateFolderToPage(folderPage)
             mode = MODE_NONE
@@ -151,4 +169,49 @@ internal fun HomeView.handleFolderTouch(e: MotionEvent): Boolean {
     }
 
     return true
+}
+
+// ───────────── Cambio de página arrastrando una app ─────────────
+
+internal fun HomeView.folderEdgeUpdate(x: Float) {
+    val zone = dp(40f)
+
+    val dir = when {
+        x < folderPanel.left + zone -> -1
+        x > folderPanel.right - zone -> 1
+        else -> 0
+    }
+
+    if (dir == folderEdgeDir) return
+
+    folderEdgeDir = dir
+
+    ui.removeCallbacks(folderEdgeRunnable)
+
+    if (dir != 0) {
+        ui.postDelayed(folderEdgeRunnable, 500L)
+    }
+}
+
+internal fun HomeView.folderEdgeStop() {
+    ui.removeCallbacks(folderEdgeRunnable)
+    folderEdgeDir = 0
+}
+
+internal fun HomeView.folderEdgeStep() {
+    if (folderDragPkg == null || folderEdgeDir == 0) return
+
+    val id = openFolderId ?: return
+    val folder = store.folders[id] ?: return
+
+    val pages = max(1, (folder.apps.size + 8) / 9)
+    val target = folderPage + folderEdgeDir
+
+    if (target !in 0 until pages) return
+
+    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    animateFolderToPage(target)
+
+    // Si mantiene el dedo en el borde, sigue pasando de página
+    ui.postDelayed(folderEdgeRunnable, 900L)
 }
