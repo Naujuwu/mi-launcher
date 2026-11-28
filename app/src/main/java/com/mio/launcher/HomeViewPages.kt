@@ -23,9 +23,6 @@ internal fun HomeView.drawHome(canvas: Canvas) {
         }
     }
 
-    // Degradado sobre la barra de estado al entrar en la biblioteca
-    drawLibraryScrim(canvas)
-
     // Barra de búsqueda fija encima de las categorías
     drawLibraryBar(canvas)
 
