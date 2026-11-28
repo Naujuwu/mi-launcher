@@ -37,6 +37,7 @@ internal fun HomeView.launch(pkg: String) {
         .getLaunchIntentForPackage(pkg)
         ?.let {
             libPushRecent(pkg)
+            libLockHidden()
             act.startActivity(it)
         }
 }
