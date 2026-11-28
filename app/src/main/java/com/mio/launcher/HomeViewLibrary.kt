@@ -5,11 +5,9 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.VelocityTracker
@@ -102,14 +100,6 @@ internal class LibraryState(density: Float) {
     val hits = ArrayList<LibHit>()
     val catCache = HashMap<String, String>()
     val tmp = Rect()
-
-    // Degradado oscuro bajo la barra de estado
-    val scrim = Paint()
-    var scrimH = -1f
-
-    // Degradado más alto, tras la barra de búsqueda cuando hay scroll
-    val scrim2 = Paint()
-    var scrim2H = -1f
 
     // Barra de búsqueda fija (coordenadas de pantalla, sin scroll)
     val searchRect = RectF()
@@ -430,68 +420,6 @@ internal fun HomeView.drawLibrary(c: Canvas, offX: Float) {
 
     if (lib.scroll > lib.maxScroll) {
         lib.scroll = lib.maxScroll
-    }
-}
-
-// Oscuro transparente y difuminado sobre la barra de estado.
-// Cubre todo el ancho y aparece según entras a la biblioteca (sin cortes).
-// Con scroll en la vista general, crece para quedar detrás de la barra fija.
-internal fun HomeView.drawLibraryScrim(c: Canvas) {
-    val p = libProgress()
-
-    if (p <= 0.01f) return
-
-    val sf = if (lib.open == null) {
-        (lib.scroll / dp(36f)).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
-
-    val scrimH = topInset + dp(34f)
-
-    if (lib.scrimH != scrimH) {
-        lib.scrim.shader = LinearGradient(
-            0f,
-            0f,
-            0f,
-            scrimH,
-            0xA6000000.toInt(),
-            0x00000000,
-            Shader.TileMode.CLAMP
-        )
-
-        lib.scrimH = scrimH
-    }
-
-    lib.scrim.alpha = (255 * p * (1f - sf)).toInt()
-
-    c.drawRect(0f, 0f, width.toFloat(), scrimH, lib.scrim)
-
-    if (sf > 0.01f) {
-        val barBottom = libAreaTop() + dp(54f)
-        val h2 = barBottom + dp(26f)
-
-        if (lib.scrim2H != h2) {
-            lib.scrim2.shader = LinearGradient(
-                0f,
-                0f,
-                0f,
-                h2,
-                intArrayOf(
-                    0xCC000000.toInt(),
-                    0xB3000000.toInt(),
-                    0x00000000
-                ),
-                floatArrayOf(0f, barBottom / h2, 1f),
-                Shader.TileMode.CLAMP
-            )
-
-            lib.scrim2H = h2
-        }
-
-        lib.scrim2.alpha = (255 * p * sf).toInt()
-
-        c.drawRect(0f, 0f, width.toFloat(), h2, lib.scrim2)
     }
 }
 
