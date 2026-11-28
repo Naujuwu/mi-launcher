@@ -538,7 +538,7 @@ private fun HomeView.drawLibraryOverview(
             val t = card.top + pad + (slot / 2) * (icon + inner)
 
             if (slot == 3 && g.pkgs.size > 4) {
-                drawBadgeSum(c, g.pkgs.drop(3), l, t, icon)
+                drawLibraryClusterBadges(c, g, l, t, icon)
             } else {
                 val pkg = g.pkgs.getOrNull(slot)
 
@@ -557,6 +557,27 @@ private fun HomeView.drawLibraryOverview(
     val rows = (groups.size + 1) / 2
 
     return y + rows * rowH
+}
+
+// Cada app del mini grupo lleva su propia burbuja
+private fun HomeView.drawLibraryClusterBadges(
+    c: Canvas,
+    g: LibGroup,
+    left: Float,
+    top: Float,
+    icon: Float
+) {
+    val mini = icon * 0.46f
+    val mg = icon * 0.08f
+
+    for (k in 0 until 4) {
+        val pkg = g.pkgs.getOrNull(3 + k) ?: break
+
+        val ml = left + (k % 2) * (mini + mg)
+        val mt = top + (k / 2) * (mini + mg)
+
+        drawBadge(c, pkg, ml, mt, mini)
+    }
 }
 
 private fun HomeView.drawLibraryCluster(
