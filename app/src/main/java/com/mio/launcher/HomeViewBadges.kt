@@ -34,13 +34,14 @@ internal fun HomeView.drawBadgeValue(
     val tw = badgeText.measureText(label)
     val w = max(h, tw + h * 0.62f)
 
-    val cx = iconLeft + size - size * 0.02f
+    // El borde derecho queda fijo: al crecer, la burbuja se extiende a la izquierda
+    val right = iconLeft + size - size * 0.02f + h / 2f
     val cy = iconTop + size * 0.06f
 
     badgeRect.set(
-        cx - w / 2f,
+        right - w,
         cy - h / 2f,
-        cx + w / 2f,
+        right,
         cy + h / 2f
     )
 
