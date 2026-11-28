@@ -26,6 +26,9 @@ internal fun HomeView.drawHome(canvas: Canvas) {
     // Degradado sobre la barra de estado al entrar en la biblioteca
     drawLibraryScrim(canvas)
 
+    // Barra de búsqueda fija encima de las categorías
+    drawLibraryBar(canvas)
+
     // El dock y la pill se mueven junto con la última página y salen con ella
     val shift = min(
         0f,
