@@ -757,6 +757,7 @@ internal fun HomeView.drawLibrary(c: Canvas, offX: Float) {
 
 internal fun HomeView.drawLibraryBar(c: Canvas) {
     if (!libHasBar()) return
+
     val offX = (store.pages.size - currentPage) * width + pageOffset
     if (offX <= -width || offX >= width) return
 
@@ -766,7 +767,12 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
     val expanded = lib.open == LIB_ALL
     val field = lib.searchRect
     val cancel = lib.cancelRect
-    val fieldRight = if (expanded) w - side - dp(76f) else w - side
+
+    val fieldRight = if (expanded) {
+        w - side - dp(76f)
+    } else {
+        w - side
+    }
 
     field.set(side, areaTop, fieldRight, areaTop + dp(54f))
 
@@ -789,13 +795,32 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
     c.drawRoundRect(field, dp(27f), dp(27f), lib.cardBorder)
 
     val rowY = field.centerY()
+    val iconSize = dp(19f)
+    val gap = dp(10f)
+
+    val iconX: Float
+    val textX: Float
+
+    if (expanded) {
+        // Lista abierta: alineación izquierda como iOS.
+        iconX = field.left + dp(30f)
+        textX = field.left + dp(55f)
+    } else {
+        // Vista principal: lupa y texto centrados como conjunto.
+        val textWidth = lib.hint.measureText("App Library")
+        val groupWidth = iconSize + gap + textWidth
+        val groupLeft = field.centerX() - groupWidth / 2f
+
+        iconX = groupLeft + iconSize / 2f
+        textX = groupLeft + iconSize + gap
+    }
 
     SfSymbols.draw(
         c,
         "magnifyingglass",
-        field.left + dp(30f),
+        iconX,
         rowY,
-        dp(19f),
+        iconSize,
         0xFFFFFFFF.toInt(),
         255,
         0.075f
@@ -803,7 +828,7 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
 
     c.drawText(
         "App Library",
-        field.left + dp(55f),
+        textX,
         libBaseline(lib.hint, rowY),
         lib.hint
     )
@@ -1117,7 +1142,6 @@ internal fun HomeView.libLongPress() {
 private fun HomeView.libListIcon(): Float = dp(46f)
 private fun HomeView.libListSide(): Float = dp(20f)
 
-// Lista alfabética compacta estilo iOS, sin encabezados ni badges.
 private fun HomeView.drawLibraryList(c: Canvas, areaTop: Float): Float {
     val w = width.toFloat()
     val side = libListSide()
