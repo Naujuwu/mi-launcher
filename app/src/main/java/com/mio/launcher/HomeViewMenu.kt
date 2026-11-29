@@ -264,11 +264,10 @@ internal fun HomeView.openAppMenu(
         if (inLibrary) {
             val hidden = libHidden().contains(pkg)
 
-            if (!hidden && libOffHome().contains(pkg)) {
-                list.add(MenuItem("Add to Home Screen", MENU_ADDHOME))
-            }
-
+            // "Add to Home Screen" solo para las apps ocultas; el resto se
+            // arrastra al inicio manteniendo pulsado 1.6 s
             if (hidden) {
+                list.add(MenuItem("Add to Home Screen", MENU_ADDHOME))
                 list.add(MenuItem("Unhide App", MENU_UNHIDE))
             } else {
                 list.add(MenuItem("Hide App", MENU_HIDE))
@@ -376,6 +375,7 @@ internal fun HomeView.handleMenuTouch(e: MotionEvent): Boolean {
 
             MotionEvent.ACTION_UP,
             MotionEvent.ACTION_CANCEL -> {
+                ui.removeCallbacks(editHold)
                 menu.gesture = false
                 mode = MODE_NONE
                 libReleaseTracker()
@@ -398,6 +398,7 @@ private fun HomeView.menuHandoff(e: MotionEvent) {
     val fromLibrary = menu.inLibrary
     val fromFolder = menu.fromFolder
 
+    ui.removeCallbacks(editHold)
     closeAppMenu()
 
     if (fromFolder && pkg != null) {
