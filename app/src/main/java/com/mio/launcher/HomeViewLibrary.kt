@@ -126,7 +126,7 @@ internal class LibraryState(density: Float) {
 
     val rowText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = 17f * density
+        textSize = 16f * density
         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         setShadowLayer(2f * density, 0f, 0.5f * density, 0x73000000)
     }
@@ -140,7 +140,7 @@ internal class LibraryState(density: Float) {
 
     val indexText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xE6FFFFFF.toInt()
-        textSize = 10.5f * density
+        textSize = 9.5f * density
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create("sans-serif", Typeface.BOLD)
     }
@@ -174,6 +174,7 @@ internal class LibraryState(density: Float) {
     var maskEnd = -1f
 
     val searchRect = RectF()
+    val cancelRect = RectF()
 
     val cardTint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0x24000000
@@ -580,6 +581,11 @@ internal fun HomeView.libReleaseTracker() {
 }
 
 internal fun HomeView.libTap(x: Float, y: Float) {
+    if (lib.open == LIB_ALL && lib.cancelRect.contains(x, y)) {
+        libCloseGroup()
+        return
+    }
+
     if (libHasBar() && lib.searchRect.contains(x, y)) {
         if (lib.open == null) libOpenGroup(LIB_ALL) else libCloseGroup()
         return
@@ -591,11 +597,9 @@ internal fun HomeView.libTap(x: Float, y: Float) {
     }
 
     val cy = y + lib.scroll
-
     for (i in lib.hits.indices.reversed()) {
         val h = lib.hits[i]
         if (!h.rect.contains(x, cy)) continue
-
         when (h.kind) {
             LIB_APP, LIB_ROW -> h.key?.let { launch(it) }
             LIB_GROUP -> h.key?.let { libOpenGroup(it) }
@@ -604,9 +608,7 @@ internal fun HomeView.libTap(x: Float, y: Float) {
         return
     }
 
-    if (lib.open != null && lib.open != LIB_ALL) {
-        libCloseGroup()
-    }
+    if (lib.open != null && lib.open != LIB_ALL) libCloseGroup()
 }
 
 private fun HomeView.libJumpToIndex(y: Float) {
@@ -755,16 +757,29 @@ internal fun HomeView.drawLibrary(c: Canvas, offX: Float) {
 
 internal fun HomeView.drawLibraryBar(c: Canvas) {
     if (!libHasBar()) return
-
     val offX = (store.pages.size - currentPage) * width + pageOffset
     if (offX <= -width || offX >= width) return
 
     val w = width.toFloat()
     val side = dp(32f)
     val areaTop = libAreaTop()
-
+    val expanded = lib.open == LIB_ALL
     val field = lib.searchRect
-    field.set(side, areaTop, w - side, areaTop + dp(54f))
+    val cancel = lib.cancelRect
+    val fieldRight = if (expanded) w - side - dp(76f) else w - side
+
+    field.set(side, areaTop, fieldRight, areaTop + dp(54f))
+
+    if (expanded) {
+        cancel.set(
+            fieldRight + dp(4f),
+            areaTop,
+            w - dp(12f),
+            areaTop + dp(54f)
+        )
+    } else {
+        cancel.setEmpty()
+    }
 
     c.save()
     c.translate(offX, 0f)
@@ -774,16 +789,11 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
     c.drawRoundRect(field, dp(27f), dp(27f), lib.cardBorder)
 
     val rowY = field.centerY()
-    val label = "App Library"
-    val iconW = dp(18f)
-    val gapIT = dp(9f)
-    val textW = lib.hint.measureText(label)
-    val startX = field.centerX() - (iconW + gapIT + textW) / 2f
 
     SfSymbols.draw(
         c,
         "magnifyingglass",
-        startX + iconW / 2f,
+        field.left + dp(30f),
         rowY,
         dp(19f),
         0xFFFFFFFF.toInt(),
@@ -792,13 +802,28 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
     )
 
     c.drawText(
-        label,
-        startX + iconW + gapIT,
+        "App Library",
+        field.left + dp(55f),
         libBaseline(lib.hint, rowY),
         lib.hint
     )
 
-    if (lib.open == LIB_ALL) {
+    if (expanded) {
+        val cancelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = dp(16f)
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            setShadowLayer(dp(2f), 0f, dp(0.5f), 0x73000000)
+        }
+
+        c.drawText(
+            "Cancel",
+            cancel.centerX(),
+            libBaseline(cancelPaint, rowY),
+            cancelPaint
+        )
+
         drawLibraryIndex(c, w)
     }
 
@@ -809,13 +834,15 @@ private fun HomeView.drawLibraryIndex(c: Canvas, w: Float) {
     val top = libAreaTop() + dp(54f) + dp(26f)
     val bottom = height - bottomInset - dp(26f)
     val step = (bottom - top) / INDEX_LETTERS.length
-    val cx = w - dp(15f)
+    val cx = w - dp(13f)
 
-    lib.indexRect.set(w - dp(38f), top, w, bottom)
+    lib.indexRect.set(w - dp(34f), top, w, bottom)
+
     val fm = lib.indexText.fontMetrics
 
     for (i in INDEX_LETTERS.indices) {
         val cy = top + (i + 0.5f) * step
+
         c.drawText(
             INDEX_LETTERS[i].toString(),
             cx,
@@ -1087,22 +1114,18 @@ internal fun HomeView.libLongPress() {
     }
 }
 
-private fun HomeView.libListIcon(): Float = dp(52f)
+private fun HomeView.libListIcon(): Float = dp(46f)
 private fun HomeView.libListSide(): Float = dp(20f)
 
-// Lista alfabética estilo iOS: sin encabezados grandes ni badges.
-private fun HomeView.drawLibraryList(
-    c: Canvas,
-    areaTop: Float
-): Float {
+// Lista alfabética compacta estilo iOS, sin encabezados ni badges.
+private fun HomeView.drawLibraryList(c: Canvas, areaTop: Float): Float {
     val w = width.toFloat()
     val side = libListSide()
     val il = libListIcon()
-    val rowH = dp(76f)
+    val rowH = dp(70f)
     val textX = side + il + dp(16f)
     val maxText = w - textX - dp(48f)
     val lineEnd = w - dp(44f)
-
     var y = areaTop + dp(54f) + dp(20f)
     var last = ' '
 
@@ -1118,9 +1141,13 @@ private fun HomeView.drawLibraryList(
         }
 
         val top = y + (rowH - il) / 2f
-        val iconRect = RectF(side, top, side + il, top + il)
 
-        c.drawBitmap(app.icon, null, iconRect, iconPaint)
+        c.drawBitmap(
+            app.icon,
+            null,
+            RectF(side, top, side + il, top + il),
+            iconPaint
+        )
 
         c.drawText(
             libFit(app.label, maxText, lib.rowText),
