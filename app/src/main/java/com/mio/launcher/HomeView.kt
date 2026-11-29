@@ -623,6 +623,7 @@ class HomeView(internal val act: Activity) : View(act) {
         }
 
         if (editMode) {
+            drawEditBadges(canvas)
             drawEditDone(canvas)
         }
 
@@ -780,6 +781,8 @@ class HomeView(internal val act: Activity) : View(act) {
                     } else if (editMode && editDoneRect.contains(e.x, e.y)) {
                         editMode = false
                         invalidate()
+                    } else if (editMode && editBadgeTap(e.x, e.y)) {
+                        // se abrió el diálogo de Remove App
                     } else {
                         val slot = pkgAt(
                             pressInDock,
