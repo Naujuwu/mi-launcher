@@ -286,6 +286,11 @@ class HomeView(internal val act: Activity) : View(act) {
 
     // Menú al mantener pulsada una app y modo de edición
     internal val menu = MenuState(resources.displayMetrics.density)
+
+    init {
+        // SF Symbols: fuente + índice (se leen una sola vez)
+        SfSymbols.init(act.applicationContext) { postInvalidate() }
+    }
     internal var editMode = false
     internal val editDoneRect = RectF()
 
