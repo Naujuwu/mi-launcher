@@ -379,11 +379,9 @@ internal fun HomeView.libAddToHome(pkg: String) {
     reloadApps()
 }
 
-// Mantener pulsada una app de la biblioteca: se arrastra hasta el inicio.
-// Solo las apps que están fuera del inicio y no están ocultas.
+// Mantener pulsada una app de la biblioteca: se arrastra hasta el inicio,
+// esté o no ya en él (se puede tener varias copias).
 internal fun HomeView.libStartDrag(pkg: String) {
-    if (pkg in libHidden() || pkg !in libOffHome()) return
-
     closeAppMenu()
     lib.fling?.cancel()
     resetHover()
@@ -426,8 +424,13 @@ internal fun HomeView.dropFromLibrary(pkg: String) {
     // Solo se suelta en un espacio libre
     if (slots.getOrNull(idx) != null) return
 
+    // Copia en ese espacio: la app puede estar varias veces en el inicio
     slots[idx] = pkg
-    libAddToHome(pkg)
+
+    // Si estaba fuera del inicio u oculta, vuelve a mostrarse
+    if (pkg in libOffHome() || pkg in libHidden()) {
+        libAddToHome(pkg)
+    }
 }
 
 internal fun HomeView.libHide(pkg: String) {
