@@ -21,6 +21,8 @@ internal const val MENU_EDIT = 1
 internal const val MENU_REMOVE = 2
 internal const val MENU_HIDE = 3
 internal const val MENU_UNHIDE = 4
+internal const val MENU_RENAME = 5
+internal const val MENU_REMOVE_FOLDER = 6
 
 internal class MenuItem(
     val label: String,
@@ -78,6 +80,10 @@ internal class MenuState(density: Float) {
     val glyphRed = Paint(glyph).apply {
         color = 0xFFE53935.toInt()
     }
+
+    val glyphBold = Paint(glyph).apply {
+        strokeWidth = 3.2f * density
+    }
 }
 
 // ───────────── Abrir / cerrar ─────────────
@@ -121,9 +127,9 @@ internal fun HomeView.openHomeMenu(pkg: String) {
 
     if (pressInDock) {
         val cx = dockLeft + (pressIndex + 0.5f) * dockPitch
-        val top = dockRect.centerY() - iconSize / 2f
+        val top = dockRect.centerY() - dockIcon / 2f
 
-        r.set(cx - iconSize / 2f, top, cx + iconSize / 2f, top + iconSize)
+        r.set(cx - dockIcon / 2f, top, cx + dockIcon / 2f, top + dockIcon)
     } else {
         val col = pressIndex % cols
         val row = pressIndex / cols
@@ -148,19 +154,26 @@ internal fun HomeView.openAppMenu(
 ) {
     val list = ArrayList<MenuItem>()
 
-    list.addAll(menuShortcuts(pkg))
-
-    if (inLibrary) {
-        if (libHidden().contains(pkg)) {
-            list.add(MenuItem("Unhide App", MENU_UNHIDE))
-        } else {
-            list.add(MenuItem("Hide App", MENU_HIDE))
-        }
-    } else {
+    if (store.isFolderSlot(pkg)) {
+        // Carpeta: Rename, Edit Home Screen y Remove Folder
+        list.add(MenuItem("Rename", MENU_RENAME))
         list.add(MenuItem("Edit Home Screen", MENU_EDIT))
-    }
+        list.add(MenuItem("Remove Folder", MENU_REMOVE_FOLDER))
+    } else {
+        list.addAll(menuShortcuts(pkg))
 
-    list.add(MenuItem("Remove App", MENU_REMOVE))
+        if (inLibrary) {
+            if (libHidden().contains(pkg)) {
+                list.add(MenuItem("Unhide App", MENU_UNHIDE))
+            } else {
+                list.add(MenuItem("Hide App", MENU_HIDE))
+            }
+        } else {
+            list.add(MenuItem("Edit Home Screen", MENU_EDIT))
+        }
+
+        list.add(MenuItem("Remove App", MENU_REMOVE))
+    }
 
     menu.items = list
     menu.pkg = pkg
@@ -304,6 +317,12 @@ private fun HomeView.menuTap(x: Float, y: Float) {
             }
         }
 
+        MENU_RENAME -> {
+            store.folderIdFromSlot(pkg)?.let { showRenameFolderDialog(it) }
+        }
+
+        MENU_REMOVE_FOLDER -> removeFolder(pkg)
+
         MENU_HIDE -> libHide(pkg)
 
         MENU_UNHIDE -> libUnhide(pkg)
@@ -333,7 +352,9 @@ internal fun HomeView.drawAppMenu(c: Canvas) {
     val r = menu.icon
     val app = apps[pkg]
 
-    if (app != null) {
+    if (store.isFolderSlot(pkg)) {
+        drawSlot(c, pkg, r.left, r.top, r.width(), menu.showLabel)
+    } else if (app != null) {
         if (r.width() >= iconSize * 0.8f) {
             drawSlot(c, pkg, r.left, r.top, r.width(), menu.showLabel)
         } else {
@@ -351,7 +372,8 @@ internal fun HomeView.drawAppMenu(c: Canvas) {
         val item = menu.items[i]
         val row = menu.rows[i]
 
-        val red = item.kind == MENU_REMOVE
+        val red = item.kind == MENU_REMOVE ||
+            item.kind == MENU_REMOVE_FOLDER
         val tp = if (red) menu.textRed else menu.text
         val gp = if (red) menu.glyphRed else menu.glyph
 
@@ -393,7 +415,19 @@ internal fun HomeView.drawAppMenu(c: Canvas) {
                 )
             }
 
-            MENU_REMOVE -> {
+            MENU_RENAME -> {
+                // Lápiz
+                c.drawLine(
+                    ix - dp(8f),
+                    cy + dp(8f),
+                    ix + dp(7f),
+                    cy - dp(7f),
+                    menu.glyphBold
+                )
+            }
+
+            MENU_REMOVE,
+            MENU_REMOVE_FOLDER -> {
                 c.drawCircle(ix, cy, dp(11f), gp)
 
                 c.drawLine(
@@ -462,4 +496,24 @@ internal fun HomeView.drawEditDone(c: Canvas) {
         editDoneRect.centerY() - (fm.ascent + fm.descent) / 2f,
         menu.text
     )
+}
+
+// Quita la carpeta: sus apps vuelven a las páginas de inicio
+internal fun HomeView.removeFolder(slot: String) {
+    val id = store.folderIdFromSlot(slot) ?: return
+
+    for (page in store.pages) {
+        for (i in page.indices) {
+            if (page[i] == slot) page[i] = null
+        }
+    }
+
+    for (i in store.dock.indices) {
+        if (store.dock[i] == slot) store.dock[i] = null
+    }
+
+    store.folders.remove(id)
+    store.save()
+
+    reloadApps()
 }
