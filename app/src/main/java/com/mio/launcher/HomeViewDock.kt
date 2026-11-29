@@ -71,7 +71,9 @@ internal fun HomeView.drawPill(c: Canvas) {
             startX + iconW / 2f,
             cy,
             dp(12f),
-            magPaint.color
+            magPaint.color,
+            255,
+            0.075f
         )
 
         // Texto centrado por la altura de sus mayúsculas
