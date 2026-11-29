@@ -119,12 +119,17 @@ internal fun HomeView.checkEdge() {
 internal fun HomeView.dropDragged() {
     val pkg = dragPkg
     val fromFolder = dragFromFolderId
+    val fromLibrary = dragFromLibrary
+    val wasOnLibrary = libOnPage()
     dragFromFolderId = null
+    dragFromLibrary = false
 
     val ready = folderReady && hoverKey == currentHoverKey()
     resetHover()
 
-    if (pkg != null && fromFolder != null) {
+    if (pkg != null && fromLibrary) {
+        dropFromLibrary(pkg)
+    } else if (pkg != null && fromFolder != null) {
         dropFromFolder(pkg, fromFolder, ready)
     } else if (pkg != null) {
         val dIdx = dockCellAt(dragX, dragY)
@@ -208,6 +213,9 @@ internal fun HomeView.dropDragged() {
 
     currentPage = store.trimEmptyPages(currentPage)
 
+    // Soltar sobre la propia biblioteca cancela el arrastre y se queda ahí
+    if (fromLibrary && wasOnLibrary) currentPage = store.pages.size
+
     store.save()
     invalidate()
 }
@@ -249,6 +257,8 @@ internal fun HomeView.currentHoverKey(): Int {
 }
 
 internal fun HomeView.updateHover() {
+    if (dragFromLibrary) return
+
     val key = currentHoverKey()
 
     if (key == hoverKey) return
