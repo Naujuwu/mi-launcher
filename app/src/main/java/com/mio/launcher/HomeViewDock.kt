@@ -5,7 +5,7 @@ import android.graphics.Color
 import kotlin.math.max
 
 internal fun HomeView.drawPill(c: Canvas) {
-    val n = store.pages.size + 1
+    val n = store.pages.size
     val label = "Search"
 
     val tw = searchText.measureText(label)
@@ -154,9 +154,9 @@ internal fun HomeView.drawDock(c: Canvas) {
         drawSlot(
             c,
             slot,
-            cx - iconSize / 2f,
-            dockRect.centerY() - iconSize / 2f,
-            iconSize,
+            cx - dockIcon / 2f,
+            dockRect.centerY() - dockIcon / 2f,
+            dockIcon,
             false
         )
     }
