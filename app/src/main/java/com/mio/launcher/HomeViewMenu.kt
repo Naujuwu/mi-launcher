@@ -92,21 +92,21 @@ internal class MenuState(density: Float) {
     }
 
     val alertTitleText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF0B1B1F.toInt()
-        textSize = 21f * density
+        color = 0xFF111111.toInt()
+        textSize = 18f * density
         textAlign = Paint.Align.LEFT
         typeface = Typeface.create("sans-serif", Typeface.BOLD)
     }
 
     val alertBodyText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF5E7B8C.toInt()
-        textSize = 16f * density
+        color = 0xFF5F6670.toInt()
+        textSize = 14f * density
         textAlign = Paint.Align.LEFT
         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
     }
 
     val alertBtnText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 18f * density
+        textSize = 16f * density
         textAlign = Paint.Align.CENTER
     }
 
@@ -123,11 +123,11 @@ internal class MenuState(density: Float) {
     }
 
     val alertPillFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xA6B8C9DC.toInt()
+        color = 0x8CFFFFFF.toInt()
     }
 
     val alertPillCancel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x8C9FD3D2.toInt()
+        color = 0xB3FFFFFF.toInt()
     }
 
     // Botón "−" del modo de edición (cristal gris con borde claro)
@@ -570,18 +570,18 @@ private fun HomeView.showRemoveAlert(pkg: String, withHide: Boolean = false) {
         menu.alertBtns.add(AlertBtn("Cancel", ALERT_CANCEL, blue, true))
     }
 
-    val panelW = min(width * 0.86f, dp(340f))
-    val pad = dp(24f)
+    val panelW = min(width * 0.72f, dp(290f))
+    val pad = dp(20f)
 
     menu.alertLines = menuWrap(message, menu.alertBodyText, panelW - pad * 2f)
 
-    val titleH = dp(26f)
-    val lineH = dp(21f)
-    val btnH = dp(52f)
-    val gap = dp(10f)
+    val titleH = dp(22f)
+    val lineH = dp(18f)
+    val btnH = dp(44f)
+    val gap = dp(8f)
     val n = menu.alertBtns.size
 
-    val textH = pad + titleH + dp(8f) + menu.alertLines.size * lineH + dp(22f)
+    val textH = pad + titleH + dp(6f) + menu.alertLines.size * lineH + dp(16f)
     val panelH = textH + n * btnH + (n - 1) * gap + pad
 
     val left = (width - panelW) / 2f
@@ -594,8 +594,8 @@ private fun HomeView.showRemoveAlert(pkg: String, withHide: Boolean = false) {
         top,
         left + panelW,
         top + panelH,
-        0xD1D6F3F1.toInt(),
-        0xD1D9E4FF.toInt(),
+        0xD9E9EDF4.toInt(),
+        0xD9DFE5EF.toInt(),
         Shader.TileMode.CLAMP
     )
 
@@ -660,9 +660,9 @@ private fun HomeView.alertTap(x: Float, y: Float) {
 private fun HomeView.drawRemoveAlert(c: Canvas) {
     c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), menu.alertDim)
 
-    val rad = dp(40f)
+    val rad = dp(32f)
     val p = menu.alertPanel
-    val pad = dp(24f)
+    val pad = dp(20f)
 
     c.drawRoundRect(p, rad, rad, menu.alertGlass)
     c.drawRoundRect(p, rad, rad, menu.alertRim)
@@ -670,7 +670,7 @@ private fun HomeView.drawRemoveAlert(c: Canvas) {
     c.drawText(
         menu.alertTitle,
         p.left + pad,
-        p.top + pad + dp(20f),
+        p.top + pad + dp(17f),
         menu.alertTitleText
     )
 
@@ -678,7 +678,7 @@ private fun HomeView.drawRemoveAlert(c: Canvas) {
         c.drawText(
             menu.alertLines[i],
             p.left + pad,
-            p.top + pad + dp(26f) + dp(8f) + dp(15f) + i * dp(21f),
+            p.top + pad + dp(22f) + dp(6f) + dp(13f) + i * dp(18f),
             menu.alertBodyText
         )
     }
