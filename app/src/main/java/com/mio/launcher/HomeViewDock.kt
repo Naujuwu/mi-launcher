@@ -3,22 +3,144 @@ package com.mio.launcher
 
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import kotlin.math.max
+
+private fun drawLiquidRefraction(
+    c: Canvas,
+    rect: RectF,
+    radius: Float,
+    strength: Float
+) {
+    c.save()
+    c.clipPath(Path().apply {
+        addRoundRect(
+            rect,
+            radius,
+            radius,
+            Path.Direction.CW
+        )
+    })
+
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    // Luz diagonal: sensación de cristal curvado
+    p.shader = LinearGradient(
+        rect.left,
+        rect.top,
+        rect.right,
+        rect.bottom,
+        intArrayOf(
+            0x24FFFFFF,
+            0x04FFFFFF,
+            0x00FFFFFF,
+            0x18FFFFFF
+        ),
+        floatArrayOf(0f, 0.30f, 0.72f, 1f),
+        Shader.TileMode.CLAMP
+    )
+
+    c.drawRect(rect, p)
+    p.shader = null
+
+    // Reflejo concentrado superior izquierdo
+    p.shader = RadialGradient(
+        rect.left + rect.width() * 0.22f,
+        rect.top + rect.height() * 0.08f,
+        rect.width() * 0.65f,
+        intArrayOf(
+            0x30FFFFFF,
+            0x12FFFFFF,
+            0x00FFFFFF
+        ),
+        floatArrayOf(0f, 0.42f, 1f),
+        Shader.TileMode.CLAMP
+    )
+
+    c.drawRect(rect, p)
+    p.shader = null
+
+    // Reflejo inferior: volumen de lente
+    p.shader = RadialGradient(
+        rect.right - rect.width() * 0.15f,
+        rect.bottom,
+        rect.width() * 0.55f,
+        intArrayOf(
+            0x1AFFFFFF,
+            0x08FFFFFF,
+            0x00FFFFFF
+        ),
+        null,
+        Shader.TileMode.CLAMP
+    )
+
+    c.drawRect(rect, p)
+    p.shader = null
+
+    // Líneas ópticas curvas
+    p.style = Paint.Style.STROKE
+    p.strokeCap = Paint.Cap.ROUND
+    p.strokeWidth = 1f
+    p.color = Color.argb(
+        (42 * strength).toInt(),
+        255, 255, 255
+    )
+
+    val curve = Path().apply {
+        moveTo(
+            rect.left - rect.width() * 0.1f,
+            rect.top + rect.height() * 0.32f
+        )
+        quadTo(
+            rect.centerX(),
+            rect.top - rect.height() * 0.08f,
+            rect.right + rect.width() * 0.1f,
+            rect.top + rect.height() * 0.28f
+        )
+    }
+
+    c.drawPath(curve, p)
+
+    // Segundo reflejo curvo
+    p.strokeWidth = 0.7f
+    p.color = Color.argb(
+        (23 * strength).toInt(),
+        255, 255, 255
+    )
+
+    val lowerCurve = Path().apply {
+        moveTo(
+            rect.left,
+            rect.bottom - rect.height() * 0.18f
+        )
+        quadTo(
+            rect.centerX(),
+            rect.bottom + rect.height() * 0.08f,
+            rect.right,
+            rect.bottom - rect.height() * 0.22f
+        )
+    }
+
+    c.drawPath(lowerCurve, p)
+
+    c.restore()
+}
 
 internal fun HomeView.drawPill(c: Canvas) {
     val n = store.pages.size
     val label = "Search"
 
     val tw = searchText.measureText(label)
-
     val iconW = dp(11f)
     val gap = dp(5f)
     val padH = dp(24f)
 
     val searchW = iconW + gap + tw + padH
-
     val dotGap = dp(10f)
     val dr = dp(3f)
 
@@ -41,17 +163,9 @@ internal fun HomeView.drawPill(c: Canvas) {
 
     val radius = pillH / 2f
 
-    // Liquid Glass: superficie translúcida
     glassPaint.style = Paint.Style.FILL
     glassPaint.shader = null
-    glassPaint.color = 0x38FFFFFF
-
-    glassPaint.setShadowLayer(
-        dp(9f),
-        0f,
-        dp(2f),
-        0x44000000
-    )
+    glassPaint.color = 0x20FFFFFF
 
     c.drawRoundRect(
         pillRect,
@@ -60,45 +174,25 @@ internal fun HomeView.drawPill(c: Canvas) {
         glassPaint
     )
 
-    glassPaint.clearShadowLayer()
-
-    // Reflejo superficial
-    glassPaint.color = 0x12FFFFFF
-
-    c.drawRoundRect(
+    // Refracción óptica
+    drawLiquidRefraction(
+        c,
         pillRect,
         radius,
-        radius,
-        glassPaint
+        0.85f
     )
 
-    // Borde exterior
+    // Contorno original
+    val outline = RectF(pillRect)
     val half = pillBorder.strokeWidth / 2f
-    pillRect.inset(half, half)
+    outline.inset(half, half)
 
     c.drawRoundRect(
-        pillRect,
+        outline,
         radius,
         radius,
         pillBorder
     )
-
-    // Reflejo interior
-    val highlightRect = RectF(pillRect)
-    highlightRect.inset(dp(1.2f), dp(1.2f))
-
-    glassPaint.style = Paint.Style.STROKE
-    glassPaint.strokeWidth = dp(0.65f)
-    glassPaint.color = 0x30FFFFFF
-
-    c.drawRoundRect(
-        highlightRect,
-        radius,
-        radius,
-        glassPaint
-    )
-
-    glassPaint.style = Paint.Style.FILL
 
     val sa = ((1f - dotsMix) * 255f).toInt()
 
@@ -141,9 +235,7 @@ internal fun HomeView.drawPill(c: Canvas) {
 
             dotPaint.color = Color.argb(
                 (baseA * dotsMix).toInt(),
-                255,
-                255,
-                255
+                255, 255, 255
             )
 
             c.drawCircle(
@@ -159,18 +251,11 @@ internal fun HomeView.drawPill(c: Canvas) {
 internal fun HomeView.drawDock(c: Canvas) {
     val rad = dp(38f)
 
-    // Superficie principal de cristal
+    // Superficie existente
     glassPaint.style = Paint.Style.FILL
     glassPaint.color = Color.WHITE
     glassPaint.shader = dockShader
 
-    glassPaint.setShadowLayer(
-        dp(13f),
-        0f,
-        dp(4f),
-        0x55000000
-    )
-
     c.drawRoundRect(
         dockRect,
         rad,
@@ -178,20 +263,17 @@ internal fun HomeView.drawDock(c: Canvas) {
         glassPaint
     )
 
-    glassPaint.clearShadowLayer()
     glassPaint.shader = null
 
-    // Reflejo de luz sobre el cristal
-    glassPaint.color = 0x12FFFFFF
-
-    c.drawRoundRect(
+    // Refracción óptica
+    drawLiquidRefraction(
+        c,
         dockRect,
         rad,
-        rad,
-        glassPaint
+        1f
     )
 
-    // Contorno exterior
+    // Borde exterior
     c.drawRoundRect(
         dockRect,
         rad,
@@ -199,24 +281,7 @@ internal fun HomeView.drawDock(c: Canvas) {
         borderPaint
     )
 
-    // Borde luminoso interior
-    val innerRect = RectF(dockRect)
-    innerRect.inset(dp(1.5f), dp(1.5f))
-
-    glassPaint.style = Paint.Style.STROKE
-    glassPaint.strokeWidth = dp(0.7f)
-    glassPaint.color = 0x32FFFFFF
-
-    c.drawRoundRect(
-        innerRect,
-        rad - dp(1.5f),
-        rad - dp(1.5f),
-        glassPaint
-    )
-
-    glassPaint.style = Paint.Style.FILL
-
-    // Iconos originales del Dock
+    // Iconos originales
     for (i in 0 until 4) {
         val slot = store.dock[i] ?: continue
 
@@ -238,5 +303,3 @@ internal fun HomeView.drawDock(c: Canvas) {
         )
     }
 }
-
-// Notificaciones
