@@ -375,7 +375,7 @@ internal fun HomeView.drawAppMenu(c: Canvas) {
         val red = item.kind == MENU_REMOVE ||
             item.kind == MENU_REMOVE_FOLDER
         val tp = if (red) menu.textRed else menu.text
-        val gp = if (red) menu.glyphRed else menu.glyph
+        val glyphColor = if (red) 0xFFE53935.toInt() else 0xFF111111.toInt()
 
         val cy = row.centerY()
         val ix = row.left + dp(33f)
@@ -397,69 +397,24 @@ internal fun HomeView.drawAppMenu(c: Canvas) {
             }
 
             MENU_EDIT -> {
-                val phone = RectF(
-                    ix - dp(8f),
-                    cy - dp(12f),
-                    ix + dp(8f),
-                    cy + dp(12f)
-                )
-
-                c.drawRoundRect(phone, dp(3f), dp(3f), gp)
-
-                c.drawLine(
-                    ix - dp(3f),
-                    cy + dp(8f),
-                    ix + dp(3f),
-                    cy + dp(8f),
-                    gp
-                )
+                SfSymbols.draw(c, "square.grid.2x2", ix, cy, dp(20f), glyphColor)
             }
 
             MENU_RENAME -> {
-                // Lápiz
-                c.drawLine(
-                    ix - dp(8f),
-                    cy + dp(8f),
-                    ix + dp(7f),
-                    cy - dp(7f),
-                    menu.glyphBold
-                )
+                SfSymbols.draw(c, "pencil", ix, cy, dp(20f), glyphColor)
             }
 
             MENU_REMOVE,
             MENU_REMOVE_FOLDER -> {
-                c.drawCircle(ix, cy, dp(11f), gp)
-
-                c.drawLine(
-                    ix - dp(5.5f),
-                    cy,
-                    ix + dp(5.5f),
-                    cy,
-                    gp
-                )
+                SfSymbols.draw(c, "minus.circle", ix, cy, dp(24f), glyphColor)
             }
 
-            MENU_HIDE,
+            MENU_HIDE -> {
+                SfSymbols.draw(c, "eye.slash", ix, cy, dp(16f), glyphColor)
+            }
+
             MENU_UNHIDE -> {
-                val eye = RectF(
-                    ix - dp(12f),
-                    cy - dp(7f),
-                    ix + dp(12f),
-                    cy + dp(7f)
-                )
-
-                c.drawOval(eye, gp)
-                c.drawCircle(ix, cy, dp(3f), gp)
-
-                if (item.kind == MENU_HIDE) {
-                    c.drawLine(
-                        ix - dp(10f),
-                        cy + dp(10f),
-                        ix + dp(10f),
-                        cy - dp(10f),
-                        gp
-                    )
-                }
+                SfSymbols.draw(c, "eye", ix, cy, dp(15f), glyphColor)
             }
         }
 
