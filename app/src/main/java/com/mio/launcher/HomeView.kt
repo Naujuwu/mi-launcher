@@ -1,3 +1,4 @@
+
 package com.mio.launcher
 
 import android.animation.ValueAnimator
@@ -35,20 +36,16 @@ internal const val MODE_DRAG = 3
 internal const val MODE_FOLDER = 4
 internal const val MODE_LIBSCROLL = 5
 
-// Tiempo que hay que mantener pulsado para entrar al modo de edición
+// Tiempo para activar el modo de edición
 internal const val EDIT_HOLD_MS = 1600L
 
 class HomeView(internal val act: Activity) : View(act) {
     internal val cols = 4
-
     internal val rows = 6
-
     internal val perPage = cols * rows
 
     internal val store = LayoutStore(act, cols, rows)
-
     internal val ui = Handler(Looper.getMainLooper())
-
     internal val apps = LinkedHashMap<String, AppItem>()
 
     internal var loaded = false
@@ -56,10 +53,7 @@ class HomeView(internal val act: Activity) : View(act) {
     internal fun dp(v: Float) = v * resources.displayMetrics.density
 
     internal val iconPx = (resources.displayMetrics.widthPixels * 0.16f).toInt()
-
     internal val iconSize = iconPx.toFloat()
-
-    // Los iconos del dock son un poco más grandes
     internal val dockIcon = iconSize * 1.06f
 
     internal val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -117,27 +111,20 @@ class HomeView(internal val act: Activity) : View(act) {
     // Geometría principal
 
     internal var topInset = dp(32f)
-
     internal var bottomInset = dp(16f)
 
     internal var gridTop = 0f
-
     internal var gridLeft = 0f
-
     internal var cellW = 0f
-
     internal var cellH = 0f
 
     internal var dockLeft = 0f
-
     internal var dockPitch = 0f
 
     internal var pillTop = 0f
-
     internal var pillH = 0f
 
     internal val dockRect = RectF()
-
     internal val pillRect = RectF()
 
     internal var dockShader: Shader? = null
@@ -145,7 +132,6 @@ class HomeView(internal val act: Activity) : View(act) {
     // Carpetas
 
     internal var openFolderId: String? = null
-
     internal var folderPage = 0
 
     internal val folderPanel = RectF()
@@ -197,21 +183,14 @@ class HomeView(internal val act: Activity) : View(act) {
     }
 
     internal var renameBox: FrameLayout? = null
-
     internal var renameEdit: EditText? = null
-
     internal var renamingFolderId: String? = null
-
     internal var folderDragPkg: String? = null
 
-    // Cambio de página de la carpeta al arrastrar una app hacia un borde
     internal var folderEdgeDir = 0
-
     internal val folderEdgeRunnable = Runnable { folderEdgeStep() }
 
     internal var dragFromFolderId: String? = null
-
-    // El arrastre viene de la biblioteca de apps (hacia la pantalla de inicio)
     internal var dragFromLibrary = false
 
     internal val folderLongPress = Runnable {
@@ -223,24 +202,18 @@ class HomeView(internal val act: Activity) : View(act) {
         val idx = folderCellAt(folderDownX, folderDownY)
         val pkg = folder.apps.getOrNull(idx) ?: return@Runnable
 
-        // Menú de la app; si el dedo se mueve, empieza el arrastre
         openFolderAppMenu(pkg, idx)
     }
 
     internal var folderDownX = 0f
-
     internal var folderDownY = 0f
-
     internal var folderPageOffset = 0f
-
     internal var folderPageAnimator: ValueAnimator? = null
 
     // Puntos de página
 
     internal var dotsMix = 0f
-
     internal var dotsTarget = 0f
-
     internal var dotsAnimator: ValueAnimator? = null
 
     internal val hideDots = Runnable {
@@ -250,9 +223,7 @@ class HomeView(internal val act: Activity) : View(act) {
     // Estado
 
     internal var currentPage = 0
-
     internal var pageOffset = 0f
-
     internal var pageAnimator: ValueAnimator? = null
 
     internal val touchSlop =
@@ -261,45 +232,40 @@ class HomeView(internal val act: Activity) : View(act) {
     internal var mode = MODE_NONE
 
     internal var downX = 0f
-
     internal var downY = 0f
-
     internal var lastX = 0f
-
     internal var lastY = 0f
 
     internal var pressInDock = false
-
     internal var pressIndex = -1
 
     internal var dragPkg: String? = null
-
     internal var dragX = 0f
-
     internal var dragY = 0f
 
     internal var srcInDock = false
-
     internal var srcPage = 0
-
     internal var srcIndex = -1
 
     internal var edgeDir = 0
 
-    // Menú al mantener pulsada una app y modo de edición
+    // Menú y modo de edición
+
     internal val menu = MenuState(resources.displayMetrics.density)
 
     init {
-        // SF Symbols: fuente + índice (se leen una sola vez)
         SfSymbols.init(act.applicationContext) { postInvalidate() }
     }
+
     internal var editMode = false
     internal val editDoneRect = RectF()
 
-    // Biblioteca de apps (última página, a la derecha)
+    // Biblioteca de aplicaciones
+
     internal val lib = LibraryState(resources.displayMetrics.density)
 
-    // Carpeta al mantener el icono encima: hace falta quedarse ~0.5 s
+    // Carpetas y arrastre
+
     internal var hoverKey = -1
     internal var folderReady = false
 
@@ -322,7 +288,6 @@ class HomeView(internal val act: Activity) : View(act) {
     internal val longPress = Runnable {
         if (mode != MODE_PRESS) return@Runnable
 
-        // En la biblioteca abre el menú de la app pulsada
         if (libOnPage()) {
             libLongPress()
             return@Runnable
@@ -334,7 +299,6 @@ class HomeView(internal val act: Activity) : View(act) {
             currentPage
         ) ?: return@Runnable
 
-        // Modo edición: arrastre inmediato; si no, menú (apps y carpetas)
         if (editMode) {
             startDrag(pkg)
         } else {
@@ -342,14 +306,14 @@ class HomeView(internal val act: Activity) : View(act) {
         }
     }
 
-    // Mantener pulsado 1.6 s: entra al modo de edición (espacio libre, app o
-    // carpeta) o, en la biblioteca, empieza a arrastrar la app hacia el inicio
+    // Activación del modo de edición después de mantener pulsado
+
     internal val editHold = Runnable {
         if (editMode || openFolderId != null || renameEdit != null) {
             return@Runnable
         }
 
-        // El menú que abrió este mismo toque sigue con el dedo encima
+        // Mantener pulsada una aplicación
         if (menu.open && menu.gesture && !menu.fromFolder) {
             val pkg = menu.pkg ?: return@Runnable
 
@@ -358,17 +322,31 @@ class HomeView(internal val act: Activity) : View(act) {
             } else {
                 closeAppMenu()
                 editMode = true
-                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+
+                performHapticFeedback(
+                    HapticFeedbackConstants.LONG_PRESS
+                )
+
                 invalidate()
             }
 
             return@Runnable
         }
 
-        // Espacio libre de la pantalla de inicio (sin menú)
-        if (!menu.open && mode == MODE_PRESS && !libOnPage()) {
+        // Mantener pulsado un espacio vacío del inicio
+        if (
+            !menu.open &&
+            mode == MODE_PRESS &&
+            !libOnPage() &&
+            pressIndex == -1 &&
+            !pressInDock
+        ) {
             editMode = true
-            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+
+            performHapticFeedback(
+                HapticFeedbackConstants.LONG_PRESS
+            )
+
             invalidate()
         }
     }
@@ -380,7 +358,9 @@ class HomeView(internal val act: Activity) : View(act) {
             if (currentPage == store.pages.size - 1) {
                 store.pages.add(arrayOfNulls(perPage))
             }
+
             animateToPage(currentPage + 1)
+
         } else if (edgeDir < 0 && currentPage > 0) {
             animateToPage(currentPage - 1)
         }
@@ -406,7 +386,8 @@ class HomeView(internal val act: Activity) : View(act) {
         computeGeometry()
     }
 
-    // Botón Home: cierra lo que esté abierto y vuelve a la primera página
+    // Botón Home
+
     fun goToFirstPage() {
         if (menu.open) closeAppMenu()
 
@@ -421,7 +402,8 @@ class HomeView(internal val act: Activity) : View(act) {
         invalidate()
     }
 
-    // Gesto atrás: un solo paso hacia atrás cada vez
+    // Gesto atrás
+
     fun goBack() {
         when {
             menu.open -> closeAppMenu()
@@ -483,6 +465,7 @@ class HomeView(internal val act: Activity) : View(act) {
         store.reconcile(
             apps.filterKeys { it !in libHidden() && it !in libOffHome() }
         )
+
         store.save()
 
         val wasOnLibrary = currentPage >= store.pages.size
@@ -493,7 +476,8 @@ class HomeView(internal val act: Activity) : View(act) {
 
         libBuild()
 
-        if (openFolderId != null &&
+        if (
+            openFolderId != null &&
             store.folders[openFolderId] == null
         ) {
             openFolderId = null
@@ -602,7 +586,8 @@ class HomeView(internal val act: Activity) : View(act) {
     internal fun dockCellAt(x: Float, y: Float): Int {
         if (x < dockRect.left || x > dockRect.right) return -1
 
-        if (y < dockRect.top - dp(10f) ||
+        if (
+            y < dockRect.top - dp(10f) ||
             y > dockRect.bottom + dp(10f)
         ) return -1
 
@@ -631,15 +616,19 @@ class HomeView(internal val act: Activity) : View(act) {
 
     override fun onDraw(canvas: Canvas) {
         val folderOpen = openFolderId != null
-        // El menú de apps no desenfoca el fondo
         val blurBg = folderOpen
 
-        if (blurBg &&
+        if (
+            blurBg &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             canvas.isHardwareAccelerated
         ) {
-            val node = bgNode ?: RenderNode("homeBlur").also { bgNode = it }
+            val node = bgNode ?: RenderNode("homeBlur").also {
+                bgNode = it
+            }
+
             node.setPosition(0, 0, width, height)
+
             node.setRenderEffect(
                 RenderEffect.createBlurEffect(
                     if (folderOpen) dp(26f) else dp(16f),
@@ -647,9 +636,11 @@ class HomeView(internal val act: Activity) : View(act) {
                     Shader.TileMode.CLAMP
                 )
             )
+
             val rc = node.beginRecording()
             drawHome(rc)
             node.endRecording()
+
             canvas.drawRenderNode(node)
         } else {
             drawHome(canvas)
@@ -670,13 +661,9 @@ class HomeView(internal val act: Activity) : View(act) {
     }
 
     internal val sqTmp = Path()
-
     internal var sqBase: Path? = null
-
     internal var sqBaseSize = -1f
-
     internal var sqBaseN = -1.0
-
     internal val sqMatrix = android.graphics.Matrix()
 
     internal fun activateSlot(slot: String) {
@@ -686,6 +673,8 @@ class HomeView(internal val act: Activity) : View(act) {
             launch(slot)
         }
     }
+
+    // Gestos táctiles
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (renameEdit != null) {
@@ -705,6 +694,7 @@ class HomeView(internal val act: Activity) : View(act) {
         }
 
         when (e.actionMasked) {
+
             MotionEvent.ACTION_DOWN -> {
                 pageAnimator?.cancel()
 
@@ -747,6 +737,7 @@ class HomeView(internal val act: Activity) : View(act) {
                 if (libOnPage()) libTrack(e)
 
                 when (mode) {
+
                     MODE_PRESS -> {
                         val dx = e.x - downX
                         val dy = e.y - downY
@@ -758,7 +749,7 @@ class HomeView(internal val act: Activity) : View(act) {
                             ui.removeCallbacks(longPress)
                             ui.removeCallbacks(editHold)
 
-                            // Modo edición: arrastrar sin mantener pulsado
+                            // Arrastrar aplicaciones en modo edición
                             if (editMode && !libOnPage()) {
                                 val p = pkgAt(
                                     pressInDock,
@@ -816,15 +807,25 @@ class HomeView(internal val act: Activity) : View(act) {
                 ui.removeCallbacks(edgeRunnable)
 
                 when (mode) {
+
                     MODE_LIBSCROLL -> libEndScroll()
 
                     MODE_PRESS -> if (libOnPage()) {
                         libTap(e.x, e.y)
-                    } else if (editMode && editDoneRect.contains(e.x, e.y)) {
+
+                    } else if (
+                        editMode &&
+                        editDoneRect.contains(e.x, e.y)
+                    ) {
                         editMode = false
                         invalidate()
-                    } else if (editMode && editBadgeTap(e.x, e.y)) {
-                        // se abrió el diálogo de Remove App
+
+                    } else if (
+                        editMode &&
+                        editBadgeTap(e.x, e.y)
+                    ) {
+                        // Se abrió el diálogo Remove App
+
                     } else {
                         val slot = pkgAt(
                             pressInDock,
@@ -879,6 +880,7 @@ class HomeView(internal val act: Activity) : View(act) {
                 dragPkg = null
                 dragFromFolderId = null
                 dragFromLibrary = false
+
                 mode = MODE_NONE
 
                 invalidate()
@@ -894,11 +896,7 @@ class HomeView(internal val act: Activity) : View(act) {
             return dx * 0.3f
         }
 
-        if (
-            dx < 0 &&
-            currentPage == store.pages.size
-        ) {
-            // Nada más allá de la biblioteca
+        if (dx < 0 && currentPage == store.pages.size) {
             return 0f
         }
 
