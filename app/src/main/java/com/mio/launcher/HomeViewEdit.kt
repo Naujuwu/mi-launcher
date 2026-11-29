@@ -1,13 +1,15 @@
+
 package com.mio.launcher
 
 import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import kotlin.math.hypot
 
-// Botón "−" de las apps en el modo de edición (Edit Home Screen)
+// Botón "−" de las apps en el modo de edición (Frosted Glass)
 
 private fun badgeRadius(size: Float): Float = size * 0.19f
 
-// El botón queda centrado casi sobre la esquina superior izquierda del icono
 private fun badgeCx(left: Float, size: Float): Float = left + size * 0.04f
 
 private fun badgeCy(top: Float, size: Float): Float = top + size * 0.04f
@@ -22,12 +24,54 @@ private fun HomeView.drawEditBadge(
     val cx = badgeCx(left, size)
     val cy = badgeCy(top, size)
 
+    // Cristal translúcido con un ligero tono frío
+    menu.badgeFill.shader = LinearGradient(
+        cx - r,
+        cy - r,
+        cx + r,
+        cy + r,
+        intArrayOf(
+            0x99DDF5FF.toInt(),
+            0x779BBED6.toInt(),
+            0x6684A9C8.toInt()
+        ),
+        null,
+        Shader.TileMode.CLAMP
+    )
+
+    // Borde luminoso blanco con reflejo azulado
+    menu.badgeRim.shader = LinearGradient(
+        cx,
+        cy - r,
+        cx,
+        cy + r,
+        intArrayOf(
+            0xF2FFFFFF.toInt(),
+            0xD9E9FFFF.toInt(),
+            0xCCFFFFFF.toInt()
+        ),
+        null,
+        Shader.TileMode.CLAMP
+    )
+
+    menu.badgeRim.strokeWidth = dp(1.7f)
+
     c.drawCircle(cx, cy, r, menu.badgeFill)
     c.drawCircle(cx, cy, r, menu.badgeRim)
 
+    // Símbolo de eliminación
     val half = r * 0.46f
 
-    c.drawLine(cx - half, cy, cx + half, cy, menu.badgeMinus)
+    menu.badgeMinus.strokeWidth = dp(2.3f)
+    menu.badgeMinus.color = 0xFFFFFFFF.toInt()
+
+    c.drawLine(
+        cx - half,
+        cy,
+        cx + half,
+        cy,
+        menu.badgeMinus
+    )
 }
 
 internal fun HomeView.drawEditBadges(c: Canvas) {
