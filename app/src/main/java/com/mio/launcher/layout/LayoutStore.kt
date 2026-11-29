@@ -210,8 +210,12 @@ class LayoutStore(
 
                 if (isFolderSlot(value)) continue
 
-                if (!apps.containsKey(value) || !placed.add(value)) {
+                if (!apps.containsKey(value)) {
                     array[i] = null
+                } else {
+                    // Una app puede estar varias veces en el inicio
+                    // (copias arrastradas desde la biblioteca)
+                    placed.add(value)
                 }
             }
         }
