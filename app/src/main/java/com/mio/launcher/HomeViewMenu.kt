@@ -397,24 +397,24 @@ internal fun HomeView.drawAppMenu(c: Canvas) {
             }
 
             MENU_EDIT -> {
-                SfSymbols.draw(c, "square.grid.2x2", ix, cy, dp(20f), glyphColor)
+                SfSymbols.draw(c, "square.grid.2x2.fill", ix, cy, dp(20f), glyphColor)
             }
 
             MENU_RENAME -> {
-                SfSymbols.draw(c, "pencil", ix, cy, dp(20f), glyphColor)
+                SfSymbols.draw(c, "pencil", ix, cy, dp(20f), glyphColor, 255, 0.07f)
             }
 
             MENU_REMOVE,
             MENU_REMOVE_FOLDER -> {
-                SfSymbols.draw(c, "minus.circle", ix, cy, dp(24f), glyphColor)
+                SfSymbols.draw(c, "minus.circle", ix, cy, dp(24f), glyphColor, 255, 0.07f)
             }
 
             MENU_HIDE -> {
-                SfSymbols.draw(c, "eye.slash", ix, cy, dp(16f), glyphColor)
+                SfSymbols.draw(c, "eye.slash", ix, cy, dp(16f), glyphColor, 255, 0.06f)
             }
 
             MENU_UNHIDE -> {
-                SfSymbols.draw(c, "eye", ix, cy, dp(15f), glyphColor)
+                SfSymbols.draw(c, "eye", ix, cy, dp(15f), glyphColor, 255, 0.06f)
             }
         }
 
