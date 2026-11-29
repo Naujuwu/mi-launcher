@@ -31,6 +31,7 @@ internal const val MENU_ADDHOME = 7
 internal const val ALERT_DELETE = 0
 internal const val ALERT_OFFHOME = 1
 internal const val ALERT_CANCEL = 2
+internal const val ALERT_HIDE = 3
 
 internal class AlertBtn(
     val label: String,
@@ -107,6 +108,24 @@ internal class MenuState(density: Float) {
     val alertBtnText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = 17f * density
         textAlign = Paint.Align.CENTER
+    }
+
+    // Botón "−" del modo de edición (cristal gris con borde claro)
+    val badgeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x8CA9B1BC.toInt()
+    }
+
+    val badgeRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xCCFFFFFF.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 1.3f * density
+    }
+
+    val badgeMinus = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 2.4f * density
+        strokeCap = Paint.Cap.ROUND
     }
 
     val alertDivider = Paint().apply {
@@ -486,7 +505,20 @@ private fun menuWrap(text: String, p: Paint, maxW: Float): List<String> {
     return out
 }
 
-private fun HomeView.showRemoveAlert(pkg: String) {
+// Diálogo de Remove App abierto desde el "−" del modo de edición
+internal fun HomeView.openRemoveAlert(pkg: String, withHide: Boolean) {
+    menu.items = emptyList()
+    menu.rows.clear()
+    menu.pkg = pkg
+    menu.inLibrary = false
+    menu.fromFolder = false
+    menu.gesture = false
+    menu.open = true
+
+    showRemoveAlert(pkg, withHide)
+}
+
+private fun HomeView.showRemoveAlert(pkg: String, withHide: Boolean = false) {
     val label = apps[pkg]?.label ?: pkg
     val blue = 0xFF0A84FF.toInt()
     val red = 0xFFE53935.toInt()
@@ -509,6 +541,11 @@ private fun HomeView.showRemoveAlert(pkg: String) {
         menu.alertBtns.add(
             AlertBtn("Remove from Home Screen", ALERT_OFFHOME, blue, false)
         )
+
+        if (withHide) {
+            menu.alertBtns.add(AlertBtn("Hide App", ALERT_HIDE, blue, false))
+        }
+
         menu.alertBtns.add(AlertBtn("Cancel", ALERT_CANCEL, blue, true))
     }
 
@@ -566,6 +603,11 @@ private fun HomeView.alertTap(x: Float, y: Float) {
         ALERT_OFFHOME -> {
             if (openFolderId != null) closeFolder()
             libRemoveFromHome(pkg)
+        }
+
+        ALERT_HIDE -> {
+            if (openFolderId != null) closeFolder()
+            libHide(pkg)
         }
     }
 }
