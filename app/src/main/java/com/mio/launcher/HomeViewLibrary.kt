@@ -239,8 +239,9 @@ internal fun HomeView.libReset() {
 internal fun HomeView.libOpenGroup(key: String) {
     if (key == LIB_HIDDEN && !lib.hiddenUnlocked) {
         libAuthenticate {
+            // solo desbloquear: la tarjeta pasa de placeholders a mostrar sus apps
             lib.hiddenUnlocked = true
-            libShowGroup(key)
+            invalidate()
         }
         return
     }
