@@ -8,7 +8,25 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.Gravity
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowManager
+import java.util.WeakHashMap
+
+internal object DockGlassOverlayRegistry {
+    private val active = WeakHashMap<HomeView, Boolean>()
+
+    fun setActive(home: HomeView, value: Boolean) {
+        if (value) {
+            active[home] = true
+        } else {
+            active.remove(home)
+        }
+    }
+
+    fun isActive(home: HomeView): Boolean {
+        return active[home] == true
+    }
+}
 
 internal class DockGlassOverlay(
     private val activity: Activity,
@@ -18,6 +36,11 @@ internal class DockGlassOverlay(
         activity,
         R.style.Theme_Launcher_GlassOverlay
     )
+
+    private val screenLocation = IntArray(2)
+
+    private var attached = false
+    private var active = false
 
     private val content = object : View(activity) {
         override fun onDraw(canvas: Canvas) {
@@ -35,17 +58,79 @@ internal class DockGlassOverlay(
         }
     }
 
-    fun showOrUpdate() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+    private val preDrawListener =
+        ViewTreeObserver.OnPreDrawListener {
+            update()
+            true
+        }
 
-        if (!activity.windowManager.isCrossWindowBlurEnabled) {
-            dismiss()
+    fun attach() {
+        if (attached) return
+
+        attached = true
+
+        home.viewTreeObserver.addOnPreDrawListener(
+            preDrawListener
+        )
+    }
+
+    private fun update() {
+        if (!attached || activity.isFinishing) {
+            hide()
             return
         }
 
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            hide()
+            return
+        }
+
+        if (!activity.windowManager.isCrossWindowBlurEnabled) {
+            hide()
+            return
+        }
+
+        if (
+            home.width <= 0 ||
+            home.height <= 0 ||
+            home.dockRect.isEmpty
+        ) {
+            hide()
+            return
+        }
+
+        // No mostrar el overlay sobre carpetas o menús.
+        if (
+            home.openFolderId != null ||
+            home.menu.open ||
+            home.editMode
+        ) {
+            hide()
+            return
+        }
+
+        // Mantener el movimiento del Dock durante el cambio de página.
+        val libraryIndex = home.store.pages.size
+
+        val shift = minOf(
+            0f,
+            ((libraryIndex - 1) - home.currentPage) *
+                home.width + home.pageOffset
+        )
+
+        if (shift <= -home.width) {
+            hide()
+            return
+        }
+
+        showOrUpdate(shift)
+    }
+
+    private fun showOrUpdate(shift: Float) {
         if (!dialog.isShowing) {
             dialog.setContentView(content)
             dialog.setCancelable(false)
+            dialog.setCanceledOnTouchOutside(false)
             dialog.show()
         }
 
@@ -76,33 +161,65 @@ internal class DockGlassOverlay(
 
         window.setDimAmount(0f)
 
-        window.decorView.setPadding(0, 0, 0, 0)
+        home.getLocationOnScreen(screenLocation)
 
         val params = window.attributes
 
         params.gravity = Gravity.TOP or Gravity.LEFT
-        params.x = home.dockRect.left.toInt()
-        params.y = home.dockRect.top.toInt()
+
+        params.x = (
+            screenLocation[0] +
+                home.dockRect.left +
+                shift
+            ).toInt()
+
+        params.y = (
+            screenLocation[1] +
+                home.dockRect.top
+            ).toInt()
+
         params.width = home.dockRect.width().toInt()
         params.height = home.dockRect.height().toInt()
 
         window.attributes = params
 
-        home.dockGlassOverlayActive = true
+        window.setLayout(
+            params.width,
+            params.height
+        )
+
+        if (!active) {
+            active = true
+            DockGlassOverlayRegistry.setActive(home, true)
+            home.invalidate()
+        }
+
         content.invalidate()
-        home.invalidate()
     }
 
-    fun invalidateContent() {
-        content.invalidate()
-    }
-
-    fun dismiss() {
+    private fun hide() {
         if (dialog.isShowing) {
             dialog.dismiss()
         }
 
-        home.dockGlassOverlayActive = false
-        home.invalidate()
+        if (active) {
+            active = false
+            DockGlassOverlayRegistry.setActive(home, false)
+            home.invalidate()
+        }
+    }
+
+    fun detach() {
+        if (!attached) return
+
+        attached = false
+
+        if (home.viewTreeObserver.isAlive) {
+            home.viewTreeObserver.removeOnPreDrawListener(
+                preDrawListener
+            )
+        }
+
+        hide()
     }
 }
