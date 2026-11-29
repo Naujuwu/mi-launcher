@@ -5,8 +5,10 @@ import android.content.Intent
 import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.net.Uri
@@ -23,6 +25,21 @@ internal const val MENU_HIDE = 3
 internal const val MENU_UNHIDE = 4
 internal const val MENU_RENAME = 5
 internal const val MENU_REMOVE_FOLDER = 6
+internal const val MENU_ADDHOME = 7
+
+// Botones del diálogo de Remove App
+internal const val ALERT_DELETE = 0
+internal const val ALERT_OFFHOME = 1
+internal const val ALERT_CANCEL = 2
+
+internal class AlertBtn(
+    val label: String,
+    val kind: Int,
+    val color: Int,
+    val bold: Boolean
+) {
+    val rect = RectF()
+}
 
 internal class MenuItem(
     val label: String,
@@ -41,6 +58,16 @@ internal class MenuState(density: Float) {
     var inLibrary = false
     var showLabel = true
 
+    // La app del menú está dentro de una carpeta abierta
+    var fromFolder = false
+
+    // Diálogo de Remove App (estilo iOS)
+    var alert = false
+    var alertTitle = ""
+    var alertLines: List<String> = emptyList()
+    val alertBtns = ArrayList<AlertBtn>()
+    val alertPanel = RectF()
+
     val icon = RectF()
     val panel = RectF()
     val rows = ArrayList<RectF>()
@@ -54,9 +81,36 @@ internal class MenuState(density: Float) {
         color = 0xEBF3F6FA.toInt()
     }
 
+    // Cristal del menú (con degradado, se ajusta al abrir)
+    val panelGlass = Paint(Paint.ANTI_ALIAS_FLAG)
+
     val panelBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x66FFFFFF
+        color = 0xB3FFFFFF.toInt()
         style = Paint.Style.STROKE
+        strokeWidth = 1.2f * density
+    }
+
+    val alertTitleText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF111111.toInt()
+        textSize = 17f * density
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+
+    val alertBodyText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xB33C3C43.toInt()
+        textSize = 13.5f * density
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    }
+
+    val alertBtnText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 17f * density
+        textAlign = Paint.Align.CENTER
+    }
+
+    val alertDivider = Paint().apply {
+        color = 0x26000000
         strokeWidth = density
     }
 
@@ -146,11 +200,37 @@ internal fun HomeView.openHomeMenu(pkg: String) {
     openAppMenu(pkg, r, false, !pressInDock)
 }
 
+// Menú de una app dentro de una carpeta abierta
+internal fun HomeView.openFolderAppMenu(pkg: String, index: Int) {
+    folderPanelGeometry()
+
+    val i = index - folderPage * 9
+    val col = i % 3
+    val row = i / 3
+
+    val size = folderIconSize()
+
+    val cx = folderPanel.left +
+        folderPanel.width() * 0.20f +
+        col * folderPanel.width() * 0.30f
+
+    val top = folderGridTop() + row * folderCellH()
+
+    openAppMenu(
+        pkg,
+        RectF(cx - size / 2f, top, cx + size / 2f, top + size),
+        false,
+        false,
+        true
+    )
+}
+
 internal fun HomeView.openAppMenu(
     pkg: String,
     icon: RectF,
     inLibrary: Boolean,
-    showLabel: Boolean
+    showLabel: Boolean,
+    fromFolder: Boolean = false
 ) {
     val list = ArrayList<MenuItem>()
 
@@ -163,13 +243,20 @@ internal fun HomeView.openAppMenu(
         list.addAll(menuShortcuts(pkg))
 
         if (inLibrary) {
-            if (libHidden().contains(pkg)) {
+            val hidden = libHidden().contains(pkg)
+
+            if (!hidden && libOffHome().contains(pkg)) {
+                list.add(MenuItem("Add to Home Screen", MENU_ADDHOME))
+            }
+
+            if (hidden) {
                 list.add(MenuItem("Unhide App", MENU_UNHIDE))
             } else {
                 list.add(MenuItem("Hide App", MENU_HIDE))
             }
         } else {
             list.add(MenuItem("Edit Home Screen", MENU_EDIT))
+            list.add(MenuItem("Hide App", MENU_HIDE))
         }
 
         list.add(MenuItem("Remove App", MENU_REMOVE))
@@ -179,17 +266,25 @@ internal fun HomeView.openAppMenu(
     menu.pkg = pkg
     menu.inLibrary = inLibrary
     menu.showLabel = showLabel
+    menu.fromFolder = fromFolder
+    menu.alert = false
     menu.icon.set(icon)
 
-    // Posición del panel: debajo del icono, o encima si no cabe
-    val rowH = dp(54f)
-    val panelW = min(width * 0.64f, dp(300f))
-    val panelH = rowH * list.size + dp(12f)
+    // Medidas del menú de iOS: filas de 43 dp, ~62 % del ancho
+    val rowH = dp(43f)
+    val padV = dp(9.5f)
+    val panelW = min(width * 0.62f, dp(280f))
+    val panelH = rowH * list.size + padV * 2f
     val margin = dp(16f)
 
-    val labelGap = if (showLabel) dp(26f) else dp(12f)
+    // Justo debajo del icono (tapa un poco la etiqueta), o encima si no cabe
+    val gap = when {
+        fromFolder -> dp(30f)
+        showLabel -> dp(14f)
+        else -> dp(12f)
+    }
 
-    var top = icon.bottom + labelGap
+    var top = icon.bottom + gap
 
     if (top + panelH > height - bottomInset - margin) {
         top = icon.top - dp(12f) - panelH
@@ -199,15 +294,31 @@ internal fun HomeView.openAppMenu(
         top = topInset + dp(8f)
     }
 
-    val left = (icon.centerX() - panelW / 2f)
-        .coerceIn(margin, width - margin - panelW)
+    // Alineado al borde izquierdo del icono (o al derecho si no cabe)
+    var left = icon.left
+
+    if (left + panelW > width - margin) {
+        left = icon.right - panelW
+    }
+
+    left = left.coerceIn(margin, width - margin - panelW)
 
     menu.panel.set(left, top, left + panelW, top + panelH)
+
+    menu.panelGlass.shader = LinearGradient(
+        left,
+        top,
+        left + panelW,
+        top + panelH,
+        0xF4EEF3FF.toInt(),
+        0xF2E3F3F2.toInt(),
+        Shader.TileMode.CLAMP
+    )
 
     menu.rows.clear()
 
     for (i in list.indices) {
-        val y = top + dp(6f) + i * rowH
+        val y = top + padV + i * rowH
 
         menu.rows.add(RectF(left, y, left + panelW, y + rowH))
     }
@@ -222,6 +333,8 @@ internal fun HomeView.openAppMenu(
 internal fun HomeView.closeAppMenu() {
     menu.open = false
     menu.gesture = false
+    menu.alert = false
+    menu.fromFolder = false
     menu.pkg = null
 
     invalidate()
@@ -233,8 +346,11 @@ internal fun HomeView.handleMenuTouch(e: MotionEvent): Boolean {
     if (menu.gesture) {
         when (e.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
-                val moved = abs(e.x - downX) > touchSlop ||
-                    abs(e.y - downY) > touchSlop
+                val x0 = if (menu.fromFolder) folderDownX else downX
+                val y0 = if (menu.fromFolder) folderDownY else downY
+
+                val moved = abs(e.x - x0) > touchSlop ||
+                    abs(e.y - y0) > touchSlop
 
                 if (moved) menuHandoff(e)
             }
@@ -261,8 +377,21 @@ internal fun HomeView.handleMenuTouch(e: MotionEvent): Boolean {
 private fun HomeView.menuHandoff(e: MotionEvent) {
     val pkg = menu.pkg
     val fromLibrary = menu.inLibrary
+    val fromFolder = menu.fromFolder
 
     closeAppMenu()
+
+    if (fromFolder && pkg != null) {
+        // Arrastre dentro de la carpeta abierta
+        folderDragPkg = pkg
+        dragX = e.x
+        dragY = e.y
+        mode = MODE_FOLDER
+
+        invalidate()
+
+        return
+    }
 
     lastX = e.x
     lastY = e.y
@@ -273,6 +402,11 @@ private fun HomeView.menuHandoff(e: MotionEvent) {
 }
 
 private fun HomeView.menuTap(x: Float, y: Float) {
+    if (menu.alert) {
+        alertTap(x, y)
+        return
+    }
+
     var picked = -1
 
     if (menu.panel.contains(x, y)) {
@@ -283,6 +417,12 @@ private fun HomeView.menuTap(x: Float, y: Float) {
 
     val item = menu.items.getOrNull(picked)
     val pkg = menu.pkg
+
+    // Remove App abre el diálogo, sin cerrar el menú
+    if (item != null && pkg != null && item.kind == MENU_REMOVE) {
+        showRemoveAlert(pkg)
+        return
+    }
 
     closeAppMenu()
 
@@ -307,7 +447,113 @@ private fun HomeView.menuTap(x: Float, y: Float) {
             invalidate()
         }
 
-        MENU_REMOVE -> {
+        MENU_RENAME -> {
+            store.folderIdFromSlot(pkg)?.let { showRenameFolderDialog(it) }
+        }
+
+        MENU_REMOVE_FOLDER -> removeFolder(pkg)
+
+        MENU_HIDE -> {
+            if (openFolderId != null) closeFolder()
+            libHide(pkg)
+        }
+
+        MENU_UNHIDE -> libUnhide(pkg)
+
+        MENU_ADDHOME -> libAddToHome(pkg)
+    }
+}
+
+// ───────────── Diálogo de Remove App (estilo iOS) ─────────────
+
+private fun menuWrap(text: String, p: Paint, maxW: Float): List<String> {
+    val out = ArrayList<String>()
+    var line = ""
+
+    for (word in text.split(" ")) {
+        val test = if (line.isEmpty()) word else "$line $word"
+
+        if (line.isNotEmpty() && p.measureText(test) > maxW) {
+            out.add(line)
+            line = word
+        } else {
+            line = test
+        }
+    }
+
+    if (line.isNotEmpty()) out.add(line)
+
+    return out
+}
+
+private fun HomeView.showRemoveAlert(pkg: String) {
+    val label = apps[pkg]?.label ?: pkg
+    val blue = 0xFF0A84FF.toInt()
+    val red = 0xFFE53935.toInt()
+
+    menu.alertBtns.clear()
+
+    val message: String
+
+    if (menu.inLibrary) {
+        menu.alertTitle = "Delete \u201c$label\u201d?"
+        message = "This will delete the app and its data."
+
+        menu.alertBtns.add(AlertBtn("Delete App", ALERT_DELETE, red, false))
+        menu.alertBtns.add(AlertBtn("Cancel", ALERT_CANCEL, blue, true))
+    } else {
+        menu.alertTitle = "Remove \u201c$label\u201d?"
+        message = "Removing from Home Screen will keep the app in your App Library."
+
+        menu.alertBtns.add(AlertBtn("Delete App", ALERT_DELETE, red, false))
+        menu.alertBtns.add(
+            AlertBtn("Remove from Home Screen", ALERT_OFFHOME, blue, false)
+        )
+        menu.alertBtns.add(AlertBtn("Cancel", ALERT_CANCEL, blue, true))
+    }
+
+    val panelW = min(width * 0.74f, dp(300f))
+
+    menu.alertLines = menuWrap(message, menu.alertBodyText, panelW - dp(40f))
+
+    val btnH = dp(48f)
+    val textH = dp(22f) + dp(6f) +
+        menu.alertLines.size * dp(18f) + dp(18f)
+
+    val panelH = textH + btnH * menu.alertBtns.size
+
+    val left = (width - panelW) / 2f
+    val top = height * 0.45f - panelH / 2f
+
+    menu.alertPanel.set(left, top, left + panelW, top + panelH)
+
+    var y = top + textH
+
+    for (b in menu.alertBtns) {
+        b.rect.set(left, y, left + panelW, y + btnH)
+        y += btnH
+    }
+
+    menu.alert = true
+    invalidate()
+}
+
+private fun HomeView.alertTap(x: Float, y: Float) {
+    val pkg = menu.pkg
+    val fromLibrary = menu.inLibrary
+
+    var kind = ALERT_CANCEL
+
+    for (b in menu.alertBtns) {
+        if (b.rect.contains(x, y)) kind = b.kind
+    }
+
+    closeAppMenu()
+
+    if (pkg == null) return
+
+    when (kind) {
+        ALERT_DELETE -> {
             try {
                 act.startActivity(
                     Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg"))
@@ -317,15 +563,63 @@ private fun HomeView.menuTap(x: Float, y: Float) {
             }
         }
 
-        MENU_RENAME -> {
-            store.folderIdFromSlot(pkg)?.let { showRenameFolderDialog(it) }
+        ALERT_OFFHOME -> {
+            if (openFolderId != null) closeFolder()
+            libRemoveFromHome(pkg)
         }
+    }
+}
 
-        MENU_REMOVE_FOLDER -> removeFolder(pkg)
+private fun HomeView.drawRemoveAlert(c: Canvas) {
+    c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), menu.dim)
 
-        MENU_HIDE -> libHide(pkg)
+    val rad = dp(28f)
+    val p = menu.alertPanel
 
-        MENU_UNHIDE -> libUnhide(pkg)
+    c.drawRoundRect(p, rad, rad, menu.panelFill)
+    c.drawRoundRect(p, rad, rad, menu.panelBorder)
+
+    c.drawText(
+        menu.alertTitle,
+        p.centerX(),
+        p.top + dp(34f),
+        menu.alertTitleText
+    )
+
+    for (i in menu.alertLines.indices) {
+        c.drawText(
+            menu.alertLines[i],
+            p.centerX(),
+            p.top + dp(58f) + i * dp(18f),
+            menu.alertBodyText
+        )
+    }
+
+    for (b in menu.alertBtns) {
+        c.drawLine(
+            b.rect.left,
+            b.rect.top,
+            b.rect.right,
+            b.rect.top,
+            menu.alertDivider
+        )
+
+        val tp = menu.alertBtnText
+
+        tp.color = b.color
+        tp.typeface = Typeface.create(
+            if (b.bold) "sans-serif-medium" else "sans-serif",
+            Typeface.NORMAL
+        )
+
+        val fm = tp.fontMetrics
+
+        c.drawText(
+            b.label,
+            b.rect.centerX(),
+            b.rect.centerY() - (fm.ascent + fm.descent) / 2f,
+            tp
+        )
     }
 }
 
@@ -346,26 +640,35 @@ private fun menuFit(text: String, p: Paint, maxW: Float): String {
 internal fun HomeView.drawAppMenu(c: Canvas) {
     val pkg = menu.pkg ?: return
 
-    c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), menu.dim)
+    // Diálogo de Remove App: solo se ve el diálogo
+    if (menu.alert) {
+        drawRemoveAlert(c)
+        return
+    }
 
-    // Icono levantado, nítido sobre el fondo desenfocado
+    // Sin desenfoque ni oscurecido: el icono pulsado crece un poco
     val r = menu.icon
     val app = apps[pkg]
 
+    c.save()
+    c.scale(1.08f, 1.08f, r.centerX(), r.centerY())
+
     if (store.isFolderSlot(pkg)) {
-        drawSlot(c, pkg, r.left, r.top, r.width(), menu.showLabel)
+        drawSlot(c, pkg, r.left, r.top, r.width(), false)
     } else if (app != null) {
         if (r.width() >= iconSize * 0.8f) {
-            drawSlot(c, pkg, r.left, r.top, r.width(), menu.showLabel)
+            drawSlot(c, pkg, r.left, r.top, r.width(), false)
         } else {
             c.drawBitmap(app.icon, null, r, iconPaint)
         }
     }
 
-    // Panel
-    val rad = dp(26f)
+    c.restore()
 
-    c.drawRoundRect(menu.panel, rad, rad, menu.panelFill)
+    // Panel de cristal
+    val rad = dp(28f)
+
+    c.drawRoundRect(menu.panel, rad, rad, menu.panelGlass)
     c.drawRoundRect(menu.panel, rad, rad, menu.panelBorder)
 
     for (i in menu.items.indices) {
@@ -378,7 +681,7 @@ internal fun HomeView.drawAppMenu(c: Canvas) {
         val glyphColor = if (red) 0xFFE53935.toInt() else 0xFF111111.toInt()
 
         val cy = row.centerY()
-        val ix = row.left + dp(33f)
+        val ix = row.left + dp(36f)
 
         when (item.kind) {
             MENU_SHORTCUT -> {
@@ -401,28 +704,32 @@ internal fun HomeView.drawAppMenu(c: Canvas) {
             }
 
             MENU_RENAME -> {
-                SfSymbols.draw(c, "pencil", ix, cy, dp(20f), glyphColor, 255, 0.07f)
+                SfSymbols.draw(c, "pencil", ix, cy, dp(20f), glyphColor, 255, 0.11f)
             }
 
             MENU_REMOVE,
             MENU_REMOVE_FOLDER -> {
-                SfSymbols.draw(c, "minus.circle", ix, cy, dp(24f), glyphColor, 255, 0.07f)
+                SfSymbols.draw(c, "minus.circle.fill", ix, cy, dp(23f), glyphColor)
+            }
+
+            MENU_ADDHOME -> {
+                SfSymbols.draw(c, "plus", ix, cy, dp(18f), glyphColor, 255, 0.09f)
             }
 
             MENU_HIDE -> {
-                SfSymbols.draw(c, "eye.slash", ix, cy, dp(16f), glyphColor, 255, 0.06f)
+                SfSymbols.draw(c, "eye.slash.fill", ix, cy, dp(16f), glyphColor)
             }
 
             MENU_UNHIDE -> {
-                SfSymbols.draw(c, "eye", ix, cy, dp(15f), glyphColor, 255, 0.06f)
+                SfSymbols.draw(c, "eye.fill", ix, cy, dp(15f), glyphColor)
             }
         }
 
         val fm = tp.fontMetrics
 
         c.drawText(
-            menuFit(item.label, tp, row.right - row.left - dp(80f)),
-            row.left + dp(66f),
+            menuFit(item.label, tp, row.right - row.left - dp(78f)),
+            row.left + dp(62f),
             cy - (fm.ascent + fm.descent) / 2f,
             tp
         )
