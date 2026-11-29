@@ -62,22 +62,16 @@ internal fun HomeView.drawPill(c: Canvas) {
         searchText.alpha = sa
         magPaint.alpha = sa
 
-        val r = dp(4.4f)
-
         val startX = cx - (iconW + gap + tw) / 2f
 
-        // Lupa centrada en vertical (círculo + mango)
-        val mx = startX + r
-        val my = cy - r * 0.25f
-
-        c.drawCircle(mx, my, r, magPaint)
-
-        c.drawLine(
-            mx + r * 0.72f,
-            my + r * 0.72f,
-            mx + r * 1.5f,
-            my + r * 1.5f,
-            magPaint
+        // Lupa de SF Symbols, centrada en vertical
+        SfSymbols.draw(
+            c,
+            "magnifyingglass",
+            startX + iconW / 2f,
+            cy,
+            dp(12f),
+            magPaint.color
         )
 
         // Texto centrado por la altura de sus mayúsculas
