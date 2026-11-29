@@ -34,6 +34,9 @@ internal object SfSymbols {
         "minus.circle" to 60745,
         "minus.circle.fill" to 60744,
         "square.grid.2x2" to 61085,
+        "square.grid.2x2.fill" to 61084,
+        "eye.fill" to 60425,
+        "eye.slash.fill" to 60426,
         "trash" to 61212,
         "xmark" to 61313,
         "checkmark" to 60238,
@@ -194,6 +197,7 @@ internal object SfSymbols {
      * Dibuja el símbolo centrado en (cx, cy) usando el contorno real del
      * glifo. [size] es el tamaño de la fuente en px. Devuelve false si el
      * símbolo no existe o la fuente aún no cargó.
+     * [weight] engrosa el trazo (por defecto peso normal).
      */
     fun draw(
         c: Canvas,
@@ -202,7 +206,8 @@ internal object SfSymbols {
         cy: Float,
         size: Float,
         color: Int,
-        alpha: Int = 255
+        alpha: Int = 255,
+        weight: Float = 0f
     ): Boolean {
         val tf = typeface ?: return false
         val code = code(name) ?: return false
@@ -213,6 +218,16 @@ internal object SfSymbols {
         paint.textSize = size
         paint.color = color
         paint.alpha = alpha * Color.alpha(color) / 255
+
+        // weight: grosor extra del trazo, como fracción del tamaño
+        // (0 = peso normal; ~0.07 = semibold; ~0.11 = bold)
+        if (weight > 0f) {
+            paint.style = Paint.Style.FILL_AND_STROKE
+            paint.strokeWidth = size * weight
+            paint.strokeJoin = Paint.Join.ROUND
+        } else {
+            paint.style = Paint.Style.FILL
+        }
 
         paint.getTextBounds(text, 0, text.length, bounds)
 
