@@ -155,6 +155,10 @@ internal class LibraryState(density: Float) {
     var hiddenLoaded = false
     var hiddenUnlocked = false
 
+    // Apps quitadas de las páginas de inicio (siguen en la biblioteca)
+    val offHome = HashSet<String>()
+    var offHomeLoaded = false
+
     val installCache = HashMap<String, Long>()
 
     val placeholder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -362,6 +366,39 @@ private fun HomeView.libSaveHidden() {
         .edit()
         .putStringSet("hidden", HashSet(lib.hidden))
         .apply()
+}
+
+internal fun HomeView.libOffHome(): MutableSet<String> {
+    if (!lib.offHomeLoaded) {
+        lib.offHome.addAll(
+            libPrefs().getStringSet("offhome", emptySet()) ?: emptySet()
+        )
+
+        lib.offHomeLoaded = true
+    }
+
+    return lib.offHome
+}
+
+private fun HomeView.libSaveOffHome() {
+    libPrefs()
+        .edit()
+        .putStringSet("offhome", HashSet(lib.offHome))
+        .apply()
+}
+
+// Remove from Home Screen: la app queda solo en la biblioteca
+internal fun HomeView.libRemoveFromHome(pkg: String) {
+    libOffHome().add(pkg)
+    libSaveOffHome()
+    reloadApps()
+}
+
+// Add to Home Screen: vuelve a colocarse en las páginas de inicio
+internal fun HomeView.libAddToHome(pkg: String) {
+    libOffHome().remove(pkg)
+    libSaveOffHome()
+    reloadApps()
 }
 
 internal fun HomeView.libHide(pkg: String) {
@@ -836,7 +873,9 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
         startX + iconW / 2f,
         rowY,
         dp(19f),
-        0xE6FFFFFF.toInt()
+        0xFFFFFFFF.toInt(),
+        255,
+        0.075f
     )
 
     c.drawText(
