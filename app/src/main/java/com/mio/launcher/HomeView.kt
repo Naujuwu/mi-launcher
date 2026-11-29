@@ -56,6 +56,9 @@ class HomeView(internal val act: Activity) : View(act) {
 
     internal val iconSize = iconPx.toFloat()
 
+    // Los iconos del dock son un poco más grandes
+    internal val dockIcon = iconSize * 1.06f
+
     internal val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     internal val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -324,8 +327,8 @@ class HomeView(internal val act: Activity) : View(act) {
             currentPage
         ) ?: return@Runnable
 
-        // Carpetas y modo edición: arrastre inmediato; apps: menú
-        if (store.isFolderSlot(pkg) || editMode) {
+        // Modo edición: arrastre inmediato; si no, menú (apps y carpetas)
+        if (editMode) {
             startDrag(pkg)
         } else {
             openHomeMenu(pkg)
@@ -365,20 +368,37 @@ class HomeView(internal val act: Activity) : View(act) {
         computeGeometry()
     }
 
+    // Botón Home: cierra lo que esté abierto y vuelve a la primera página
     fun goToFirstPage() {
-        if (menu.open) {
-            closeAppMenu()
-            return
-        }
+        if (menu.open) closeAppMenu()
 
-        if (editMode) {
-            editMode = false
-            invalidate()
-            return
-        }
+        editMode = false
+
+        if (openFolderId != null) closeFolder()
 
         if (currentPage != 0 && mode == MODE_NONE) {
             animateToPage(0)
+        }
+
+        invalidate()
+    }
+
+    // Gesto atrás: un solo paso hacia atrás cada vez
+    fun goBack() {
+        when {
+            menu.open -> closeAppMenu()
+
+            editMode -> {
+                editMode = false
+                invalidate()
+            }
+
+            openFolderId != null -> closeFolder()
+
+            libOnPage() && lib.open != null -> libCloseGroup()
+
+            currentPage > 0 && mode == MODE_NONE ->
+                animateToPage(currentPage - 1)
         }
     }
 
@@ -460,9 +480,9 @@ class HomeView(internal val act: Activity) : View(act) {
 
         if (w == 0f || h == 0f) return
 
-        val dockH = iconSize + dp(34f)
-        val dockSide = w * 0.032f
-        val dockBottom = h - bottomInset - dp(10f)
+        val dockH = dockIcon + dp(38f)
+        val dockSide = w * 0.026f
+        val dockBottom = h - bottomInset - dp(4f)
 
         dockRect.set(
             dockSide,
