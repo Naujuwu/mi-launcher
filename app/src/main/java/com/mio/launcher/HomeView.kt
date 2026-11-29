@@ -35,6 +35,9 @@ internal const val MODE_DRAG = 3
 internal const val MODE_FOLDER = 4
 internal const val MODE_LIBSCROLL = 5
 
+// Tiempo que hay que mantener pulsado para entrar al modo de edición
+internal const val EDIT_HOLD_MS = 1600L
+
 class HomeView(internal val act: Activity) : View(act) {
     internal val cols = 4
 
@@ -208,6 +211,9 @@ class HomeView(internal val act: Activity) : View(act) {
 
     internal var dragFromFolderId: String? = null
 
+    // El arrastre viene de la biblioteca de apps (hacia la pantalla de inicio)
+    internal var dragFromLibrary = false
+
     internal val folderLongPress = Runnable {
         val id = openFolderId ?: return@Runnable
         val folder = store.folders[id] ?: return@Runnable
@@ -333,6 +339,37 @@ class HomeView(internal val act: Activity) : View(act) {
             startDrag(pkg)
         } else {
             openHomeMenu(pkg)
+        }
+    }
+
+    // Mantener pulsado 1.6 s: entra al modo de edición (espacio libre, app o
+    // carpeta) o, en la biblioteca, empieza a arrastrar la app hacia el inicio
+    internal val editHold = Runnable {
+        if (editMode || openFolderId != null || renameEdit != null) {
+            return@Runnable
+        }
+
+        // El menú que abrió este mismo toque sigue con el dedo encima
+        if (menu.open && menu.gesture && !menu.fromFolder) {
+            val pkg = menu.pkg ?: return@Runnable
+
+            if (menu.inLibrary) {
+                libStartDrag(pkg)
+            } else {
+                closeAppMenu()
+                editMode = true
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                invalidate()
+            }
+
+            return@Runnable
+        }
+
+        // Espacio libre de la pantalla de inicio (sin menú)
+        if (!menu.open && mode == MODE_PRESS && !libOnPage()) {
+            editMode = true
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            invalidate()
         }
     }
 
@@ -697,6 +734,9 @@ class HomeView(internal val act: Activity) : View(act) {
                     ViewConfiguration.getLongPressTimeout().toLong()
                 )
 
+                ui.removeCallbacks(editHold)
+                ui.postDelayed(editHold, EDIT_HOLD_MS)
+
                 return true
             }
 
@@ -716,6 +756,7 @@ class HomeView(internal val act: Activity) : View(act) {
                             abs(dy) > touchSlop
                         ) {
                             ui.removeCallbacks(longPress)
+                            ui.removeCallbacks(editHold)
 
                             // Modo edición: arrastrar sin mantener pulsado
                             if (editMode && !libOnPage()) {
@@ -771,6 +812,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
             MotionEvent.ACTION_UP -> {
                 ui.removeCallbacks(longPress)
+                ui.removeCallbacks(editHold)
                 ui.removeCallbacks(edgeRunnable)
 
                 when (mode) {
@@ -827,6 +869,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
             MotionEvent.ACTION_CANCEL -> {
                 ui.removeCallbacks(longPress)
+                ui.removeCallbacks(editHold)
                 ui.removeCallbacks(edgeRunnable)
 
                 if (mode == MODE_SWIPE) {
@@ -835,6 +878,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
                 dragPkg = null
                 dragFromFolderId = null
+                dragFromLibrary = false
                 mode = MODE_NONE
 
                 invalidate()
