@@ -23,6 +23,7 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
+import java.text.Normalizer
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -30,6 +31,7 @@ import kotlin.math.max
 internal const val LIB_APP = 0
 internal const val LIB_GROUP = 1
 internal const val LIB_BACK = 2
+internal const val LIB_ROW = 4
 internal const val LIB_SEARCH = 3
 
 // Clave especial: lista con todas las apps
@@ -93,6 +95,11 @@ internal class LibGroup(
     val pkgs: List<String>
 )
 
+internal class LibSection(
+    val letter: Char,
+    val y: Float
+)
+
 internal class LibHit(
     val rect: RectF,
     val kind: Int,
@@ -116,6 +123,32 @@ internal class LibraryState(density: Float) {
     val hits = ArrayList<LibHit>()
     val catCache = HashMap<String, String>()
     val tmp = Rect()
+
+    // Lista alfabética (buscador de la biblioteca)
+    var allSorted: List<String> = emptyList()
+    val sections = ArrayList<LibSection>()
+    val indexRect = RectF()
+
+    val rowText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = 17f * density
+        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        setShadowLayer(2f * density, 0f, 0.5f * density, 0x73000000)
+    }
+
+    val sectionText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = 22f * density
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        setShadowLayer(2f * density, 0f, 0.5f * density, 0x73000000)
+    }
+
+    val indexText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xE6FFFFFF.toInt()
+        textSize = 10.5f * density
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+    }
 
     // Hidden: apps ocultas, se ven solo tras desbloquear con biometría
     val hidden = HashSet<String>()
@@ -425,6 +458,25 @@ private fun HomeView.libInstallTime(pkg: String): Long =
         }
     }
 
+private const val INDEX_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ#"
+
+private fun libNorm(label: String): String =
+    Normalizer.normalize(label, Normalizer.Form.NFD)
+        .replace(Regex("\\p{Mn}+"), "")
+
+private fun libLetter(label: String): Char {
+    val c = libNorm(label).trim().firstOrNull()?.uppercaseChar() ?: return '#'
+
+    return if (c in 'A'..'Z') c else '#'
+}
+
+private fun libRank(letter: Char): Int =
+    if (letter == '#') 26 else letter - 'A'
+
+// Barra de búsqueda fija: vista general y lista alfabética
+internal fun HomeView.libHasBar(): Boolean =
+    lib.open == null || lib.open == LIB_ALL
+
 internal fun HomeView.libBuild() {
     val hidden = libHidden()
 
@@ -467,6 +519,15 @@ internal fun HomeView.libBuild() {
     out.add(LibGroup(LIB_HIDDEN, hiddenApps))
 
     lib.groups = out
+
+    // Lista vertical alfabética (A-Z y al final #)
+    lib.allSorted = visible.sortedWith(
+        compareBy<String>(
+            { libRank(libLetter(apps[it]?.label ?: it)) },
+            { libNorm(apps[it]?.label ?: it).lowercase() }
+        )
+    )
+
     invalidate()
 }
 
@@ -530,8 +591,14 @@ internal fun HomeView.libReleaseTracker() {
 
 internal fun HomeView.libTap(x: Float, y: Float) {
     // La barra de búsqueda está fija encima del contenido
-    if (lib.open == null && lib.searchRect.contains(x, y)) {
-        libOpenGroup(LIB_ALL)
+    if (libHasBar() && lib.searchRect.contains(x, y)) {
+        if (lib.open == null) libOpenGroup(LIB_ALL) else libCloseGroup()
+        return
+    }
+
+    // Índice alfabético de la derecha
+    if (lib.open == LIB_ALL && lib.indexRect.contains(x, y)) {
+        libJumpToIndex(y)
         return
     }
 
@@ -543,7 +610,7 @@ internal fun HomeView.libTap(x: Float, y: Float) {
         if (!h.rect.contains(x, cy)) continue
 
         when (h.kind) {
-            LIB_APP -> h.key?.let { launch(it) }
+            LIB_APP, LIB_ROW -> h.key?.let { launch(it) }
             LIB_GROUP -> h.key?.let { libOpenGroup(it) }
             LIB_BACK -> libCloseGroup()
         }
@@ -552,19 +619,43 @@ internal fun HomeView.libTap(x: Float, y: Float) {
     }
 
     // Tocar fuera de las apps cierra la categoría abierta
-    if (lib.open != null) {
+    if (lib.open != null && lib.open != LIB_ALL) {
         libCloseGroup()
     }
 }
 
+// Salta a la letra tocada en el índice
+private fun HomeView.libJumpToIndex(y: Float) {
+    val r = lib.indexRect
+    val step = r.height() / INDEX_LETTERS.length
+
+    val i = ((y - r.top) / step).toInt()
+        .coerceIn(0, INDEX_LETTERS.length - 1)
+
+    val sec = lib.sections.firstOrNull { libRank(it.letter) >= i }
+        ?: lib.sections.lastOrNull()
+        ?: return
+
+    lib.fling?.cancel()
+
+    lib.scroll = (sec.y - (libAreaTop() + dp(54f) + dp(8f)))
+        .coerceIn(0f, lib.maxScroll)
+
+    invalidate()
+}
+
 // ───────────── Dibujo ─────────────
 
-private fun HomeView.libFit(text: String, maxW: Float): String {
-    if (lib.label.measureText(text) <= maxW) return text
+private fun HomeView.libFit(
+    text: String,
+    maxW: Float,
+    p: Paint = lib.label
+): String {
+    if (p.measureText(text) <= maxW) return text
 
     var s = text
 
-    while (s.isNotEmpty() && lib.label.measureText(s + "…") > maxW) {
+    while (s.isNotEmpty() && p.measureText(s + "…") > maxW) {
         s = s.dropLast(1)
     }
 
@@ -584,7 +675,7 @@ internal fun HomeView.libAreaTop(): Float =
 
 // Máscaras del desvanecido superior. Devuelve el alto de la franja.
 private fun HomeView.libEnsureMasks(areaTop: Float) {
-    val bar = lib.open == null
+    val bar = libHasBar()
 
     val holdStart = if (bar) areaTop else topInset * 0.5f
     val holdEnd = if (bar) areaTop + dp(54f) else topInset + dp(8f)
@@ -710,7 +801,7 @@ internal fun HomeView.drawLibrary(c: Canvas, offX: Float) {
 
 // Barra de búsqueda fija: se queda en su lugar mientras las categorías suben
 internal fun HomeView.drawLibraryBar(c: Canvas) {
-    if (lib.open != null) return
+    if (!libHasBar()) return
 
     val offX = (store.pages.size - currentPage) * width + pageOffset
 
@@ -755,7 +846,34 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
         lib.hint
     )
 
+    if (lib.open == LIB_ALL) {
+        drawLibraryIndex(c, w)
+    }
+
     c.restore()
+}
+
+// Índice A-Z a la derecha de la lista (fijo, no se desplaza)
+private fun HomeView.drawLibraryIndex(c: Canvas, w: Float) {
+    val top = libAreaTop() + dp(54f) + dp(26f)
+    val bottom = height - bottomInset - dp(26f)
+    val step = (bottom - top) / INDEX_LETTERS.length
+    val cx = w - dp(15f)
+
+    lib.indexRect.set(w - dp(38f), top, w, bottom)
+
+    val fm = lib.indexText.fontMetrics
+
+    for (i in INDEX_LETTERS.indices) {
+        val cy = top + (i + 0.5f) * step
+
+        c.drawText(
+            INDEX_LETTERS[i].toString(),
+            cx,
+            cy - (fm.ascent + fm.descent) / 2f,
+            lib.indexText
+        )
+    }
 }
 
 private fun HomeView.drawLibraryOverview(
@@ -948,6 +1066,8 @@ private fun HomeView.drawLibraryGroup(
 ): Float {
     val key = lib.open ?: return areaTop
 
+    if (key == LIB_ALL) return drawLibraryList(c, areaTop)
+
     val pkgs: List<String>
     val title: String
 
@@ -1020,12 +1140,26 @@ internal fun HomeView.libLongPress() {
     for (i in lib.hits.indices.reversed()) {
         val h = lib.hits[i]
 
-        if (h.kind != LIB_APP || !h.rect.contains(downX, cy)) continue
+        if (
+            (h.kind != LIB_APP && h.kind != LIB_ROW) ||
+            !h.rect.contains(downX, cy)
+        ) continue
 
         val pkg = h.key ?: return
 
         val r = RectF(h.rect)
         r.offset(0f, -lib.scroll)
+
+        // Fila de la lista alfabética: el icono queda a la izquierda
+        if (h.kind == LIB_ROW) {
+            val il = libListIcon()
+            val side = libListSide()
+            val top = r.top + (r.height() - il) / 2f
+
+            openAppMenu(pkg, RectF(side, top, side + il, top + il), true, false)
+
+            return
+        }
 
         // Celda grande (categoría abierta) o icono pequeño (tarjeta)
         val isCell = r.width() >= iconSize * 1.2f
@@ -1047,4 +1181,64 @@ internal fun HomeView.libLongPress() {
 
         return
     }
+}
+
+private fun HomeView.libListIcon(): Float = dp(52f)
+
+private fun HomeView.libListSide(): Float = dp(20f)
+
+// Todas las apps: lista vertical y alfabética, con letras de sección
+private fun HomeView.drawLibraryList(c: Canvas, areaTop: Float): Float {
+    val w = width.toFloat()
+    val side = libListSide()
+    val il = libListIcon()
+    val rowH = dp(72f)
+    val hdrH = dp(44f)
+    val textX = side + il + dp(16f)
+    val maxText = w - textX - dp(44f)
+
+    var y = areaTop + dp(54f) + dp(20f)
+    var last = ' '
+
+    lib.sections.clear()
+
+    for (pkg in lib.allSorted) {
+        val app = apps[pkg] ?: continue
+        val letter = libLetter(app.label)
+
+        if (letter != last) {
+            last = letter
+
+            lib.sections.add(LibSection(letter, y))
+
+            c.drawText(
+                letter.toString(),
+                side,
+                y + dp(32f),
+                lib.sectionText
+            )
+
+            y += hdrH
+        }
+
+        val top = y + (rowH - il) / 2f
+        val r = RectF(side, top, side + il, top + il)
+
+        c.drawBitmap(app.icon, null, r, iconPaint)
+
+        drawBadge(c, pkg, side, top, il)
+
+        c.drawText(
+            libFit(app.label, maxText, lib.rowText),
+            textX,
+            libBaseline(lib.rowText, y + rowH / 2f),
+            lib.rowText
+        )
+
+        lib.hits.add(LibHit(RectF(0f, y, w, y + rowH), LIB_ROW, pkg))
+
+        y += rowH
+    }
+
+    return y
 }
