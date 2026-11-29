@@ -92,22 +92,42 @@ internal class MenuState(density: Float) {
     }
 
     val alertTitleText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF111111.toInt()
-        textSize = 17f * density
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        color = 0xFF0B1B1F.toInt()
+        textSize = 21f * density
+        textAlign = Paint.Align.LEFT
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
     }
 
     val alertBodyText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xB33C3C43.toInt()
-        textSize = 13.5f * density
-        textAlign = Paint.Align.CENTER
+        color = 0xFF5E7B8C.toInt()
+        textSize = 16f * density
+        textAlign = Paint.Align.LEFT
         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
     }
 
     val alertBtnText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 17f * density
+        textSize = 18f * density
         textAlign = Paint.Align.CENTER
+    }
+
+    // iOS 26: cristal del diálogo, borde de brillo y botones tipo píldora
+    val alertDim = Paint().apply {
+        color = 0x26000000
+    }
+
+    val alertGlass = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    val alertRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.2f * density
+    }
+
+    val alertPillFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xA6B8C9DC.toInt()
+    }
+
+    val alertPillCancel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x8C9FD3D2.toInt()
     }
 
     // Botón "−" del modo de edición (cristal gris con borde claro)
@@ -550,26 +570,50 @@ private fun HomeView.showRemoveAlert(pkg: String, withHide: Boolean = false) {
         menu.alertBtns.add(AlertBtn("Cancel", ALERT_CANCEL, blue, true))
     }
 
-    val panelW = min(width * 0.74f, dp(300f))
+    val panelW = min(width * 0.86f, dp(340f))
+    val pad = dp(24f)
 
-    menu.alertLines = menuWrap(message, menu.alertBodyText, panelW - dp(40f))
+    menu.alertLines = menuWrap(message, menu.alertBodyText, panelW - pad * 2f)
 
-    val btnH = dp(48f)
-    val textH = dp(22f) + dp(6f) +
-        menu.alertLines.size * dp(18f) + dp(18f)
+    val titleH = dp(26f)
+    val lineH = dp(21f)
+    val btnH = dp(52f)
+    val gap = dp(10f)
+    val n = menu.alertBtns.size
 
-    val panelH = textH + btnH * menu.alertBtns.size
+    val textH = pad + titleH + dp(8f) + menu.alertLines.size * lineH + dp(22f)
+    val panelH = textH + n * btnH + (n - 1) * gap + pad
 
     val left = (width - panelW) / 2f
     val top = height * 0.45f - panelH / 2f
 
     menu.alertPanel.set(left, top, left + panelW, top + panelH)
 
+    menu.alertGlass.shader = LinearGradient(
+        left,
+        top,
+        left + panelW,
+        top + panelH,
+        0xD1D6F3F1.toInt(),
+        0xD1D9E4FF.toInt(),
+        Shader.TileMode.CLAMP
+    )
+
+    menu.alertRim.shader = LinearGradient(
+        left,
+        top,
+        left,
+        top + panelH,
+        0xF2FFFFFF.toInt(),
+        0x2EFFFFFF,
+        Shader.TileMode.CLAMP
+    )
+
     var y = top + textH
 
     for (b in menu.alertBtns) {
-        b.rect.set(left, y, left + panelW, y + btnH)
-        y += btnH
+        b.rect.set(left + pad, y, left + panelW - pad, y + btnH)
+        y += btnH + gap
     }
 
     menu.alert = true
@@ -614,46 +658,42 @@ private fun HomeView.alertTap(x: Float, y: Float) {
 }
 
 private fun HomeView.drawRemoveAlert(c: Canvas) {
-    c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), menu.dim)
+    c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), menu.alertDim)
 
-    val rad = dp(28f)
+    val rad = dp(40f)
     val p = menu.alertPanel
+    val pad = dp(24f)
 
-    c.drawRoundRect(p, rad, rad, menu.panelFill)
-    c.drawRoundRect(p, rad, rad, menu.panelBorder)
+    c.drawRoundRect(p, rad, rad, menu.alertGlass)
+    c.drawRoundRect(p, rad, rad, menu.alertRim)
 
     c.drawText(
         menu.alertTitle,
-        p.centerX(),
-        p.top + dp(34f),
+        p.left + pad,
+        p.top + pad + dp(20f),
         menu.alertTitleText
     )
 
     for (i in menu.alertLines.indices) {
         c.drawText(
             menu.alertLines[i],
-            p.centerX(),
-            p.top + dp(58f) + i * dp(18f),
+            p.left + pad,
+            p.top + pad + dp(26f) + dp(8f) + dp(15f) + i * dp(21f),
             menu.alertBodyText
         )
     }
 
     for (b in menu.alertBtns) {
-        c.drawLine(
-            b.rect.left,
-            b.rect.top,
-            b.rect.right,
-            b.rect.top,
-            menu.alertDivider
-        )
+        val h = b.rect.height() / 2f
+        val fill = if (b.kind == ALERT_CANCEL) menu.alertPillCancel else menu.alertPillFill
+
+        c.drawRoundRect(b.rect, h, h, fill)
 
         val tp = menu.alertBtnText
 
-        tp.color = b.color
-        tp.typeface = Typeface.create(
-            if (b.bold) "sans-serif-medium" else "sans-serif",
-            Typeface.NORMAL
-        )
+        // Texto negro, salvo la acción destructiva en rojo
+        tp.color = if (b.kind == ALERT_DELETE) 0xFFE53935.toInt() else 0xFF000000.toInt()
+        tp.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 
         val fm = tp.fontMetrics
 
