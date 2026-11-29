@@ -20,16 +20,16 @@ class MainActivity : Activity() {
 
     private lateinit var home: HomeView
 
+    private var dockGlassOverlay: DockGlassOverlay? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Permitir que el wallpaper del sistema se muestre
-        // detrás de la ventana del launcher.
+        // Mostrar el wallpaper detrás del launcher.
         window.addFlags(
             WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER
         )
 
-        // Fondo transparente para no ocultar el wallpaper.
         window.setBackgroundDrawable(
             ColorDrawable(Color.TRANSPARENT)
         )
@@ -39,12 +39,24 @@ class MainActivity : Activity() {
         home = HomeView(this)
         setContentView(home)
 
+        // Crear el overlay independiente del Dock.
+        dockGlassOverlay = DockGlassOverlay(
+            this,
+            home
+        ).also {
+            it.attach()
+        }
+
         ViewCompat.setOnApplyWindowInsetsListener(home) { _, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars()
             )
 
-            home.setInsets(bars.top, bars.bottom)
+            home.setInsets(
+                bars.top,
+                bars.bottom
+            )
+
             insets
         }
 
@@ -53,6 +65,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+
         home.reloadApps()
         checkNotificationAccess()
     }
@@ -73,20 +86,29 @@ class MainActivity : Activity() {
             if (!NotifService.connected) {
                 try {
                     NotificationListenerService.requestRebind(
-                        ComponentName(this, NotifService::class.java)
+                        ComponentName(
+                            this,
+                            NotifService::class.java
+                        )
                     )
                 } catch (e: Exception) {
                     // Sin acceso todavía.
                 }
             }
+
             return
         }
 
-        val prefs = getSharedPreferences("layout", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences(
+            "layout",
+            Context.MODE_PRIVATE
+        )
 
         if (prefs.getBoolean("askedNotif", false)) return
 
-        prefs.edit().putBoolean("askedNotif", true).apply()
+        prefs.edit()
+            .putBoolean("askedNotif", true)
+            .apply()
 
         AlertDialog.Builder(this)
             .setTitle("Globos de notificaciones")
@@ -95,22 +117,29 @@ class MainActivity : Activity() {
             )
             .setPositiveButton("Activar") { _, _ ->
                 startActivity(
-                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                    Intent(
+                        Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
+                    )
                 )
             }
             .setNegativeButton("Ahora no", null)
             .show()
     }
 
-    // Botón Home: vuelve a la primera página.
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         home.goToFirstPage()
     }
 
-    // Gesto atrás.
     @Deprecated("Launcher: el gesto atrás da un solo paso")
     override fun onBackPressed() {
         home.goBack()
+    }
+
+    override fun onDestroy() {
+        dockGlassOverlay?.detach()
+        dockGlassOverlay = null
+
+        super.onDestroy()
     }
 }
