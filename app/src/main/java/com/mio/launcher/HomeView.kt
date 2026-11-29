@@ -217,12 +217,8 @@ class HomeView(internal val act: Activity) : View(act) {
         val idx = folderCellAt(folderDownX, folderDownY)
         val pkg = folder.apps.getOrNull(idx) ?: return@Runnable
 
-        folderDragPkg = pkg
-        dragX = folderDownX
-        dragY = folderDownY
-
-        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        invalidate()
+        // Menú de la app; si el dedo se mueve, empieza el arrastre
+        openFolderAppMenu(pkg, idx)
     }
 
     internal var folderDownX = 0f
@@ -447,7 +443,9 @@ class HomeView(internal val act: Activity) : View(act) {
             loaded = true
         }
 
-        store.reconcile(apps.filterKeys { it !in libHidden() })
+        store.reconcile(
+            apps.filterKeys { it !in libHidden() && it !in libOffHome() }
+        )
         store.save()
 
         val wasOnLibrary = currentPage >= store.pages.size
@@ -596,7 +594,8 @@ class HomeView(internal val act: Activity) : View(act) {
 
     override fun onDraw(canvas: Canvas) {
         val folderOpen = openFolderId != null
-        val blurBg = folderOpen || menu.open
+        // El menú de apps no desenfoca el fondo
+        val blurBg = folderOpen
 
         if (blurBg &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
