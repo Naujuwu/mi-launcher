@@ -20,6 +20,7 @@ import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.animation.DecelerateInterpolator
@@ -27,6 +28,7 @@ import android.widget.Toast
 import java.text.Normalizer
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 
 internal const val LIB_APP = 0
 internal const val LIB_GROUP = 1
@@ -369,9 +371,63 @@ internal fun HomeView.libRemoveFromHome(pkg: String) {
 }
 
 internal fun HomeView.libAddToHome(pkg: String) {
+    // Una app oculta se muestra de nuevo al añadirla al inicio
+    if (libHidden().remove(pkg)) libSaveHidden()
+
     libOffHome().remove(pkg)
     libSaveOffHome()
     reloadApps()
+}
+
+// Mantener pulsada una app de la biblioteca: se arrastra hasta el inicio.
+// Solo las apps que están fuera del inicio y no están ocultas.
+internal fun HomeView.libStartDrag(pkg: String) {
+    if (pkg in libHidden() || pkg !in libOffHome()) return
+
+    closeAppMenu()
+    lib.fling?.cancel()
+    resetHover()
+
+    dragPkg = pkg
+    dragFromLibrary = true
+
+    srcInDock = false
+    srcPage = -1
+    srcIndex = -1
+
+    dragX = lastX
+    dragY = lastY
+
+    edgeDir = 0
+    mode = MODE_DRAG
+
+    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    parent?.requestDisallowInterceptTouchEvent(true)
+    invalidate()
+}
+
+// Suelta la app arrastrada desde la biblioteca en un espacio libre del inicio
+internal fun HomeView.dropFromLibrary(pkg: String) {
+    // Sobre la propia biblioteca no hay dónde soltar
+    if (libOnPage()) return
+
+    val dIdx = dockCellAt(dragX, dragY)
+    val gIdx = if (dIdx >= 0) -1 else gridCellAt(dragX, dragY)
+    val idx = if (dIdx >= 0) dIdx else gIdx
+
+    if (idx < 0) return
+
+    val slots: Array<String?> = if (dIdx >= 0) {
+        store.dock
+    } else {
+        store.pages.getOrNull(currentPage) ?: return
+    }
+
+    // Solo se suelta en un espacio libre
+    if (slots.getOrNull(idx) != null) return
+
+    slots[idx] = pkg
+    libAddToHome(pkg)
 }
 
 internal fun HomeView.libHide(pkg: String) {
@@ -857,9 +913,15 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
 }
 
 private fun HomeView.drawLibraryIndex(c: Canvas, w: Float) {
-    val top = libAreaTop() + dp(54f) + dp(26f)
-    val bottom = height - bottomInset - dp(26f)
-    val step = (bottom - top) / INDEX_LETTERS.length
+    val areaTop = libAreaTop() + dp(54f) + dp(26f)
+    val areaBottom = height - bottomInset - dp(26f)
+    val area = areaBottom - areaTop
+
+    // Columna compacta, centrada en el lado derecho (como en iOS)
+    val step = min(dp(13.5f), area / INDEX_LETTERS.length)
+    val total = step * INDEX_LETTERS.length
+    val top = areaTop + (area - total) / 2f
+    val bottom = top + total
     val cx = w - dp(13f)
 
     lib.indexRect.set(w - dp(34f), top, w, bottom)
