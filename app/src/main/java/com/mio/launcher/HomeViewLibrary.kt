@@ -731,27 +731,21 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
     c.drawRoundRect(field, dp(27f), dp(27f), lib.cardBorder)
 
     val rowY = field.centerY()
-    val mr = dp(7.5f)
-
-    // Lupa (círculo + mango) y texto, centrados como grupo
+    // Lupa de SF Symbols y texto, centrados como grupo
     val label = "App Library"
-    val iconW = mr * 2.5f
+    val iconW = dp(18f)
     val gapIT = dp(9f)
     val textW = lib.hint.measureText(label)
 
     val startX = field.centerX() - (iconW + gapIT + textW) / 2f
 
-    val mx = startX + mr
-    val my = rowY - mr * 0.25f
-
-    c.drawCircle(mx, my, mr, lib.glyph)
-
-    c.drawLine(
-        mx + mr * 0.72f,
-        my + mr * 0.72f,
-        mx + mr * 1.5f,
-        my + mr * 1.5f,
-        lib.glyph
+    SfSymbols.draw(
+        c,
+        "magnifyingglass",
+        startX + iconW / 2f,
+        rowY,
+        dp(19f),
+        0xE6FFFFFF.toInt()
     )
 
     c.drawText(
