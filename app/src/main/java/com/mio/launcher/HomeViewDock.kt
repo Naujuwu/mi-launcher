@@ -1,7 +1,10 @@
+
 package com.mio.launcher
 
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import kotlin.math.max
 
 internal fun HomeView.drawPill(c: Canvas) {
@@ -36,25 +39,66 @@ internal fun HomeView.drawPill(c: Canvas) {
         pillTop + pillH
     )
 
+    val radius = pillH / 2f
+
+    // Liquid Glass: superficie translúcida
+    glassPaint.style = Paint.Style.FILL
     glassPaint.shader = null
-    glassPaint.color = 0x33FFFFFF
+    glassPaint.color = 0x38FFFFFF
+
+    glassPaint.setShadowLayer(
+        dp(9f),
+        0f,
+        dp(2f),
+        0x44000000
+    )
 
     c.drawRoundRect(
         pillRect,
-        pillH / 2f,
-        pillH / 2f,
+        radius,
+        radius,
         glassPaint
     )
 
+    glassPaint.clearShadowLayer()
+
+    // Reflejo superficial
+    glassPaint.color = 0x12FFFFFF
+
+    c.drawRoundRect(
+        pillRect,
+        radius,
+        radius,
+        glassPaint
+    )
+
+    // Borde exterior
     val half = pillBorder.strokeWidth / 2f
     pillRect.inset(half, half)
 
     c.drawRoundRect(
         pillRect,
-        pillRect.height() / 2f,
-        pillRect.height() / 2f,
+        radius,
+        radius,
         pillBorder
     )
+
+    // Reflejo interior
+    val highlightRect = RectF(pillRect)
+    highlightRect.inset(dp(1.2f), dp(1.2f))
+
+    glassPaint.style = Paint.Style.STROKE
+    glassPaint.strokeWidth = dp(0.65f)
+    glassPaint.color = 0x30FFFFFF
+
+    c.drawRoundRect(
+        highlightRect,
+        radius,
+        radius,
+        glassPaint
+    )
+
+    glassPaint.style = Paint.Style.FILL
 
     val sa = ((1f - dotsMix) * 255f).toInt()
 
@@ -64,7 +108,6 @@ internal fun HomeView.drawPill(c: Canvas) {
 
         val startX = cx - (iconW + gap + tw) / 2f
 
-        // Lupa de SF Symbols, centrada en vertical
         SfSymbols.draw(
             c,
             "magnifyingglass",
@@ -76,7 +119,6 @@ internal fun HomeView.drawPill(c: Canvas) {
             0.075f
         )
 
-        // Texto centrado por la altura de sus mayúsculas
         searchText.getTextBounds("S", 0, 1, lib.tmp)
 
         c.drawText(
@@ -117,8 +159,17 @@ internal fun HomeView.drawPill(c: Canvas) {
 internal fun HomeView.drawDock(c: Canvas) {
     val rad = dp(38f)
 
+    // Superficie principal de cristal
+    glassPaint.style = Paint.Style.FILL
     glassPaint.color = Color.WHITE
     glassPaint.shader = dockShader
+
+    glassPaint.setShadowLayer(
+        dp(13f),
+        0f,
+        dp(4f),
+        0x55000000
+    )
 
     c.drawRoundRect(
         dockRect,
@@ -127,8 +178,20 @@ internal fun HomeView.drawDock(c: Canvas) {
         glassPaint
     )
 
+    glassPaint.clearShadowLayer()
     glassPaint.shader = null
 
+    // Reflejo de luz sobre el cristal
+    glassPaint.color = 0x12FFFFFF
+
+    c.drawRoundRect(
+        dockRect,
+        rad,
+        rad,
+        glassPaint
+    )
+
+    // Contorno exterior
     c.drawRoundRect(
         dockRect,
         rad,
@@ -136,6 +199,24 @@ internal fun HomeView.drawDock(c: Canvas) {
         borderPaint
     )
 
+    // Borde luminoso interior
+    val innerRect = RectF(dockRect)
+    innerRect.inset(dp(1.5f), dp(1.5f))
+
+    glassPaint.style = Paint.Style.STROKE
+    glassPaint.strokeWidth = dp(0.7f)
+    glassPaint.color = 0x32FFFFFF
+
+    c.drawRoundRect(
+        innerRect,
+        rad - dp(1.5f),
+        rad - dp(1.5f),
+        glassPaint
+    )
+
+    glassPaint.style = Paint.Style.FILL
+
+    // Iconos originales del Dock
     for (i in 0 until 4) {
         val slot = store.dock[i] ?: continue
 
