@@ -69,13 +69,16 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // Botón Home: vuelve a la primera página
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         home.goToFirstPage()
     }
 
-    @Deprecated("Launcher: el botón atrás solo vuelve a la primera página")
+    // Gesto atrás: un solo paso hacia atrás (cierra menú, carpeta o
+    // categoría; si no hay nada abierto, va a la página anterior)
+    @Deprecated("Launcher: el gesto atrás da un solo paso")
     override fun onBackPressed() {
-        home.goToFirstPage()
+        home.goBack()
     }
 }
