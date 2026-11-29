@@ -18,6 +18,7 @@ private fun drawLiquidRefraction(
     strength: Float
 ) {
     c.save()
+
     c.clipPath(Path().apply {
         addRoundRect(
             rect,
@@ -29,7 +30,6 @@ private fun drawLiquidRefraction(
 
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    // Luz diagonal: sensación de cristal curvado
     p.shader = LinearGradient(
         rect.left,
         rect.top,
@@ -48,7 +48,6 @@ private fun drawLiquidRefraction(
     c.drawRect(rect, p)
     p.shader = null
 
-    // Reflejo concentrado superior izquierdo
     p.shader = RadialGradient(
         rect.left + rect.width() * 0.22f,
         rect.top + rect.height() * 0.08f,
@@ -65,7 +64,6 @@ private fun drawLiquidRefraction(
     c.drawRect(rect, p)
     p.shader = null
 
-    // Reflejo inferior: volumen de lente
     p.shader = RadialGradient(
         rect.right - rect.width() * 0.15f,
         rect.bottom,
@@ -82,10 +80,10 @@ private fun drawLiquidRefraction(
     c.drawRect(rect, p)
     p.shader = null
 
-    // Líneas ópticas curvas
     p.style = Paint.Style.STROKE
     p.strokeCap = Paint.Cap.ROUND
     p.strokeWidth = 1f
+
     p.color = Color.argb(
         (42 * strength).toInt(),
         255, 255, 255
@@ -106,8 +104,8 @@ private fun drawLiquidRefraction(
 
     c.drawPath(curve, p)
 
-    // Segundo reflejo curvo
     p.strokeWidth = 0.7f
+
     p.color = Color.argb(
         (23 * strength).toInt(),
         255, 255, 255
@@ -174,7 +172,6 @@ internal fun HomeView.drawPill(c: Canvas) {
         glassPaint
     )
 
-    // Refracción óptica
     drawLiquidRefraction(
         c,
         pillRect,
@@ -182,9 +179,9 @@ internal fun HomeView.drawPill(c: Canvas) {
         0.85f
     )
 
-    // Contorno original
     val outline = RectF(pillRect)
     val half = pillBorder.strokeWidth / 2f
+
     outline.inset(half, half)
 
     c.drawRoundRect(
@@ -213,7 +210,12 @@ internal fun HomeView.drawPill(c: Canvas) {
             0.075f
         )
 
-        searchText.getTextBounds("S", 0, 1, lib.tmp)
+        searchText.getTextBounds(
+            "S",
+            0,
+            1,
+            lib.tmp
+        )
 
         c.drawText(
             label,
@@ -249,9 +251,11 @@ internal fun HomeView.drawPill(c: Canvas) {
 }
 
 internal fun HomeView.drawDock(c: Canvas) {
+    // Si el overlay está activo, él dibuja el Dock completo.
+    if (DockGlassOverlayRegistry.isActive(this)) return
+
     val rad = dp(38f)
 
-    // Superficie existente
     glassPaint.style = Paint.Style.FILL
     glassPaint.color = Color.WHITE
     glassPaint.shader = dockShader
@@ -265,7 +269,6 @@ internal fun HomeView.drawDock(c: Canvas) {
 
     glassPaint.shader = null
 
-    // Refracción óptica
     drawLiquidRefraction(
         c,
         dockRect,
@@ -273,7 +276,6 @@ internal fun HomeView.drawDock(c: Canvas) {
         1f
     )
 
-    // Borde exterior
     c.drawRoundRect(
         dockRect,
         rad,
@@ -281,7 +283,10 @@ internal fun HomeView.drawDock(c: Canvas) {
         borderPaint
     )
 
-    // Iconos originales
+    drawDockIcons(c)
+}
+
+internal fun HomeView.drawDockIcons(c: Canvas) {
     for (i in 0 until 4) {
         val slot = store.dock[i] ?: continue
 
