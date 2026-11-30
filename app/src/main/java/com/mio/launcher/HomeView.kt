@@ -277,6 +277,8 @@ class HomeView(internal val act: Activity) : View(act) {
     internal val editMenuRect = RectF()
     internal val editMenuRows = ArrayList<RectF>()
     internal var editMenuOpen = false
+    internal var editMenuProgress = 0f
+    internal var editMenuAnim: ValueAnimator? = null
 
     // Biblioteca de aplicaciones
 
@@ -427,10 +429,7 @@ class HomeView(internal val act: Activity) : View(act) {
         when {
             menu.open -> closeAppMenu()
 
-            editMenuOpen -> {
-                editMenuOpen = false
-                invalidate()
-            }
+            editMenuOpen -> closeEditMenu()
 
             editMode -> {
                 editMode = false
@@ -681,6 +680,8 @@ class HomeView(internal val act: Activity) : View(act) {
             drawEditMenu(canvas)
         } else {
             editMenuOpen = false
+            editMenuAnim?.cancel()
+            editMenuProgress = 0f
         }
 
         if (menu.open) {
