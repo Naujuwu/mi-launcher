@@ -2,6 +2,26 @@
 package com.mio.launcher
 
 import android.animation.ValueAnimator
+import android.appwidget.AppWidgetManager
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.VelocityTracker
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.OverScroller
+import androidx.core.view.ViewCompat
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -730,11 +750,21 @@ internal fun HomeView.openWidgetSheet() {
     widgetSheetClosing = false
     widgetSheetY = widgetSheetH()
 
+    WS.searchAnim?.cancel()
+    WS.searching = false
+    WS.searchP = 0f
+    WS.query = ""
+    WS.scroll = 0f
+
+    wsLoadApps()
+
     animateWidgetSheet(0f, null)
 }
 
 internal fun HomeView.closeWidgetSheet() {
     if (!widgetSheetOpen || widgetSheetClosing) return
+
+    wsStopSearch()
 
     widgetSheetClosing = true
 
@@ -743,6 +773,327 @@ internal fun HomeView.closeWidgetSheet() {
         widgetSheetClosing = false
         invalidate()
     }
+}
+
+// ───────────── Lista de apps con widgets y búsqueda ─────────────
+
+private class WidgetApp(
+    val pkg: String,
+    val label: String,
+    val icon: Bitmap
+)
+
+private object WS {
+    var all: List<WidgetApp> = emptyList()
+    var shown: List<WidgetApp> = emptyList()
+
+    var query = ""
+    var searching = false
+    var searchP = 0f
+    var searchAnim: ValueAnimator? = null
+    var edit: EditText? = null
+    var prevSoft = 0
+
+    var scroll = 0f
+    var maxScroll = 0f
+    var lastY = 0f
+    var onList = false
+    var scrolling = false
+    var tracker: VelocityTracker? = null
+    var scroller: OverScroller? = null
+
+    val xRect = RectF()
+    val pillRect = RectF()
+
+    var listTop = 0f
+    var listBottom = 0f
+}
+
+private fun wsLerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+private val wsRowText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFF000000.toInt()
+    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+}
+
+private val wsXPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+    color = 0xFF111111.toInt()
+}
+
+private val wsSep = Paint().apply {
+    color = 0xFFD9D9DC.toInt()
+}
+
+private val wsBmp = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+private val wsGlassRect = RectF()
+private val wsIconRect = RectF()
+
+// Apps instaladas que ofrecen widgets
+private fun HomeView.wsLoadApps() {
+    val list = ArrayList<WidgetApp>()
+
+    try {
+        val pkgs = HashSet<String>()
+
+        for (info in AppWidgetManager.getInstance(act).installedProviders) {
+            pkgs.add(info.provider.packageName)
+        }
+
+        for (pkg in pkgs) {
+            val a = apps[pkg] ?: continue
+
+            list.add(WidgetApp(pkg, a.label, a.icon))
+        }
+    } catch (e: Throwable) {
+        // Sin acceso a los widgets: la lista queda vacía
+    }
+
+    list.sortBy { it.label.lowercase() }
+
+    WS.all = list
+    wsFilter()
+}
+
+private fun wsFilter() {
+    val q = WS.query.trim().lowercase()
+
+    WS.shown = if (q.isEmpty()) {
+        WS.all
+    } else {
+        WS.all
+            .filter { it.label.lowercase().contains(q) }
+            .sortedBy { if (it.label.lowercase().startsWith(q)) 0 else 1 }
+    }
+}
+
+private fun HomeView.wsHideKeyboard() {
+    try {
+        val imm = act.getSystemService(Context.INPUT_METHOD_SERVICE)
+            as InputMethodManager
+
+        imm.hideSoftInputFromWindow(WS.edit?.windowToken ?: windowToken, 0)
+    } catch (e: Throwable) {
+    }
+}
+
+private fun HomeView.wsAnimateSearch(to: Float, onEnd: (() -> Unit)?) {
+    WS.searchAnim?.cancel()
+
+    val a = ValueAnimator.ofFloat(WS.searchP, to)
+
+    a.duration = 220L
+    a.interpolator = DecelerateInterpolator(1.6f)
+
+    a.addUpdateListener {
+        WS.searchP = it.animatedValue as Float
+        invalidate()
+    }
+
+    if (onEnd != null) {
+        a.addListener(object : android.animation.AnimatorListenerAdapter() {
+            private var cancelled = false
+
+            override fun onAnimationCancel(animation: android.animation.Animator) {
+                cancelled = true
+            }
+
+            override fun onAnimationEnd(animation: android.animation.Animator) {
+                if (!cancelled) onEnd()
+            }
+        })
+    }
+
+    WS.searchAnim = a
+    a.start()
+}
+
+// Al tocar la barra: aparece la "X", el campo de texto real y el teclado
+internal fun HomeView.wsStartSearch() {
+    if (WS.searching || widgetSheetY > 1f) return
+
+    val host = parent as? ViewGroup ?: return
+
+    WS.searching = true
+
+    val pl = width * 0.065f
+    val ph = dp(44f)
+    val pt = widgetSheetTop() + dp(33f)
+
+    val textX = pl + dp(56f)
+    val fieldRight = width - pl - ph - dp(12f) - dp(14f)
+
+    val boxW = (fieldRight - textX).toInt().coerceAtLeast(dp(40f).toInt())
+
+    WS.prevSoft = act.window.attributes.softInputMode
+
+    act.window.setSoftInputMode(
+        WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+    )
+
+    val edit = EditText(act).apply {
+        background = null
+        alpha = 0f
+        hint = "Search Widgets"
+        setHintTextColor(0xFF8E8E93.toInt())
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(19f))
+        setTextColor(0xFF111111.toInt())
+        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        setSingleLine(true)
+        includeFontPadding = false
+        setPadding(0, 0, 0, 0)
+        inputType = InputType.TYPE_CLASS_TEXT
+        imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            textCursorDrawable = GradientDrawable().apply {
+                setColor(0xFF111111.toInt())
+                setSize(dp(2f).toInt(), 0)
+            }
+        }
+
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+
+            override fun afterTextChanged(s: Editable?) {
+                WS.query = s?.toString() ?: ""
+                wsFilter()
+                WS.scroll = 0f
+                this@wsStartSearch.invalidate()
+            }
+        })
+
+        setOnEditorActionListener { _, _, _ ->
+            wsHideKeyboard()
+            true
+        }
+    }
+
+    host.addView(
+        edit,
+        FrameLayout.LayoutParams(boxW, ph.toInt()).apply {
+            gravity = Gravity.TOP or Gravity.START
+            leftMargin = (x + textX).toInt()
+            topMargin = (y + pt).toInt()
+        }
+    )
+
+    WS.edit = edit
+
+    wsAnimateSearch(1f) {
+        WS.edit?.alpha = 1f
+    }
+
+    edit.requestFocus()
+
+    edit.post {
+        try {
+            val imm = act.getSystemService(Context.INPUT_METHOD_SERVICE)
+                as InputMethodManager
+
+            imm.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT)
+        } catch (e: Throwable) {
+        }
+    }
+
+    // El teclado sube con animación: se redibuja mientras tanto
+    postInvalidateDelayed(120)
+    postInvalidateDelayed(260)
+    postInvalidateDelayed(450)
+}
+
+// "X": borra lo escrito, cierra el teclado y la barra vuelve a su sitio
+internal fun HomeView.wsStopSearch() {
+    val edit = WS.edit
+
+    if (edit != null) {
+        wsHideKeyboard()
+
+        WS.edit = null
+
+        (edit.parent as? ViewGroup)?.removeView(edit)
+
+        try {
+            act.window.setSoftInputMode(WS.prevSoft)
+        } catch (e: Throwable) {
+        }
+    }
+
+    WS.query = ""
+    wsFilter()
+    WS.scroll = 0f
+
+    if (WS.searching) {
+        WS.searching = false
+        wsAnimateSearch(0f, null)
+    }
+
+    invalidate()
+}
+
+// Gesto atrás: primero sale de la búsqueda, luego cierra la hoja
+internal fun HomeView.widgetSheetBack() {
+    if (WS.searching) wsStopSearch() else closeWidgetSheet()
+}
+
+// Píldora de cristal blanca (barra y botón "X")
+private fun HomeView.wsGlass(
+    c: Canvas,
+    l: Float,
+    t: Float,
+    r: Float,
+    b: Float
+) {
+    val ph = b - t
+
+    for (i in 1..8) {
+        wsPillShadow.alpha = 7
+
+        wsGlassRect.set(
+            l - i * dp(1.1f),
+            t + i * dp(1.5f),
+            r + i * dp(1.1f),
+            b + i * dp(1.5f)
+        )
+
+        c.drawRoundRect(
+            wsGlassRect,
+            ph / 2f + i * dp(1.1f),
+            ph / 2f + i * dp(1.1f),
+            wsPillShadow
+        )
+    }
+
+    wsGlassRect.set(l, t, r, b)
+    c.drawRoundRect(wsGlassRect, ph / 2f, ph / 2f, wsPill)
+
+    // Borde exterior fino
+    wsHair.strokeWidth = dp(0.6f)
+
+    wsGlassRect.set(l + dp(0.3f), t + dp(0.3f), r - dp(0.3f), b - dp(0.3f))
+    c.drawRoundRect(wsGlassRect, ph / 2f, ph / 2f, wsHair)
+
+    // Filo de luz: fuerte arriba y suave abajo
+    wsEdge.strokeWidth = dp(1.1f)
+
+    wsEdge.shader = LinearGradient(
+        0f,
+        t,
+        0f,
+        b,
+        0xFFFFFFFF.toInt(),
+        0x33FFFFFF,
+        Shader.TileMode.CLAMP
+    )
+
+    wsGlassRect.set(l + dp(0.85f), t + dp(0.85f), r - dp(0.85f), b - dp(0.85f))
+    c.drawRoundRect(wsGlassRect, ph / 2f, ph / 2f, wsEdge)
+
+    wsEdge.shader = null
 }
 
 internal fun HomeView.drawWidgetSheet(c: Canvas) {
@@ -784,56 +1135,50 @@ internal fun HomeView.drawWidgetSheet(c: Canvas) {
     emRect.set(width / 2f - gw / 2f, gy - gh / 2f, width / 2f + gw / 2f, gy + gh / 2f)
     c.drawRoundRect(emRect, gh / 2f, gh / 2f, wsGrabber)
 
-    // Barra de búsqueda
+    // Geometría de la cabecera
+    val p = WS.searchP
+
     val pl = width * 0.065f
-    val pr = width - pl
-    val pt = top + dp(33f)
+    val prFull = width - pl
     val ph = dp(44f)
+    val pt = top + dp(33f)
 
-    // Sombra suave debajo de la píldora
-    for (i in 1..8) {
-        wsPillShadow.alpha = 7
+    val prSearch = width - pl - ph - dp(12f)
+    val pr = wsLerp(prFull, prSearch, p)
 
-        emRect.set(
-            pl - i * dp(1.1f),
-            pt + i * dp(1.5f),
-            pr + i * dp(1.1f),
-            pt + ph + i * dp(1.5f)
+    // Lista de apps (debajo de la cabecera)
+    WS.listTop = pt + ph + dp(26f)
+    drawWidgetList(c, pl)
+
+    // Botón "X"
+    if (p > 0.01f) {
+        val layer = c.saveLayerAlpha(
+            width - pl - ph - dp(20f),
+            pt - dp(10f),
+            width.toFloat(),
+            pt + ph + dp(30f),
+            (255 * p).toInt()
         )
 
-        c.drawRoundRect(emRect, ph / 2f + i * dp(1.1f), ph / 2f + i * dp(1.1f), wsPillShadow)
+        WS.xRect.set(width - pl - ph, pt, width - pl, pt + ph)
+        wsGlass(c, WS.xRect.left, pt, WS.xRect.right, pt + ph)
+
+        val cx = WS.xRect.centerX()
+        val cy = pt + ph / 2f
+        val hh = dp(7.5f)
+
+        wsXPaint.strokeWidth = dp(2.4f)
+
+        c.drawLine(cx - hh, cy - hh, cx + hh, cy + hh, wsXPaint)
+        c.drawLine(cx - hh, cy + hh, cx + hh, cy - hh, wsXPaint)
+
+        c.restoreToCount(layer)
     }
 
-    emRect.set(pl, pt, pr, pt + ph)
-    c.drawRoundRect(emRect, ph / 2f, ph / 2f, wsPill)
+    // Barra "Search Widgets"
+    WS.pillRect.set(pl, pt, pr, pt + ph)
+    wsGlass(c, pl, pt, pr, pt + ph)
 
-    // Borde exterior fino (para que se vea sobre el fondo claro)
-    wsHair.strokeWidth = dp(0.6f)
-
-    wsRect.set(emRect)
-    wsRect.inset(dp(0.3f), dp(0.3f))
-    c.drawRoundRect(wsRect, ph / 2f, ph / 2f, wsHair)
-
-    // Filo de luz: fuerte arriba y suave abajo
-    wsEdge.strokeWidth = dp(1.1f)
-
-    wsEdge.shader = LinearGradient(
-        0f,
-        pt,
-        0f,
-        pt + ph,
-        0xFFFFFFFF.toInt(),
-        0x33FFFFFF,
-        Shader.TileMode.CLAMP
-    )
-
-    wsRect.set(emRect)
-    wsRect.inset(dp(0.85f), dp(0.85f))
-    c.drawRoundRect(wsRect, ph / 2f, ph / 2f, wsEdge)
-
-    wsEdge.shader = null
-
-    // Lupa + "Search Widgets", centrados en la píldora
     wsText.textSize = dp(19f)
 
     val label = "Search Widgets"
@@ -841,7 +1186,11 @@ internal fun HomeView.drawWidgetSheet(c: Canvas) {
     val gap = dp(11f)
     val textW = wsText.measureText(label)
 
-    val startX = (pl + pr) / 2f - (iconW + gap + textW) / 2f
+    // Centrados en reposo; a la izquierda al buscar
+    val startC = (pl + prFull) / 2f - (iconW + gap + textW) / 2f
+    val startS = pl + dp(24f)
+    val startX = wsLerp(startC, startS, p)
+
     val cy = pt + ph / 2f
 
     SfSymbols.draw(
@@ -855,17 +1204,104 @@ internal fun HomeView.drawWidgetSheet(c: Canvas) {
         0.05f
     )
 
-    val fm = wsText.fontMetrics
+    // Cuando el campo real ya está visible, el "hint" lo dibuja él
+    if (p < 0.999f) {
+        val fm = wsText.fontMetrics
 
-    c.drawText(
-        label,
-        startX + iconW + gap,
-        cy - (fm.ascent + fm.descent) / 2f,
-        wsText
-    )
+        c.drawText(
+            label,
+            startX + iconW + gap,
+            cy - (fm.ascent + fm.descent) / 2f,
+            wsText
+        )
+    }
 }
 
-// Tocar fuera de la hoja o arrastrarla hacia abajo la cierra
+private fun HomeView.drawWidgetList(c: Canvas, pl: Float) {
+    val ime = if (WS.edit != null) {
+        (ViewCompat.getRootWindowInsets(this)
+            ?.getInsets(WindowInsetsCompat.Type.ime())
+            ?.bottom ?: 0).toFloat()
+    } else {
+        0f
+    }
+
+    WS.listBottom = height - ime
+
+    val rowH = dp(73f)
+    val viewport = WS.listBottom - WS.listTop
+
+    WS.maxScroll = Math.max(0f, WS.shown.size * rowH - viewport + dp(24f))
+
+    if (WS.scroll > WS.maxScroll) WS.scroll = WS.maxScroll
+
+    c.save()
+    c.clipRect(0f, WS.listTop, width.toFloat(), WS.listBottom)
+
+    if (WS.shown.isEmpty()) {
+        wsText.textSize = dp(19f)
+
+        val msg = if (WS.query.isBlank()) "No Widgets" else "No Results"
+        val fm = wsText.fontMetrics
+
+        c.drawText(
+            msg,
+            width / 2f - wsText.measureText(msg) / 2f,
+            WS.listTop + dp(60f) - (fm.ascent + fm.descent) / 2f,
+            wsText
+        )
+    } else {
+        val first = (WS.scroll / rowH).toInt().coerceAtLeast(0)
+        val last = Math.min(WS.shown.size - 1, ((WS.scroll + viewport) / rowH).toInt())
+
+        val isz = dp(49f)
+        val textX = pl + dp(66f)
+
+        wsRowText.textSize = dp(20f)
+
+        val fm = wsRowText.fontMetrics
+
+        for (i in first..last) {
+            val app = WS.shown[i]
+            val rt = WS.listTop - WS.scroll + i * rowH
+
+            val iy = rt + (rowH - isz) / 2f
+
+            wsIconRect.set(pl, iy, pl + isz, iy + isz)
+            c.drawBitmap(app.icon, null, wsIconRect, wsBmp)
+
+            c.drawText(
+                app.label,
+                textX,
+                rt + rowH / 2f - (fm.ascent + fm.descent) / 2f,
+                wsRowText
+            )
+
+            if (i < WS.shown.size - 1) {
+                val sy = rt + rowH - dp(0.5f)
+
+                c.drawRect(textX, sy, width.toFloat(), sy + dp(0.6f), wsSep)
+            }
+        }
+    }
+
+    c.restore()
+}
+
+private fun HomeView.wsFlingStep() {
+    val sc = WS.scroller ?: return
+
+    if (!widgetSheetOpen) return
+
+    if (sc.computeScrollOffset()) {
+        WS.scroll = sc.currY.toFloat().coerceIn(0f, WS.maxScroll)
+        invalidate()
+
+        postOnAnimation { wsFlingStep() }
+    }
+}
+
+// Tocar fuera de la hoja o arrastrar su cabecera la cierra; la lista se desplaza
 internal fun HomeView.handleWidgetSheetTouch(e: MotionEvent): Boolean {
     // Mientras se cierra no se atiende ningún toque: cancelar esa animación
     // dejaba la hoja a medias en pantalla
@@ -876,39 +1312,113 @@ internal fun HomeView.handleWidgetSheetTouch(e: MotionEvent): Boolean {
     when (e.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
             widgetSheetAnim?.cancel()
+            WS.scroller?.forceFinished(true)
 
             wsDownY = e.y
             wsStartOffset = widgetSheetY
             wsDragging = false
+
+            WS.lastY = e.y
+            WS.scrolling = false
+            WS.onList = widgetSheetY < 1f && e.y >= WS.listTop
+
+            WS.tracker?.recycle()
+            WS.tracker = VelocityTracker.obtain().also { it.addMovement(e) }
         }
 
         MotionEvent.ACTION_MOVE -> {
+            WS.tracker?.addMovement(e)
+
             val dy = e.y - wsDownY
 
-            if (Math.abs(dy) > touchSlop) wsDragging = true
+            if (WS.onList) {
+                if (!WS.scrolling && Math.abs(dy) > touchSlop) {
+                    WS.scrolling = true
 
-            if (wsDragging && !widgetSheetClosing) {
-                widgetSheetY = (wsStartOffset + dy).coerceIn(0f, h)
-                invalidate()
+                    // Al desplazar la lista el teclado se esconde
+                    if (WS.edit != null) wsHideKeyboard()
+                }
+
+                if (WS.scrolling) {
+                    WS.scroll = (WS.scroll - (e.y - WS.lastY)).coerceIn(0f, WS.maxScroll)
+                    invalidate()
+                }
+
+                WS.lastY = e.y
+            } else {
+                if (Math.abs(dy) > touchSlop) wsDragging = true
+
+                if (wsDragging && !widgetSheetClosing) {
+                    // El campo de texto no acompaña a la hoja: se cierra la búsqueda
+                    if (WS.searching) wsStopSearch()
+
+                    widgetSheetY = (wsStartOffset + dy).coerceIn(0f, h)
+                    invalidate()
+                }
             }
         }
 
         MotionEvent.ACTION_UP -> {
-            if (widgetSheetClosing) return true
+            WS.tracker?.addMovement(e)
 
-            if (!wsDragging) {
-                if (wsDownY < widgetSheetTop() + widgetSheetY) {
+            if (WS.onList) {
+                if (WS.scrolling) {
+                    WS.tracker?.computeCurrentVelocity(1000)
+
+                    val vy = WS.tracker?.yVelocity ?: 0f
+
+                    val sc = OverScroller(act)
+
+                    sc.fling(
+                        0,
+                        WS.scroll.toInt(),
+                        0,
+                        (-vy).toInt(),
+                        0,
+                        0,
+                        0,
+                        WS.maxScroll.toInt()
+                    )
+
+                    WS.scroller = sc
+                    wsFlingStep()
+                } else {
+                    val rowH = dp(73f)
+                    val idx = ((e.y - WS.listTop + WS.scroll) / rowH).toInt()
+
+                    if (idx in WS.shown.indices && e.y < WS.listBottom) {
+                        Toast.makeText(
+                            act,
+                            WS.shown[idx].label + ": widgets próximamente",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            } else if (!wsDragging) {
+                val sheetTop = widgetSheetTop() + widgetSheetY
+
+                if (e.y < sheetTop) {
                     closeWidgetSheet()
+                } else if (WS.searching && WS.xRect.contains(e.x, e.y)) {
+                    wsStopSearch()
+                } else if (!WS.searching && WS.pillRect.contains(e.x, e.y)) {
+                    wsStartSearch()
                 }
             } else if (widgetSheetY > h * 0.2f) {
                 closeWidgetSheet()
             } else {
                 animateWidgetSheet(0f, null)
             }
+
+            WS.tracker?.recycle()
+            WS.tracker = null
         }
 
         MotionEvent.ACTION_CANCEL -> {
-            if (!widgetSheetClosing) animateWidgetSheet(0f, null)
+            WS.tracker?.recycle()
+            WS.tracker = null
+
+            if (!widgetSheetClosing && !WS.onList) animateWidgetSheet(0f, null)
         }
     }
 
