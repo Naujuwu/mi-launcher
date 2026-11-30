@@ -3,6 +3,7 @@ package com.mio.launcher
 
 import android.animation.ValueAnimator
 import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -124,7 +125,7 @@ internal fun HomeView.drawEditBadges(c: Canvas) {
         for (i in page.indices) {
             val pkg = page[i] ?: continue
 
-            if (store.isFolderSlot(pkg) || pkg == dragPkg) continue
+            if (store.isFolderSlot(pkg) || store.isWidgetSlot(pkg) || pkg == dragPkg) continue
 
             val left = gridLeft + ((i % cols) + 0.5f) * cellW -
                 iconSize / 2f + offX
@@ -163,7 +164,7 @@ internal fun HomeView.editBadgeTap(x: Float, y: Float): Boolean {
         for (i in page.indices) {
             val pkg = page[i] ?: continue
 
-            if (store.isFolderSlot(pkg)) continue
+            if (store.isFolderSlot(pkg) || store.isWidgetSlot(pkg)) continue
 
             val left = gridLeft + ((i % cols) + 0.5f) * cellW - iconSize / 2f
 
@@ -1460,7 +1461,8 @@ private class WInfo(
     val desc: String,
     val preview: Drawable?,
     val cw: Int,
-    val ch: Int
+    val ch: Int,
+    val provider: AppWidgetProviderInfo? = null
 )
 
 private val wsTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1567,7 +1569,8 @@ private fun HomeView.wsLoadInfos(app: WidgetApp): List<WInfo> {
                     desc,
                     preview,
                     cw.coerceIn(1, 4),
-                    ch.coerceIn(1, 4)
+                    ch.coerceIn(1, 4),
+                    info
                 )
             )
         }
@@ -2034,11 +2037,26 @@ private fun HomeView.handleDetailTouch(e: MotionEvent): Boolean {
                     if (WS.closeRect.contains(e.x, e.y) || e.y < sheetTop) {
                         wsCloseDetail()
                     } else if (WS.addRect.contains(e.x, e.y)) {
-                        Toast.makeText(
-                            act,
-                            (WS.detailApp?.label ?: "") + ": Add Widget próximamente",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        val pick = WS.infos.getOrNull(
+                            Math.round(WS.pagePos).coerceIn(0, Math.max(0, n - 1))
+                        )
+                        val provider = pick?.provider
+
+                        if (pick == null || provider == null) {
+                            Toast.makeText(
+                                act,
+                                (WS.detailApp?.label ?: "") + ": widget no disponible",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            val cw = pick.cw
+                            val ch = pick.ch
+
+                            closeWidgetSheet()
+
+                            // Lo coloca y dibuja HomeViewWidgets.kt
+                            addWidgetFromPicker(provider, cw, ch)
+                        }
                     }
                 }
 
