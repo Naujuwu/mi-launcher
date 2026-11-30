@@ -1324,25 +1324,20 @@ internal class HomeWidgets(
         val padX = (home.cellW - home.iconSize) / 2f
         val padY = (home.cellH - home.iconSize - home.dp(18f)) / 2f
 
-        val left = home.gridLeft + item.col * home.cellW + padX
+        // Medidas de widgets de iOS: el 4x2 ocupa todo el ancho de la fila de
+        // iconos, el hueco entre widgets es ~6 % de ese ancho y el 2x2 es un
+        // cuadrado que cabe dos veces en el 4x2 con ese hueco en medio.
+        val fullW = 3f * home.cellW + home.iconSize
+        val gap = fullW * 0.062f
+        val small = (fullW - gap) / 2f
+
+        // Cada columna de la cuadrícula avanza media unidad de widget
+        val left = home.gridLeft + padX + item.col * (small + gap) / 2f
         val top = home.gridTop + item.row * home.cellH + padY
 
-        val naturalWidth = (item.cw - 1) * home.cellW + home.iconSize
-        val naturalHeight = (item.ch - 1) * home.cellH + home.iconSize
-
-        // El widget pequeño de iOS es cuadrado. En esta cuadrícula los pasos
-        // horizontal y vertical no siempre son iguales; usar el menor de los
-        // dos lados mantiene el 2x2 cuadrado sin invadir la siguiente casilla.
-        val width = if (item.cw == 2 && item.ch == 2) {
-            minOf(naturalWidth, naturalHeight)
-        } else {
-            naturalWidth
-        }
-        val height = if (item.cw == 2 && item.ch == 2) {
-            width
-        } else {
-            naturalHeight
-        }
+        val width = if (item.cw >= 4) fullW else small
+        val units = item.ch / 2f
+        val height = units * small + (units - 1f) * gap
 
         out.set(left, top, left + width, top + height)
 
