@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.os.Build
 import android.view.WindowManager
+import android.graphics.RectF
 import android.view.animation.DecelerateInterpolator
 import kotlin.math.max
 
@@ -14,24 +15,35 @@ internal fun HomeView.openFolder(slot: String) {
     if (store.folders[id] == null) return
 
     folderPageAnimator?.cancel()
+    folderAnim?.cancel()
+
+    folderPanelGeometry()
+    folderSrc.set(folderSourceRect(id))
 
     openFolderId = id
     folderPage = 0
     folderPageOffset = 0f
+    folderClosing = false
     mode = MODE_NONE
 
     setWindowBlur(true)
-    invalidate()
+
+    // El icono de la carpeta crece hasta ser el panel
+    folderProgress = 0f
+    animateFolder(1f, null)
 }
 
 internal fun HomeView.closeFolder() {
     if (renameEdit != null) commitRename()
 
     folderPageAnimator?.cancel()
+    folderAnim?.cancel()
 
     openFolderId = null
     folderPage = 0
     folderPageOffset = 0f
+    folderProgress = 1f
+    folderClosing = false
     mode = MODE_NONE
 
     setWindowBlur(false)
@@ -105,4 +117,108 @@ internal fun HomeView.animateFolderToPage(target: Int) {
 
     folderPageAnimator = animator
     animator.start()
+}
+
+// Cierre animado: el panel se encoge de vuelta al icono de la carpeta
+internal fun HomeView.closeFolderAnimated() {
+    val id = openFolderId ?: return
+
+    if (folderClosing) return
+
+    if (renameEdit != null) commitRename()
+
+    folderPageAnimator?.cancel()
+
+    folderPanelGeometry()
+    folderSrc.set(folderSourceRect(id))
+
+    folderClosing = true
+
+    animateFolder(0f) { closeFolder() }
+}
+
+private fun HomeView.animateFolder(to: Float, onEnd: (() -> Unit)?) {
+    folderAnim?.cancel()
+
+    val a = ValueAnimator.ofFloat(folderProgress, to)
+
+    a.duration = if (to > 0f) 320L else 250L
+    a.interpolator = DecelerateInterpolator(1.7f)
+
+    a.addUpdateListener {
+        folderProgress = it.animatedValue as Float
+        invalidate()
+    }
+
+    if (onEnd != null) {
+        a.addListener(object : AnimatorListenerAdapter() {
+            private var cancelled = false
+
+            override fun onAnimationCancel(animation: Animator) {
+                cancelled = true
+            }
+
+            override fun onAnimationEnd(animation: Animator) {
+                if (!cancelled) onEnd()
+            }
+        })
+    }
+
+    folderAnim = a
+    a.start()
+}
+
+// Dónde está el icono de una carpeta en el inicio o el dock
+internal fun HomeView.folderSourceRect(id: String): RectF {
+    val page = store.pages.getOrNull(currentPage)
+
+    if (page != null) {
+        for (i in page.indices) {
+            val slot = page[i] ?: continue
+
+            if (store.isFolderSlot(slot) &&
+                store.folderIdFromSlot(slot) == id
+            ) {
+                return homeIconRect(false, i)
+            }
+        }
+    }
+
+    for (i in store.dock.indices) {
+        val slot = store.dock[i] ?: continue
+
+        if (store.isFolderSlot(slot) &&
+            store.folderIdFromSlot(slot) == id
+        ) {
+            return homeIconRect(true, i)
+        }
+    }
+
+    val sz = dp(60f)
+
+    return RectF(
+        folderPanel.centerX() - sz / 2f,
+        folderPanel.centerY() - sz / 2f,
+        folderPanel.centerX() + sz / 2f,
+        folderPanel.centerY() + sz / 2f
+    )
+}
+
+// Rectángulo del icono de una app dentro de la carpeta abierta
+internal fun HomeView.folderAppRect(index: Int): RectF {
+    folderPanelGeometry()
+
+    val i = index - folderPage * 9
+    val col = i % 3
+    val row = i / 3
+
+    val size = folderIconSize()
+
+    val cx = folderPanel.left +
+        folderPanel.width() * 0.20f +
+        col * folderPanel.width() * 0.30f
+
+    val top = folderGridTop() + row * folderCellH()
+
+    return RectF(cx - size / 2f, top, cx + size / 2f, top + size)
 }
