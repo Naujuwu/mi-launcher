@@ -2,13 +2,8 @@
 package com.mio.launcher
 
 import android.animation.ValueAnimator
-import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.RenderEffect
-import android.graphics.RenderNode
-import android.os.Build
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
@@ -16,95 +11,31 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.view.HapticFeedbackConstants
-import android.view.VelocityTracker
-import android.text.Editable
-import android.text.InputType
-import android.text.TextWatcher
-import android.util.TypedValue
-import android.view.Gravity
-import android.view.ViewGroup
-import android.view.WindowManager
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
-import android.widget.EditText
-import android.widget.FrameLayout
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import android.view.MotionEvent
 import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlin.math.hypot
 
 // Botón "−" de las apps en el modo de edición (Frosted Glass)
 
-private fun badgeRadius(size: Float): Float = size * 0.135f
+private fun badgeRadius(size: Float): Float = size * 0.19f
 
 private fun badgeCx(left: Float, size: Float): Float = left + size * 0.04f
 
 private fun badgeCy(top: Float, size: Float): Float = top + size * 0.04f
 
-// Nodos reutilizables para el desenfoque de fondo de cada botón
-private val badgeNodes = ArrayList<RenderNode>()
-private var badgeNodeIdx = 0
-private val badgeBlurPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-private val badgeBlurPath = Path()
-private val badgeIconRect = RectF()
-
 private fun HomeView.drawEditBadge(
     c: Canvas,
     left: Float,
     top: Float,
-    size: Float,
-    icon: Bitmap?
+    size: Float
 ) {
     val r = badgeRadius(size)
     val cx = badgeCx(left, size)
     val cy = badgeCy(top, size)
-
-    // Desenfoque de fondo: el icono que queda bajo el botón se ve borroso
-    if (
-        icon != null &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-        c.isHardwareAccelerated
-    ) {
-        val big = r + dp(8f)
-        val side = (big * 2f).toInt() + 1
-
-        val node = if (badgeNodeIdx < badgeNodes.size) {
-            badgeNodes[badgeNodeIdx]
-        } else {
-            RenderNode("badgeBlur").also { badgeNodes.add(it) }
-        }
-
-        badgeNodeIdx++
-
-        val ox = cx - big
-        val oy = cy - big
-
-        node.setPosition(0, 0, side, side)
-        node.setRenderEffect(
-            RenderEffect.createBlurEffect(
-                dp(4.5f),
-                dp(4.5f),
-                Shader.TileMode.CLAMP
-            )
-        )
-
-        val rc = node.beginRecording()
-        rc.translate(-ox, -oy)
-        badgeIconRect.set(left, top, left + size, top + size)
-        rc.drawBitmap(icon, null, badgeIconRect, badgeBlurPaint)
-        node.endRecording()
-
-        badgeBlurPath.reset()
-        badgeBlurPath.addCircle(big, big, r, Path.Direction.CW)
-
-        c.save()
-        c.translate(ox, oy)
-        c.clipPath(badgeBlurPath)
-        c.drawRenderNode(node)
-        c.restore()
-    }
 
     // Cristal translúcido con un ligero tono frío
     menu.badgeFill.shader = LinearGradient(
@@ -136,7 +67,7 @@ private fun HomeView.drawEditBadge(
         Shader.TileMode.CLAMP
     )
 
-    menu.badgeRim.strokeWidth = dp(1.3f)
+    menu.badgeRim.strokeWidth = dp(1.7f)
 
     c.drawCircle(cx, cy, r, menu.badgeFill)
     c.drawCircle(cx, cy, r, menu.badgeRim)
@@ -144,7 +75,7 @@ private fun HomeView.drawEditBadge(
     // Símbolo de eliminación
     val half = r * 0.46f
 
-    menu.badgeMinus.strokeWidth = dp(1.8f)
+    menu.badgeMinus.strokeWidth = dp(2.3f)
     menu.badgeMinus.color = 0xFFFFFFFF.toInt()
 
     c.drawLine(
@@ -157,8 +88,6 @@ private fun HomeView.drawEditBadge(
 }
 
 internal fun HomeView.drawEditBadges(c: Canvas) {
-    badgeNodeIdx = 0
-
     if (libOnPage()) return
 
     // Páginas visibles
@@ -182,7 +111,7 @@ internal fun HomeView.drawEditBadges(c: Canvas) {
             val top = gridTop + (i / cols) * cellH +
                 (cellH - iconSize - dp(18f)) / 2f
 
-            drawEditBadge(c, left, top, iconSize, apps[pkg]?.icon)
+            drawEditBadge(c, left, top, iconSize)
         }
     }
 
@@ -197,7 +126,7 @@ internal fun HomeView.drawEditBadges(c: Canvas) {
         val left = dockLeft + (i + 0.5f) * dockPitch - dockIcon / 2f
         val top = dockRect.centerY() - dockIcon / 2f
 
-        drawEditBadge(c, left, top, dockIcon, apps[pkg]?.icon)
+        drawEditBadge(c, left, top, dockIcon)
     }
 }
 
@@ -292,13 +221,48 @@ private val emWhite = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 private val emRect = RectF()
 private val emPath = Path()
 
+// Altura de las píldoras Edit/Done: a medio camino entre el borde superior
+// y lo más alto que sobresale de la primera fila (botón "−" y burbujas),
+// así no chocan con los iconos
+internal fun HomeView.editPillTop(): Float {
+    val iconTop = gridTop + (cellH - iconSize - dp(18f)) / 2f
+    val clear = iconTop - dp(16f)
+
+    return Math.max(dp(6f), clear / 2f - dp(16f))
+}
+
+// La barra de estado se oculta mientras se edita y vuelve al salir
+internal fun HomeView.syncStatusBar() {
+    if (editMode == statusHidden) return
+
+    statusHidden = editMode
+
+    val hide = editMode
+
+    post {
+        try {
+            WindowCompat.getInsetsController(act.window, this)?.let { ctl ->
+                if (hide) {
+                    ctl.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    ctl.hide(WindowInsetsCompat.Type.statusBars())
+                } else {
+                    ctl.show(WindowInsetsCompat.Type.statusBars())
+                }
+            }
+        } catch (e: Exception) {
+            // Sin control de barras: se deja como está
+        }
+    }
+}
+
 // Píldora "Edit": misma medida y altura que "Done", en la esquina izquierda
 internal fun HomeView.drawEditPill(c: Canvas) {
     val w = dp(72f)
     val h = dp(32f)
 
     val left = dp(20f)
-    val top = topInset + dp(8f)
+    val top = editPillTop()
 
     editPillRect.set(left, top, left + w, top + h)
 
@@ -694,52 +658,24 @@ private val wsGrabber = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 }
 
 private val wsPill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = 0xFFFFFFFF.toInt()
-}
-
-// Borde "glass": línea fina con degradado (brillo arriba, sombra suave abajo)
-private val wsPillBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    style = Paint.Style.STROKE
-}
-
-// Reflejo interior sutil en la parte alta de la píldora
-private val wsPillGloss = Paint(Paint.ANTI_ALIAS_FLAG)
-
-private val wsPillPath = Path()
-
-// Lista de apps con widgets
-private val wsClipPath = Path()
-
-// Geometría actual de la barra y de la "X" (para los toques)
-private val wsPillRect = RectF()
-private val wsXRect = RectF()
-private var wsPrevSoftMode = 0
-
-private val wsIconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-
-private val wsRowText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = 0xFF000000.toInt()
-    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-}
-
-private val wsSep = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    style = Paint.Style.STROKE
-    color = 0xFFD9D9DC.toInt()
-}
-
-// Opacidad de las píldoras Edit/Done: 1 con la hoja cerrada, 0 cuando sube
-internal fun HomeView.editPillsAlpha(): Float {
-    if (!widgetSheetOpen) return 1f
-
-    val h = widgetSheetH()
-    if (h <= 0f) return 1f
-
-    return ((widgetSheetY / h - 0.55f) / 0.45f).coerceIn(0f, 1f)
+    color = 0xFFFBFBFB.toInt()
 }
 
 private val wsPillShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = 0xFF000000.toInt()
 }
+
+// Borde como el de la píldora "Search": filo de luz que se apaga hacia abajo
+private val wsEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+}
+
+private val wsHair = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    color = 0x1A000000
+}
+
+private val wsRect = RectF()
 
 private val wsText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = 0xFF8E8E93.toInt()
@@ -788,34 +724,11 @@ internal fun HomeView.openWidgetSheet() {
     widgetSheetClosing = false
     widgetSheetY = widgetSheetH()
 
-    // Apps que ofrecen widgets, ordenadas por nombre
-    wsFling?.cancel()
-    wsScroll = 0f
-
-    wsApps = try {
-        val pkgs = android.appwidget.AppWidgetManager
-            .getInstance(act)
-            .installedProviders
-            .map { it.provider.packageName }
-            .toSet()
-
-        apps.values
-            .filter { it.pkg in pkgs }
-            .sortedBy { it.label.lowercase() }
-    } catch (e: Exception) {
-        emptyList()
-    }
-
-    wsShown = wsApps
-    wsSearchP = 0f
-
     animateWidgetSheet(0f, null)
 }
 
 internal fun HomeView.closeWidgetSheet() {
     if (!widgetSheetOpen || widgetSheetClosing) return
-
-    if (wsSearchActive) endWidgetSearch(false)
 
     widgetSheetClosing = true
 
@@ -857,9 +770,6 @@ internal fun HomeView.drawWidgetSheet(c: Canvas) {
     c.drawRoundRect(emBox, r, r, wsFill)
     wsFill.shader = null
 
-    // Lista de apps con widgets (se desliza por debajo de la barra de búsqueda)
-    drawWidgetList(c, top, r)
-
     // Tirador
     val gw = dp(37f)
     val gh = dp(5f)
@@ -868,546 +778,127 @@ internal fun HomeView.drawWidgetSheet(c: Canvas) {
     emRect.set(width / 2f - gw / 2f, gy - gh / 2f, width / 2f + gw / 2f, gy + gh / 2f)
     c.drawRoundRect(emRect, gh / 2f, gh / 2f, wsGrabber)
 
-    // Barra de búsqueda: al buscar se encoge a la izquierda y aparece la "X"
-    val sp = wsSearchP
+    // Barra de búsqueda
     val pl = width * 0.065f
     val pr = width - pl
     val pt = top + dp(33f)
     val ph = dp(44f)
-    val gap = width * 0.028f
-    val pillR = pr - sp * (ph + gap)
 
-    wsPillRect.set(pl, pt, pillR, pt + ph)
-    drawGlassCapsule(c, pl, pt, pillR, pt + ph)
+    // Sombra suave debajo de la píldora
+    for (i in 1..8) {
+        wsPillShadow.alpha = 7
 
-    if (sp > 0.01f) {
-        wsXRect.set(pr - ph, pt, pr, pt + ph)
-
-        val layer = c.saveLayerAlpha(
-            wsXRect.left - dp(30f),
-            pt - dp(20f),
-            pr + dp(30f),
-            pt + ph + dp(30f),
-            (sp.coerceIn(0f, 1f) * 255).toInt()
+        emRect.set(
+            pl - i * dp(1.1f),
+            pt + i * dp(1.5f),
+            pr + i * dp(1.1f),
+            pt + ph + i * dp(1.5f)
         )
 
-        val s0 = 0.7f + 0.3f * sp
-        c.scale(s0, s0, wsXRect.centerX(), wsXRect.centerY())
-
-        drawGlassCapsule(c, pr - ph, pt, pr, pt + ph)
-
-        // "X"
-        val d = ph * 0.17f
-        val cx = wsXRect.centerX()
-        val cy = wsXRect.centerY()
-
-        wsXPaint.strokeWidth = dp(2.2f)
-        c.drawLine(cx - d, cy - d, cx + d, cy + d, wsXPaint)
-        c.drawLine(cx - d, cy + d, cx + d, cy - d, wsXPaint)
-
-        c.restoreToCount(layer)
+        c.drawRoundRect(emRect, ph / 2f + i * dp(1.1f), ph / 2f + i * dp(1.1f), wsPillShadow)
     }
 
-    // Lupa + "Search Widgets": centrados en la píldora; al buscar van a la izquierda
+    emRect.set(pl, pt, pr, pt + ph)
+    c.drawRoundRect(emRect, ph / 2f, ph / 2f, wsPill)
+
+    // Borde exterior fino (para que se vea sobre el fondo claro)
+    wsHair.strokeWidth = dp(0.6f)
+
+    wsRect.set(emRect)
+    wsRect.inset(dp(0.3f), dp(0.3f))
+    c.drawRoundRect(wsRect, ph / 2f, ph / 2f, wsHair)
+
+    // Filo de luz: fuerte arriba y suave abajo
+    wsEdge.strokeWidth = dp(1.1f)
+
+    wsEdge.shader = LinearGradient(
+        0f,
+        pt,
+        0f,
+        pt + ph,
+        0xFFFFFFFF.toInt(),
+        0x33FFFFFF,
+        Shader.TileMode.CLAMP
+    )
+
+    wsRect.set(emRect)
+    wsRect.inset(dp(0.85f), dp(0.85f))
+    c.drawRoundRect(wsRect, ph / 2f, ph / 2f, wsEdge)
+
+    wsEdge.shader = null
+
+    // Lupa + "Search Widgets", centrados en la píldora
     wsText.textSize = dp(19f)
 
     val label = "Search Widgets"
     val iconW = dp(21f)
-    val gapIT = dp(11f)
+    val gap = dp(11f)
     val textW = wsText.measureText(label)
 
-    val centerStart = (pl + pillR) / 2f - (iconW + gapIT + textW) / 2f
-    val leftStart = pl + width * 0.084f - iconW / 2f
-    val startX = centerStart + (leftStart - centerStart) * sp
-    val cyT = pt + ph / 2f
+    val startX = (pl + pr) / 2f - (iconW + gap + textW) / 2f
+    val cy = pt + ph / 2f
 
     SfSymbols.draw(
         c,
         "magnifyingglass",
         startX + iconW / 2f,
-        cyT,
+        cy,
         dp(21f),
         0xFF8E8E93.toInt(),
         255,
         0.05f
     )
 
-    val typed = wsSearchEdit?.text?.isNotEmpty() == true
+    val fm = wsText.fontMetrics
 
-    if (!typed) {
-        val fm = wsText.fontMetrics
-
-        c.drawText(
-            label,
-            startX + iconW + gapIT,
-            cyT - (fm.ascent + fm.descent) / 2f,
-            wsText
-        )
-    }
-}
-
-private val wsXPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    style = Paint.Style.STROKE
-    strokeCap = Paint.Cap.ROUND
-    color = 0xFF000000.toInt()
-}
-
-// Cápsula de cristal (sombra + cuerpo translúcido + reflejo + borde)
-private fun HomeView.drawGlassCapsule(c: Canvas, l: Float, t: Float, r: Float, b: Float) {
-    val ph = b - t
-    val rad = ph / 2f
-
-    // Sombra suave (con el interior recortado para que no se vea a través)
-    wsPillPath.reset()
-    wsPillPath.addRoundRect(l, t, r, b, rad, rad, Path.Direction.CW)
-
-    c.save()
-    c.clipPath(wsPillPath, android.graphics.Region.Op.DIFFERENCE)
-
-    for (i in 1..8) {
-        wsPillShadow.alpha = 7
-
-        emRect.set(
-            l - i * dp(1.1f),
-            t + i * dp(1.5f),
-            r + i * dp(1.1f),
-            b + i * dp(1.5f)
-        )
-
-        c.drawRoundRect(emRect, rad + i * dp(1.1f), rad + i * dp(1.1f), wsPillShadow)
-    }
-
-    c.restore()
-
-    // Cuerpo de cristal
-    emRect.set(l, t, r, b)
-
-    wsPill.shader = LinearGradient(
-        0f, t, 0f, b,
-        intArrayOf(0xB8FFFFFF.toInt(), 0x8CFFFFFF.toInt()),
-        null,
-        Shader.TileMode.CLAMP
+    c.drawText(
+        label,
+        startX + iconW + gap,
+        cy - (fm.ascent + fm.descent) / 2f,
+        wsText
     )
-    c.drawRoundRect(emRect, rad, rad, wsPill)
-    wsPill.shader = null
-
-    // Reflejo interior
-    val inset = dp(1f)
-    emRect.set(l + inset, t + inset, r - inset, t + ph * 0.55f)
-
-    wsPillGloss.shader = LinearGradient(
-        0f, t, 0f, t + ph * 0.55f,
-        intArrayOf(0x66FFFFFF, 0x00FFFFFF),
-        null,
-        Shader.TileMode.CLAMP
-    )
-    c.drawRoundRect(emRect, rad, rad, wsPillGloss)
-    wsPillGloss.shader = null
-
-    // Borde glass
-    val bw = dp(1f)
-    wsPillBorder.strokeWidth = bw
-    wsPillBorder.shader = LinearGradient(
-        0f, t, 0f, b,
-        intArrayOf(0xFFFFFFFF.toInt(), 0x55FFFFFF, 0x1F000000, 0x33000000),
-        floatArrayOf(0f, 0.35f, 0.8f, 1f),
-        Shader.TileMode.CLAMP
-    )
-    emRect.set(l + bw / 2f, t + bw / 2f, r - bw / 2f, b - bw / 2f)
-    c.drawRoundRect(emRect, rad - bw / 2f, rad - bw / 2f, wsPillBorder)
-    wsPillBorder.shader = null
 }
 
-// ───────────── Búsqueda de widgets ─────────────
-
-private fun HomeView.wsApplyFilter(q: String) {
-    val query = q.trim()
-
-    wsShown =
-        if (query.isEmpty()) wsApps
-        else wsApps.filter { it.label.contains(query, ignoreCase = true) }
-
-    wsScroll = 0f
-    invalidate()
-}
-
-private fun HomeView.hideWidgetKeyboard() {
-    try {
-        val imm = act.getSystemService(Context.INPUT_METHOD_SERVICE)
-            as InputMethodManager
-
-        imm.hideSoftInputFromWindow(
-            wsSearchEdit?.windowToken ?: windowToken,
-            0
-        )
-    } catch (e: Throwable) {
-    }
-}
-
-private fun HomeView.animateWidgetSearch(to: Float, onEnd: (() -> Unit)? = null) {
-    wsSearchAnim?.cancel()
-
-    val a = ValueAnimator.ofFloat(wsSearchP, to)
-
-    a.duration = 300L
-    a.interpolator = DecelerateInterpolator(1.8f)
-
-    a.addUpdateListener {
-        wsSearchP = it.animatedValue as Float
-        wsSearchEdit?.alpha = wsSearchP.coerceIn(0f, 1f)
-        invalidate()
-    }
-
-    if (onEnd != null) {
-        a.addListener(object : android.animation.AnimatorListenerAdapter() {
-            private var cancelled = false
-
-            override fun onAnimationCancel(animation: android.animation.Animator) {
-                cancelled = true
-            }
-
-            override fun onAnimationEnd(animation: android.animation.Animator) {
-                if (!cancelled) onEnd()
-            }
-        })
-    }
-
-    wsSearchAnim = a
-    a.start()
-}
-
-// Al tocar la barra: se encoge, aparece la "X" y se abre el teclado
-internal fun HomeView.startWidgetSearch() {
-    if (wsSearchActive || widgetSheetClosing) return
-
-    val host = parent as? ViewGroup ?: return
-
-    wsSearchActive = true
-
-    wsPrevSoftMode = act.window.attributes.softInputMode
-    act.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
-
-    val pl = width * 0.065f
-    val pr = width - pl
-    val ph = dp(44f)
-    val gap = width * 0.028f
-    val iconW = dp(21f)
-    val gapIT = dp(11f)
-
-    val textLeft = pl + width * 0.084f - iconW / 2f + iconW + gapIT
-    val pillRFinal = pr - ph - gap
-    val boxW = (pillRFinal - textLeft - dp(14f)).toInt()
-    val boxTop = widgetSheetTop() + widgetSheetY + dp(33f)
-
-    val edit = EditText(act).apply {
-        background = null
-        setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(19f))
-        setTextColor(0xFF000000.toInt())
-        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-        gravity = Gravity.CENTER_VERTICAL or Gravity.START
-        setSingleLine(true)
-        includeFontPadding = false
-        setPadding(0, 0, 0, 0)
-        inputType = InputType.TYPE_CLASS_TEXT
-        imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-        alpha = 0f
-
-        addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
-            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
-
-            override fun afterTextChanged(s: Editable?) {
-                wsApplyFilter(s?.toString() ?: "")
-            }
-        })
-
-        setOnEditorActionListener { _, _, _ ->
-            hideWidgetKeyboard()
-            true
-        }
-    }
-
-    host.addView(
-        edit,
-        FrameLayout.LayoutParams(boxW, ph.toInt()).apply {
-            gravity = Gravity.TOP or Gravity.START
-            leftMargin = (x + textLeft).toInt()
-            topMargin = (y + boxTop).toInt()
-        }
-    )
-
-    wsSearchEdit = edit
-
-    animateWidgetSearch(1f)
-
-    edit.requestFocus()
-
-    edit.post {
-        try {
-            val imm = act.getSystemService(Context.INPUT_METHOD_SERVICE)
-                as InputMethodManager
-
-            imm.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT)
-        } catch (e: Throwable) {
-        }
-    }
-
-    invalidate()
-}
-
-// Cierra el teclado y devuelve la barra a su tamaño anterior
-internal fun HomeView.endWidgetSearch(animate: Boolean) {
-    if (!wsSearchActive) return
-
-    wsSearchActive = false
-
-    hideWidgetKeyboard()
-
-    val edit = wsSearchEdit
-    wsSearchEdit = null
-
-    if (edit != null) {
-        edit.setText("")
-        (edit.parent as? ViewGroup)?.removeView(edit)
-    }
-
-    try {
-        act.window.setSoftInputMode(wsPrevSoftMode)
-    } catch (e: Throwable) {
-    }
-
-    wsShown = wsApps
-    wsScroll = 0f
-
-    if (animate) {
-        animateWidgetSearch(0f)
-    } else {
-        wsSearchAnim?.cancel()
-        wsSearchP = 0f
-    }
-
-    invalidate()
-}
-
-// "X": borra lo escrito; si no hay nada, sale de la búsqueda
-private fun HomeView.onWidgetSearchX() {
-    val edit = wsSearchEdit
-
-    if (edit != null && edit.text.isNotEmpty()) {
-        edit.setText("")
-    } else {
-        endWidgetSearch(true)
-    }
-}
-
-// Lista de apps con widgets, con el estilo de la hoja de iOS
-private fun HomeView.drawWidgetList(c: Canvas, top: Float, r: Float) {
-    val w = width.toFloat()
-
-    val rowH = w * 0.179f
-    val headerH = dp(33f) + dp(44f) + dp(14f)
-    val listTop = top + headerH
-
-    // Con el teclado abierto, la lista se puede desplazar hasta por encima de él
-    val imeB = if (wsSearchActive) {
-        ViewCompat.getRootWindowInsets(this)
-            ?.getInsets(WindowInsetsCompat.Type.ime())
-            ?.bottom ?: 0
-    } else {
-        0
-    }
-
-    val visibleH = height - (widgetSheetTop() + headerH) - imeB
-    wsMaxScroll = maxOf(0f, wsShown.size * rowH - visibleH + dp(28f))
-    wsScroll = wsScroll.coerceIn(0f, wsMaxScroll)
-
-    if (wsShown.isEmpty()) return
-
-    wsClipPath.reset()
-    wsClipPath.addRoundRect(0f, top, w, height + r, r, r, Path.Direction.CW)
-
-    c.save()
-    c.clipPath(wsClipPath)
-
-    val iconS = w * 0.118f
-    val iconL = w * 0.066f
-    val textX = w * 0.224f
-    val maxTextW = w - textX - dp(18f)
-
-    wsRowText.textSize = w * 0.04f
-    wsSep.strokeWidth = maxOf(1f, dp(0.5f))
-
-    val fm = wsRowText.fontMetrics
-    val last = wsShown.size - 1
-
-    for (i in wsShown.indices) {
-        val y0 = listTop + i * rowH - wsScroll
-
-        if (y0 + rowH < top || y0 > height) continue
-
-        val app = wsShown[i]
-        val cy = y0 + rowH / 2f
-
-        emRect.set(iconL, cy - iconS / 2f, iconL + iconS, cy + iconS / 2f)
-        c.drawBitmap(app.icon, null, emRect, wsIconPaint)
-
-        var label = app.label
-        val fit = wsRowText.breakText(label, true, maxTextW, null)
-
-        if (fit < label.length) {
-            label = label.substring(0, maxOf(0, fit - 1)).trimEnd() + "…"
-        }
-
-        c.drawText(
-            label,
-            textX,
-            cy - (fm.ascent + fm.descent) / 2f,
-            wsRowText
-        )
-
-        if (i < last) {
-            val sy = y0 + rowH
-            c.drawLine(textX, sy, w, sy, wsSep)
-        }
-    }
-
-    c.restore()
-}
-
-private fun HomeView.endWidgetListScroll() {
-    val vt = wsVelocity ?: return
-
-    vt.computeCurrentVelocity(1000)
-    val vy = vt.yVelocity
-
-    vt.recycle()
-    wsVelocity = null
-
-    if (Math.abs(vy) < dp(200f)) return
-
-    val start = wsScroll
-    val target = (start - vy * 0.35f).coerceIn(0f, wsMaxScroll)
-
-    if (target == start) return
-
-    val a = ValueAnimator.ofFloat(start, target)
-
-    a.duration = 450
-    a.interpolator = DecelerateInterpolator()
-
-    a.addUpdateListener {
-        wsScroll = it.animatedValue as Float
-        invalidate()
-    }
-
-    wsFling = a
-    a.start()
-}
-
-private fun HomeView.releaseWidgetTracker() {
-    wsVelocity?.recycle()
-    wsVelocity = null
-}
-
-// Tocar fuera de la hoja la cierra; arrastrar la lista la desliza;
-// arrastrar hacia abajo desde arriba del todo (o desde la barra) la cierra
+// Tocar fuera de la hoja o arrastrarla hacia abajo la cierra
 internal fun HomeView.handleWidgetSheetTouch(e: MotionEvent): Boolean {
     val h = widgetSheetH()
 
     when (e.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
             widgetSheetAnim?.cancel()
-            wsFling?.cancel()
-
-            releaseWidgetTracker()
-            wsVelocity = VelocityTracker.obtain().also { it.addMovement(e) }
 
             wsDownY = e.y
-            wsLastY = e.y
             wsStartOffset = widgetSheetY
             wsDragging = false
-            wsMode = 0
         }
 
         MotionEvent.ACTION_MOVE -> {
-            wsVelocity?.addMovement(e)
-
             val dy = e.y - wsDownY
 
-            if (wsMode == 0 && Math.abs(dy) > touchSlop) {
-                wsDragging = true
+            if (Math.abs(dy) > touchSlop) wsDragging = true
 
-                val headerBottom =
-                    widgetSheetTop() + widgetSheetY + dp(33f) + dp(44f) + dp(14f)
-
-                wsMode = when {
-                    wsSearchActive -> 1
-                    wsDownY < headerBottom || (dy > 0f && wsScroll <= 0f) -> 2
-                    else -> 1
-                }
-
-                wsLastY = e.y
-            }
-
-            when (wsMode) {
-                1 -> {
-                    val d = e.y - wsLastY
-                    wsLastY = e.y
-
-                    wsScroll = (wsScroll - d).coerceIn(0f, wsMaxScroll)
-                    invalidate()
-                }
-
-                2 -> if (!widgetSheetClosing) {
-                    widgetSheetY = (wsStartOffset + dy).coerceIn(0f, h)
-                    invalidate()
-                }
+            if (wsDragging && !widgetSheetClosing) {
+                widgetSheetY = (wsStartOffset + dy).coerceIn(0f, h)
+                invalidate()
             }
         }
 
         MotionEvent.ACTION_UP -> {
-            if (widgetSheetClosing) {
-                releaseWidgetTracker()
-                return true
-            }
+            if (widgetSheetClosing) return true
 
-            when {
-                !wsDragging -> {
-                    releaseWidgetTracker()
-
-                    when {
-                        wsSearchActive && wsXRect.contains(e.x, e.y) ->
-                            onWidgetSearchX()
-
-                        !wsSearchActive && wsPillRect.contains(e.x, e.y) ->
-                            startWidgetSearch()
-
-                        wsDownY < widgetSheetTop() + widgetSheetY ->
-                            if (wsSearchActive) endWidgetSearch(true)
-                            else closeWidgetSheet()
-                    }
+            if (!wsDragging) {
+                if (wsDownY < widgetSheetTop() + widgetSheetY) {
+                    closeWidgetSheet()
                 }
-
-                wsMode == 1 -> endWidgetListScroll()
-
-                else -> {
-                    releaseWidgetTracker()
-
-                    if (widgetSheetY > h * 0.2f) {
-                        closeWidgetSheet()
-                    } else {
-                        animateWidgetSheet(0f, null)
-                    }
-                }
+            } else if (widgetSheetY > h * 0.2f) {
+                closeWidgetSheet()
+            } else {
+                animateWidgetSheet(0f, null)
             }
         }
 
         MotionEvent.ACTION_CANCEL -> {
-            releaseWidgetTracker()
-
-            if (!widgetSheetClosing && wsMode != 1) {
-                animateWidgetSheet(0f, null)
-            }
+            if (!widgetSheetClosing) animateWidgetSheet(0f, null)
         }
     }
 
