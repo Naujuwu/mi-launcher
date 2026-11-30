@@ -39,6 +39,9 @@ internal const val MODE_LIBSCROLL = 5
 // Tiempo para activar el modo de edición
 internal const val EDIT_HOLD_MS = 1600L
 
+// Espacio vacío: entra al modo de edición casi de inmediato, como en iOS
+internal const val EDIT_EMPTY_MS = 600L
+
 class HomeView(internal val act: Activity) : View(act) {
     internal val cols = 4
     internal val rows = 6
@@ -258,6 +261,9 @@ class HomeView(internal val act: Activity) : View(act) {
     }
 
     internal var editMode = false
+
+    // Evita que al soltar el dedo justo tras entrar a edición se toque un "−"
+    internal var editJustEntered = false
     internal val editDoneRect = RectF()
 
     // Biblioteca de aplicaciones
@@ -322,6 +328,7 @@ class HomeView(internal val act: Activity) : View(act) {
             } else {
                 closeAppMenu()
                 editMode = true
+                editJustEntered = true
 
                 performHapticFeedback(
                     HapticFeedbackConstants.LONG_PRESS
@@ -338,10 +345,10 @@ class HomeView(internal val act: Activity) : View(act) {
             !menu.open &&
             mode == MODE_PRESS &&
             !libOnPage() &&
-            pressIndex == -1 &&
-            !pressInDock
+            pkgAt(pressInDock, pressIndex, currentPage) == null
         ) {
             editMode = true
+            editJustEntered = true
 
             performHapticFeedback(
                 HapticFeedbackConstants.LONG_PRESS
@@ -724,8 +731,16 @@ class HomeView(internal val act: Activity) : View(act) {
                     ViewConfiguration.getLongPressTimeout().toLong()
                 )
 
+                editJustEntered = false
+
+                val emptySpot = !onLib &&
+                    pkgAt(pressInDock, pressIndex, currentPage) == null
+
                 ui.removeCallbacks(editHold)
-                ui.postDelayed(editHold, EDIT_HOLD_MS)
+                ui.postDelayed(
+                    editHold,
+                    if (emptySpot) EDIT_EMPTY_MS else EDIT_HOLD_MS
+                )
 
                 return true
             }
@@ -815,6 +830,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
                     } else if (
                         editMode &&
+                        !editJustEntered &&
                         editDoneRect.contains(e.x, e.y)
                     ) {
                         editMode = false
@@ -822,6 +838,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
                     } else if (
                         editMode &&
+                        !editJustEntered &&
                         editBadgeTap(e.x, e.y)
                     ) {
                         // Se abrió el diálogo Remove App
@@ -835,6 +852,14 @@ class HomeView(internal val act: Activity) : View(act) {
 
                         if (slot != null && !editMode) {
                             activateSlot(slot)
+                        } else if (
+                            slot == null &&
+                            editMode &&
+                            !editJustEntered
+                        ) {
+                            // Toque en un espacio libre: salir de edición
+                            editMode = false
+                            invalidate()
                         }
                     }
 
