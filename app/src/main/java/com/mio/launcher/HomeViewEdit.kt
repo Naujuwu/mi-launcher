@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.text.Editable
@@ -764,6 +765,7 @@ internal fun HomeView.openWidgetSheet() {
 internal fun HomeView.closeWidgetSheet() {
     if (!widgetSheetOpen || widgetSheetClosing) return
 
+    wsResetDetail()
     wsStopSearch()
 
     widgetSheetClosing = true
@@ -804,6 +806,24 @@ private object WS {
 
     val xRect = RectF()
     val pillRect = RectF()
+
+    // Ventana de detalle de una app (widgets, descripción y "Add Widget")
+    var detailApp: WidgetApp? = null
+    var infos: List<WInfo> = emptyList()
+    var pagePos = 0f
+    var detailOpen = false
+    var detailClosing = false
+    var detailY = 1e9f
+    var detailAnim: ValueAnimator? = null
+    var pageAnim: ValueAnimator? = null
+    var dDownX = 0f
+    var dDownY = 0f
+    var dMode = 0
+    var dStartPos = 0f
+    var dStartY = 0f
+    var dTracker: VelocityTracker? = null
+    val closeRect = RectF()
+    val addRect = RectF()
 
     var listTop = 0f
     var listBottom = 0f
@@ -1037,7 +1057,13 @@ internal fun HomeView.wsStopSearch() {
 
 // Gesto atrás: primero sale de la búsqueda, luego cierra la hoja
 internal fun HomeView.widgetSheetBack() {
-    if (WS.searching) wsStopSearch() else closeWidgetSheet()
+    if (WS.detailOpen) {
+        wsCloseDetail()
+    } else if (WS.searching) {
+        wsStopSearch()
+    } else {
+        closeWidgetSheet()
+    }
 }
 
 // Píldora de cristal blanca (barra y botón "X")
@@ -1215,6 +1241,9 @@ internal fun HomeView.drawWidgetSheet(c: Canvas) {
             wsText
         )
     }
+
+    // Ventana de detalle encima de la búsqueda
+    drawWidgetDetail(c)
 }
 
 private fun HomeView.drawWidgetList(c: Canvas, pl: Float) {
@@ -1307,6 +1336,8 @@ internal fun HomeView.handleWidgetSheetTouch(e: MotionEvent): Boolean {
     // dejaba la hoja a medias en pantalla
     if (widgetSheetClosing) return true
 
+    if (WS.detailOpen) return handleDetailTouch(e)
+
     val h = widgetSheetH()
 
     when (e.actionMasked) {
@@ -1387,11 +1418,7 @@ internal fun HomeView.handleWidgetSheetTouch(e: MotionEvent): Boolean {
                     val idx = ((e.y - WS.listTop + WS.scroll) / rowH).toInt()
 
                     if (idx in WS.shown.indices && e.y < WS.listBottom) {
-                        Toast.makeText(
-                            act,
-                            WS.shown[idx].label + ": widgets próximamente",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        wsOpenDetail(WS.shown[idx])
                     }
                 }
             } else if (!wsDragging) {
@@ -1419,6 +1446,638 @@ internal fun HomeView.handleWidgetSheetTouch(e: MotionEvent): Boolean {
             WS.tracker = null
 
             if (!widgetSheetClosing && !WS.onList) animateWidgetSheet(0f, null)
+        }
+    }
+
+    return true
+}
+
+
+// ───────────── Ventana de detalle de una app ─────────────
+
+private class WInfo(
+    val label: String,
+    val desc: String,
+    val preview: Drawable?,
+    val cw: Int,
+    val ch: Int
+)
+
+private val wsTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFF000000.toInt()
+    textAlign = Paint.Align.CENTER
+    typeface = Typeface.create("sans-serif", Typeface.BOLD)
+}
+
+private val wsDesc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFFAEAEB2.toInt()
+    textAlign = Paint.Align.CENTER
+    typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+}
+
+private val wsName = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFF000000.toInt()
+    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+}
+
+private val wsStrip = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFFD9D9DB.toInt()
+}
+
+private val wsGreen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFF34C759.toInt()
+}
+
+private val wsGreenEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    color = 0x55FFFFFF
+}
+
+private val wsAddText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFFFFFFFF.toInt()
+    typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+}
+
+private val wsWhite = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFFFFFFFF.toInt()
+}
+
+private val wsPlus = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+    color = 0xFF34C759.toInt()
+}
+
+private val wsDot = Paint(Paint.ANTI_ALIAS_FLAG)
+
+private val wsCard = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFFE3E3E8.toInt()
+}
+
+private val wsCardShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFF000000.toInt()
+}
+
+private val wsCardRect = RectF()
+private val wsCardPath = Path()
+
+// Widgets que ofrece una app (nombre, descripción y vista previa)
+private fun HomeView.wsLoadInfos(app: WidgetApp): List<WInfo> {
+    val out = ArrayList<WInfo>()
+
+    try {
+        val pm = act.packageManager
+
+        val providers = AppWidgetManager.getInstance(act)
+            .getInstalledProvidersForPackage(app.pkg, null)
+
+        for (info in providers) {
+            val label = try {
+                info.loadLabel(pm)?.toString() ?: app.label
+            } catch (e: Throwable) {
+                app.label
+            }
+
+            var desc = ""
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    desc = info.loadDescription(act)?.toString() ?: ""
+                } catch (e: Throwable) {
+                }
+            }
+
+            val preview = try {
+                info.loadPreviewImage(act, 0)
+            } catch (e: Throwable) {
+                null
+            }
+
+            var cw = ((info.minWidth / resources.displayMetrics.density + 30f) / 70f).toInt()
+            var ch = ((info.minHeight / resources.displayMetrics.density + 30f) / 70f).toInt()
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (info.targetCellWidth > 0) cw = info.targetCellWidth
+                if (info.targetCellHeight > 0) ch = info.targetCellHeight
+            }
+
+            out.add(
+                WInfo(
+                    label,
+                    desc,
+                    preview,
+                    cw.coerceIn(1, 4),
+                    ch.coerceIn(1, 4)
+                )
+            )
+        }
+    } catch (e: Throwable) {
+        // Sin acceso: se muestra una tarjeta genérica
+    }
+
+    if (out.isEmpty()) out.add(WInfo(app.label, "", null, 2, 2))
+
+    return out
+}
+
+private fun HomeView.wsAnimateDetail(to: Float, onEnd: (() -> Unit)?) {
+    WS.detailAnim?.cancel()
+
+    val a = ValueAnimator.ofFloat(WS.detailY, to)
+
+    a.duration = if (to == 0f) 360L else 260L
+    a.interpolator = DecelerateInterpolator(1.9f)
+
+    a.addUpdateListener {
+        WS.detailY = it.animatedValue as Float
+        invalidate()
+    }
+
+    if (onEnd != null) {
+        a.addListener(object : android.animation.AnimatorListenerAdapter() {
+            private var cancelled = false
+
+            override fun onAnimationCancel(animation: android.animation.Animator) {
+                cancelled = true
+            }
+
+            override fun onAnimationEnd(animation: android.animation.Animator) {
+                if (!cancelled) {
+                    onEnd()
+                } else if (WS.detailClosing) {
+                    onEnd()
+                }
+            }
+        })
+    }
+
+    WS.detailAnim = a
+    a.start()
+}
+
+private fun HomeView.wsOpenDetail(app: WidgetApp) {
+    if (WS.detailOpen) return
+
+    WS.detailApp = app
+    WS.infos = wsLoadInfos(app)
+    WS.pagePos = 0f
+
+    WS.detailClosing = false
+    WS.detailOpen = true
+    WS.detailY = widgetSheetH()
+
+    // El campo de búsqueda queda oculto mientras se ve el detalle
+    if (WS.edit != null) {
+        wsHideKeyboard()
+        WS.edit?.visibility = android.view.View.INVISIBLE
+    }
+
+    wsAnimateDetail(0f, null)
+}
+
+// Vuelve a la lista de "Search Widgets"
+private fun HomeView.wsCloseDetail() {
+    if (!WS.detailOpen || WS.detailClosing) return
+
+    WS.detailClosing = true
+
+    wsAnimateDetail(widgetSheetH()) {
+        WS.detailOpen = false
+        WS.detailClosing = false
+        WS.detailY = 1e9f
+        WS.edit?.visibility = android.view.View.VISIBLE
+        invalidate()
+    }
+}
+
+private fun HomeView.wsResetDetail() {
+    WS.detailAnim?.cancel()
+    WS.pageAnim?.cancel()
+
+    WS.detailOpen = false
+    WS.detailClosing = false
+    WS.detailY = 1e9f
+}
+
+private fun wsWrap(text: String, paint: Paint, maxW: Float): List<String> {
+    val lines = ArrayList<String>()
+    var cur = ""
+
+    for (word in text.split(" ")) {
+        val test = if (cur.isEmpty()) word else "$cur $word"
+
+        if (paint.measureText(test) <= maxW || cur.isEmpty()) {
+            cur = test
+        } else {
+            lines.add(cur)
+            cur = word
+        }
+    }
+
+    if (cur.isNotEmpty()) lines.add(cur)
+
+    return lines.take(3)
+}
+
+private fun HomeView.wsDrawPreview(
+    c: Canvas,
+    info: WInfo,
+    app: WidgetApp,
+    cx: Float,
+    cy: Float,
+    scale: Float,
+    alpha: Float
+) {
+    val unit = dp(88f)
+
+    var w = info.cw * unit
+    var h = info.ch * unit
+
+    val k = Math.min(
+        1f,
+        Math.min(width * 0.84f / w, widgetSheetH() * 0.34f / h)
+    )
+
+    w *= k * scale
+    h *= k * scale
+
+    val rad = dp(26f) * k * scale
+
+    wsCardRect.set(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f)
+
+    val layer = c.saveLayerAlpha(
+        wsCardRect.left - dp(60f),
+        wsCardRect.top - dp(40f),
+        wsCardRect.right + dp(60f),
+        wsCardRect.bottom + dp(90f),
+        (255 * alpha).toInt()
+    )
+
+    val d = info.preview
+
+    if (d != null) {
+        // Vista previa real del widget, sin deformarla
+        val iw = d.intrinsicWidth
+        val ih = d.intrinsicHeight
+
+        var l = wsCardRect.left
+        var t = wsCardRect.top
+        var r = wsCardRect.right
+        var b = wsCardRect.bottom
+
+        if (iw > 0 && ih > 0) {
+            val fit = Math.min(w / iw, h / ih)
+            val dw = iw * fit
+            val dh = ih * fit
+
+            l = cx - dw / 2f
+            r = cx + dw / 2f
+            t = cy - dh / 2f
+            b = cy + dh / 2f
+        }
+
+        wsCardPath.reset()
+        wsCardPath.addRoundRect(l, t, r, b, rad, rad, Path.Direction.CW)
+
+        c.save()
+        c.clipPath(wsCardPath)
+        d.setBounds(l.toInt(), t.toInt(), r.toInt(), b.toInt())
+        d.draw(c)
+        c.restore()
+    } else {
+        // Sin vista previa: tarjeta con el icono de la app
+        for (i in 1..10) {
+            wsCardShadow.alpha = 6
+
+            wsGlassRect.set(
+                wsCardRect.left - i * dp(1.8f),
+                wsCardRect.top + i * dp(2.6f),
+                wsCardRect.right + i * dp(1.8f),
+                wsCardRect.bottom + i * dp(2.6f)
+            )
+
+            c.drawRoundRect(wsGlassRect, rad + i * dp(1.8f), rad + i * dp(1.8f), wsCardShadow)
+        }
+
+        c.drawRoundRect(wsCardRect, rad, rad, wsCard)
+
+        val isz = Math.min(w, h) * 0.42f
+
+        wsIconRect.set(cx - isz / 2f, cy - isz / 2f, cx + isz / 2f, cy + isz / 2f)
+        c.drawBitmap(app.icon, null, wsIconRect, wsBmp)
+    }
+
+    c.restoreToCount(layer)
+}
+
+internal fun HomeView.drawWidgetDetail(c: Canvas) {
+    val app = WS.detailApp ?: return
+
+    val hh = widgetSheetH()
+    val dy = WS.detailY
+
+    if (!WS.detailOpen && dy >= hh - 1f) return
+
+    val e = (1f - dy / hh).coerceIn(0f, 1f)
+    val sheetTop = widgetSheetTop()
+    val r = width * 0.085f
+
+    // La hoja de búsqueda asoma detrás, un poco más arriba
+    val stripTop = sheetTop - dp(10f) * e
+
+    c.save()
+    c.clipRect(0f, 0f, width.toFloat(), sheetTop + dp(1f))
+
+    emBox.set(dp(24f), stripTop, width - dp(24f), stripTop + r * 3f)
+    c.drawRoundRect(emBox, r * 0.9f, r * 0.9f, wsStrip)
+
+    c.restore()
+
+    // Hoja de detalle
+    val top = sheetTop + dy
+
+    emBox.set(0f, top, width.toFloat(), height + r)
+
+    wsFill.shader = LinearGradient(
+        0f,
+        top,
+        0f,
+        top + dp(260f),
+        0xFFF8F8F9.toInt(),
+        0xFFF4F4F5.toInt(),
+        Shader.TileMode.CLAMP
+    )
+
+    c.drawRoundRect(emBox, r, r, wsFill)
+    wsFill.shader = null
+
+    // Tirador
+    val gw = dp(37f)
+    val gh = dp(5f)
+    val gy = top + dp(13f)
+
+    emRect.set(width / 2f - gw / 2f, gy - gh / 2f, width / 2f + gw / 2f, gy + gh / 2f)
+    c.drawRoundRect(emRect, gh / 2f, gh / 2f, wsGrabber)
+
+    // Cabecera: icono y nombre de la app
+    val isz = dp(30.5f)
+    val ix = dp(21.5f)
+    val iy = top + dp(21.5f)
+
+    wsIconRect.set(ix, iy, ix + isz, iy + isz)
+    c.drawBitmap(app.icon, null, wsIconRect, wsBmp)
+
+    wsName.textSize = dp(18f)
+
+    val nfm = wsName.fontMetrics
+
+    c.drawText(
+        app.label,
+        ix + isz + dp(9f),
+        iy + isz / 2f - (nfm.ascent + nfm.descent) / 2f,
+        wsName
+    )
+
+    // "X" de la esquina
+    val xcx = width - dp(33f)
+    val xcy = top + dp(32f)
+    val xh = dp(8.5f)
+
+    WS.closeRect.set(xcx - dp(26f), xcy - dp(26f), xcx + dp(26f), xcy + dp(26f))
+
+    wsXPaint.strokeWidth = dp(2.4f)
+
+    c.drawLine(xcx - xh, xcy - xh, xcx + xh, xcy + xh, wsXPaint)
+    c.drawLine(xcx - xh, xcy + xh, xcx + xh, xcy - xh, wsXPaint)
+
+    // Widgets (se desliza de uno a otro), con su título y descripción
+    val n = WS.infos.size
+    val pageW = width * 0.80f
+    val cyP = top + hh * 0.515f
+
+    wsTitle.textSize = dp(30f)
+    wsDesc.textSize = dp(17.5f)
+
+    for (i in 0 until n) {
+        val d = i - WS.pagePos
+        val ad = Math.abs(d)
+
+        if (ad > 1.6f) continue
+
+        val info = WS.infos[i]
+
+        wsDrawPreview(
+            c,
+            info,
+            app,
+            width / 2f + d * pageW,
+            cyP,
+            1f - 0.1f * Math.min(1f, ad),
+            (1f - (ad - 1f).coerceAtLeast(0f) * 1.6f).coerceIn(0f, 1f)
+        )
+
+        val ta = (1f - ad * 1.5f).coerceIn(0f, 1f)
+
+        if (ta > 0.02f) {
+            wsTitle.alpha = (255 * ta).toInt()
+            wsDesc.alpha = (255 * ta).toInt()
+
+            val tfm = wsTitle.fontMetrics
+
+            c.drawText(
+                info.label,
+                width / 2f,
+                top + dp(113f) - (tfm.ascent + tfm.descent) / 2f,
+                wsTitle
+            )
+
+            val lines = wsWrap(info.desc, wsDesc, width - dp(52f))
+            val dfm = wsDesc.fontMetrics
+
+            for (li in lines.indices) {
+                c.drawText(
+                    lines[li],
+                    width / 2f,
+                    top + dp(145f) + li * dp(23f) - (dfm.ascent + dfm.descent) / 2f,
+                    wsDesc
+                )
+            }
+
+            wsTitle.alpha = 255
+            wsDesc.alpha = 255
+        }
+    }
+
+    // Puntos de página
+    if (n > 1) {
+        val dotY = height - dp(129f) + dy
+        val cur = Math.round(WS.pagePos)
+
+        for (i in 0 until n) {
+            wsDot.color = if (i == cur) 0xFF000000.toInt() else 0xFF8E8E93.toInt()
+
+            c.drawCircle(
+                width / 2f + (i - (n - 1) / 2f) * dp(18f),
+                dotY,
+                dp(3.8f),
+                wsDot
+            )
+        }
+    }
+
+    // Botón verde "Add Widget"
+    val bl = width * 0.06f
+    val br = width - bl
+    val bcy = height - dp(85f) + dy
+    val bh = dp(50f)
+
+    WS.addRect.set(bl, bcy - bh / 2f, br, bcy + bh / 2f)
+
+    c.drawRoundRect(WS.addRect, bh / 2f, bh / 2f, wsGreen)
+
+    wsGreenEdge.strokeWidth = dp(1f)
+
+    wsGlassRect.set(
+        WS.addRect.left + dp(0.5f),
+        WS.addRect.top + dp(0.5f),
+        WS.addRect.right - dp(0.5f),
+        WS.addRect.bottom - dp(0.5f)
+    )
+
+    c.drawRoundRect(wsGlassRect, bh / 2f, bh / 2f, wsGreenEdge)
+
+    wsAddText.textSize = dp(20f)
+
+    val label = "Add Widget"
+    val circ = dp(17f)
+    val gap = dp(10f)
+    val total = circ + gap + wsAddText.measureText(label)
+
+    val sx = (bl + br) / 2f - total / 2f
+    val ccx = sx + circ / 2f
+
+    c.drawCircle(ccx, bcy, circ / 2f, wsWhite)
+
+    wsPlus.strokeWidth = dp(2f)
+
+    val ph = dp(4.5f)
+
+    c.drawLine(ccx - ph, bcy, ccx + ph, bcy, wsPlus)
+    c.drawLine(ccx, bcy - ph, ccx, bcy + ph, wsPlus)
+
+    val afm = wsAddText.fontMetrics
+
+    c.drawText(
+        label,
+        sx + circ + gap,
+        bcy - (afm.ascent + afm.descent) / 2f,
+        wsAddText
+    )
+}
+
+// Deslizar de lado cambia de widget; deslizar hacia abajo o la "X" vuelven
+// a la lista de "Search Widgets"
+private fun HomeView.handleDetailTouch(e: MotionEvent): Boolean {
+    if (WS.detailClosing) return true
+
+    val hh = widgetSheetH()
+    val n = WS.infos.size
+    val pageW = width * 0.80f
+
+    when (e.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+            WS.detailAnim?.cancel()
+            WS.pageAnim?.cancel()
+
+            WS.dDownX = e.x
+            WS.dDownY = e.y
+            WS.dMode = 0
+            WS.dStartPos = WS.pagePos
+            WS.dStartY = WS.detailY
+
+            WS.dTracker?.recycle()
+            WS.dTracker = VelocityTracker.obtain().also { it.addMovement(e) }
+        }
+
+        MotionEvent.ACTION_MOVE -> {
+            WS.dTracker?.addMovement(e)
+
+            val dx = e.x - WS.dDownX
+            val dy = e.y - WS.dDownY
+
+            if (WS.dMode == 0 &&
+                (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)
+            ) {
+                WS.dMode = if (Math.abs(dx) > Math.abs(dy)) 1 else 2
+            }
+
+            if (WS.dMode == 1 && n > 1) {
+                WS.pagePos = (WS.dStartPos - dx / pageW).coerceIn(0f, (n - 1).toFloat())
+                invalidate()
+            } else if (WS.dMode == 2) {
+                WS.detailY = (WS.dStartY + dy).coerceIn(0f, hh)
+                invalidate()
+            }
+        }
+
+        MotionEvent.ACTION_UP -> {
+            WS.dTracker?.addMovement(e)
+            WS.dTracker?.computeCurrentVelocity(1000)
+
+            val vx = WS.dTracker?.xVelocity ?: 0f
+            val vy = WS.dTracker?.yVelocity ?: 0f
+
+            when (WS.dMode) {
+                0 -> {
+                    val sheetTop = widgetSheetTop() + WS.detailY
+
+                    if (WS.closeRect.contains(e.x, e.y) || e.y < sheetTop) {
+                        wsCloseDetail()
+                    } else if (WS.addRect.contains(e.x, e.y)) {
+                        Toast.makeText(
+                            act,
+                            (WS.detailApp?.label ?: "") + ": Add Widget próximamente",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+
+                1 -> {
+                    val target = Math.round(WS.pagePos - vx / (pageW * 4f))
+                        .coerceIn(0, Math.max(0, n - 1))
+
+                    val a = ValueAnimator.ofFloat(WS.pagePos, target.toFloat())
+
+                    a.duration = 220L
+                    a.interpolator = DecelerateInterpolator(1.6f)
+
+                    a.addUpdateListener {
+                        WS.pagePos = it.animatedValue as Float
+                        invalidate()
+                    }
+
+                    WS.pageAnim = a
+                    a.start()
+                }
+
+                else -> {
+                    if (WS.detailY > hh * 0.2f || vy > 1500f) {
+                        wsCloseDetail()
+                    } else {
+                        wsAnimateDetail(0f, null)
+                    }
+                }
+            }
+
+            WS.dTracker?.recycle()
+            WS.dTracker = null
+        }
+
+        MotionEvent.ACTION_CANCEL -> {
+            WS.dTracker?.recycle()
+            WS.dTracker = null
+
+            if (WS.dMode == 2) wsAnimateDetail(0f, null)
         }
     }
 
