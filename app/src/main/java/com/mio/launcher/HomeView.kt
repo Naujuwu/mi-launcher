@@ -300,6 +300,13 @@ class HomeView(internal val act: Activity) : View(act) {
     internal var wsVelocity: android.view.VelocityTracker? = null
     internal var wsFling: ValueAnimator? = null
     internal var wsApps: List<AppItem> = emptyList()
+    internal var wsShown: List<AppItem> = emptyList()
+
+    // Búsqueda dentro de la hoja "Search Widgets"
+    internal var wsSearchActive = false
+    internal var wsSearchP = 0f
+    internal var wsSearchAnim: ValueAnimator? = null
+    internal var wsSearchEdit: EditText? = null
     internal var editMenuAnim: ValueAnimator? = null
 
     // Biblioteca de aplicaciones
@@ -451,6 +458,8 @@ class HomeView(internal val act: Activity) : View(act) {
 
     fun goBack() {
         when {
+            wsSearchActive -> endWidgetSearch(true)
+
             widgetSheetOpen -> closeWidgetSheet()
 
             menu.open -> closeAppMenu()
