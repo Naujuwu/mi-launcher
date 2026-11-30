@@ -2,6 +2,7 @@
 package com.mio.launcher
 
 import android.animation.ValueAnimator
+import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -12,6 +13,19 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.view.HapticFeedbackConstants
 import android.view.VelocityTracker
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import android.view.MotionEvent
 import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
@@ -637,6 +651,11 @@ private val wsPillPath = Path()
 // Lista de apps con widgets
 private val wsClipPath = Path()
 
+// Geometría actual de la barra y de la "X" (para los toques)
+private val wsPillRect = RectF()
+private val wsXRect = RectF()
+private var wsPrevSoftMode = 0
+
 private val wsIconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
 private val wsRowText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -728,11 +747,16 @@ internal fun HomeView.openWidgetSheet() {
         emptyList()
     }
 
+    wsShown = wsApps
+    wsSearchP = 0f
+
     animateWidgetSheet(0f, null)
 }
 
 internal fun HomeView.closeWidgetSheet() {
     if (!widgetSheetOpen || widgetSheetClosing) return
+
+    if (wsSearchActive) endWidgetSearch(false)
 
     widgetSheetClosing = true
 
@@ -785,16 +809,98 @@ internal fun HomeView.drawWidgetSheet(c: Canvas) {
     emRect.set(width / 2f - gw / 2f, gy - gh / 2f, width / 2f + gw / 2f, gy + gh / 2f)
     c.drawRoundRect(emRect, gh / 2f, gh / 2f, wsGrabber)
 
-    // Barra de búsqueda
+    // Barra de búsqueda: al buscar se encoge a la izquierda y aparece la "X"
+    val sp = wsSearchP
     val pl = width * 0.065f
     val pr = width - pl
     val pt = top + dp(33f)
     val ph = dp(44f)
+    val gap = width * 0.028f
+    val pillR = pr - sp * (ph + gap)
 
-    // Sombra suave debajo de la píldora (se recorta el interior para que
-    // no se transparente a través del cristal)
+    wsPillRect.set(pl, pt, pillR, pt + ph)
+    drawGlassCapsule(c, pl, pt, pillR, pt + ph)
+
+    if (sp > 0.01f) {
+        wsXRect.set(pr - ph, pt, pr, pt + ph)
+
+        val layer = c.saveLayerAlpha(
+            wsXRect.left - dp(30f),
+            pt - dp(20f),
+            pr + dp(30f),
+            pt + ph + dp(30f),
+            (sp.coerceIn(0f, 1f) * 255).toInt()
+        )
+
+        val s0 = 0.7f + 0.3f * sp
+        c.scale(s0, s0, wsXRect.centerX(), wsXRect.centerY())
+
+        drawGlassCapsule(c, pr - ph, pt, pr, pt + ph)
+
+        // "X"
+        val d = ph * 0.17f
+        val cx = wsXRect.centerX()
+        val cy = wsXRect.centerY()
+
+        wsXPaint.strokeWidth = dp(2.2f)
+        c.drawLine(cx - d, cy - d, cx + d, cy + d, wsXPaint)
+        c.drawLine(cx - d, cy + d, cx + d, cy - d, wsXPaint)
+
+        c.restoreToCount(layer)
+    }
+
+    // Lupa + "Search Widgets": centrados en la píldora; al buscar van a la izquierda
+    wsText.textSize = dp(19f)
+
+    val label = "Search Widgets"
+    val iconW = dp(21f)
+    val gapIT = dp(11f)
+    val textW = wsText.measureText(label)
+
+    val centerStart = (pl + pillR) / 2f - (iconW + gapIT + textW) / 2f
+    val leftStart = pl + width * 0.084f - iconW / 2f
+    val startX = centerStart + (leftStart - centerStart) * sp
+    val cyT = pt + ph / 2f
+
+    SfSymbols.draw(
+        c,
+        "magnifyingglass",
+        startX + iconW / 2f,
+        cyT,
+        dp(21f),
+        0xFF8E8E93.toInt(),
+        255,
+        0.05f
+    )
+
+    val typed = wsSearchEdit?.text?.isNotEmpty() == true
+
+    if (!typed) {
+        val fm = wsText.fontMetrics
+
+        c.drawText(
+            label,
+            startX + iconW + gapIT,
+            cyT - (fm.ascent + fm.descent) / 2f,
+            wsText
+        )
+    }
+}
+
+private val wsXPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+    color = 0xFF000000.toInt()
+}
+
+// Cápsula de cristal (sombra + cuerpo translúcido + reflejo + borde)
+private fun HomeView.drawGlassCapsule(c: Canvas, l: Float, t: Float, r: Float, b: Float) {
+    val ph = b - t
+    val rad = ph / 2f
+
+    // Sombra suave (con el interior recortado para que no se vea a través)
     wsPillPath.reset()
-    wsPillPath.addRoundRect(pl, pt, pr, pt + ph, ph / 2f, ph / 2f, Path.Direction.CW)
+    wsPillPath.addRoundRect(l, t, r, b, rad, rad, Path.Direction.CW)
 
     c.save()
     c.clipPath(wsPillPath, android.graphics.Region.Op.DIFFERENCE)
@@ -803,85 +909,236 @@ internal fun HomeView.drawWidgetSheet(c: Canvas) {
         wsPillShadow.alpha = 7
 
         emRect.set(
-            pl - i * dp(1.1f),
-            pt + i * dp(1.5f),
-            pr + i * dp(1.1f),
-            pt + ph + i * dp(1.5f)
+            l - i * dp(1.1f),
+            t + i * dp(1.5f),
+            r + i * dp(1.1f),
+            b + i * dp(1.5f)
         )
 
-        c.drawRoundRect(emRect, ph / 2f + i * dp(1.1f), ph / 2f + i * dp(1.1f), wsPillShadow)
+        c.drawRoundRect(emRect, rad + i * dp(1.1f), rad + i * dp(1.1f), wsPillShadow)
     }
 
     c.restore()
 
-    // Cuerpo de cristal: blanco translúcido, algo más claro arriba
-    emRect.set(pl, pt, pr, pt + ph)
+    // Cuerpo de cristal
+    emRect.set(l, t, r, b)
 
     wsPill.shader = LinearGradient(
-        0f, pt, 0f, pt + ph,
+        0f, t, 0f, b,
         intArrayOf(0xB8FFFFFF.toInt(), 0x8CFFFFFF.toInt()),
         null,
         Shader.TileMode.CLAMP
     )
-    c.drawRoundRect(emRect, ph / 2f, ph / 2f, wsPill)
+    c.drawRoundRect(emRect, rad, rad, wsPill)
     wsPill.shader = null
 
-    // Reflejo interior en la mitad superior
+    // Reflejo interior
     val inset = dp(1f)
-    emRect.set(pl + inset, pt + inset, pr - inset, pt + ph * 0.55f)
+    emRect.set(l + inset, t + inset, r - inset, t + ph * 0.55f)
 
     wsPillGloss.shader = LinearGradient(
-        0f, pt, 0f, pt + ph * 0.55f,
+        0f, t, 0f, t + ph * 0.55f,
         intArrayOf(0x66FFFFFF, 0x00FFFFFF),
         null,
         Shader.TileMode.CLAMP
     )
-    c.drawRoundRect(emRect, ph / 2f, ph / 2f, wsPillGloss)
+    c.drawRoundRect(emRect, rad, rad, wsPillGloss)
     wsPillGloss.shader = null
 
-    // Borde glass: brillo blanco arriba -> hairline gris suave abajo
+    // Borde glass
     val bw = dp(1f)
     wsPillBorder.strokeWidth = bw
     wsPillBorder.shader = LinearGradient(
-        0f, pt, 0f, pt + ph,
+        0f, t, 0f, b,
         intArrayOf(0xFFFFFFFF.toInt(), 0x55FFFFFF, 0x1F000000, 0x33000000),
         floatArrayOf(0f, 0.35f, 0.8f, 1f),
         Shader.TileMode.CLAMP
     )
-    emRect.set(pl + bw / 2f, pt + bw / 2f, pr - bw / 2f, pt + ph - bw / 2f)
-    c.drawRoundRect(emRect, ph / 2f - bw / 2f, ph / 2f - bw / 2f, wsPillBorder)
+    emRect.set(l + bw / 2f, t + bw / 2f, r - bw / 2f, b - bw / 2f)
+    c.drawRoundRect(emRect, rad - bw / 2f, rad - bw / 2f, wsPillBorder)
     wsPillBorder.shader = null
+}
 
-    // Lupa + "Search Widgets", centrados en la píldora
-    wsText.textSize = dp(19f)
+// ───────────── Búsqueda de widgets ─────────────
 
-    val label = "Search Widgets"
+private fun HomeView.wsApplyFilter(q: String) {
+    val query = q.trim()
+
+    wsShown =
+        if (query.isEmpty()) wsApps
+        else wsApps.filter { it.label.contains(query, ignoreCase = true) }
+
+    wsScroll = 0f
+    invalidate()
+}
+
+private fun HomeView.hideWidgetKeyboard() {
+    try {
+        val imm = act.getSystemService(Context.INPUT_METHOD_SERVICE)
+            as InputMethodManager
+
+        imm.hideSoftInputFromWindow(
+            wsSearchEdit?.windowToken ?: windowToken,
+            0
+        )
+    } catch (e: Throwable) {
+    }
+}
+
+private fun HomeView.animateWidgetSearch(to: Float, onEnd: (() -> Unit)? = null) {
+    wsSearchAnim?.cancel()
+
+    val a = ValueAnimator.ofFloat(wsSearchP, to)
+
+    a.duration = 300L
+    a.interpolator = DecelerateInterpolator(1.8f)
+
+    a.addUpdateListener {
+        wsSearchP = it.animatedValue as Float
+        wsSearchEdit?.alpha = wsSearchP.coerceIn(0f, 1f)
+        invalidate()
+    }
+
+    if (onEnd != null) {
+        a.addListener(object : android.animation.AnimatorListenerAdapter() {
+            private var cancelled = false
+
+            override fun onAnimationCancel(animation: android.animation.Animator) {
+                cancelled = true
+            }
+
+            override fun onAnimationEnd(animation: android.animation.Animator) {
+                if (!cancelled) onEnd()
+            }
+        })
+    }
+
+    wsSearchAnim = a
+    a.start()
+}
+
+// Al tocar la barra: se encoge, aparece la "X" y se abre el teclado
+internal fun HomeView.startWidgetSearch() {
+    if (wsSearchActive || widgetSheetClosing) return
+
+    val host = parent as? ViewGroup ?: return
+
+    wsSearchActive = true
+
+    wsPrevSoftMode = act.window.attributes.softInputMode
+    act.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+
+    val pl = width * 0.065f
+    val pr = width - pl
+    val ph = dp(44f)
+    val gap = width * 0.028f
     val iconW = dp(21f)
-    val gap = dp(11f)
-    val textW = wsText.measureText(label)
+    val gapIT = dp(11f)
 
-    val startX = (pl + pr) / 2f - (iconW + gap + textW) / 2f
-    val cy = pt + ph / 2f
+    val textLeft = pl + width * 0.084f - iconW / 2f + iconW + gapIT
+    val pillRFinal = pr - ph - gap
+    val boxW = (pillRFinal - textLeft - dp(14f)).toInt()
+    val boxTop = widgetSheetTop() + widgetSheetY + dp(33f)
 
-    SfSymbols.draw(
-        c,
-        "magnifyingglass",
-        startX + iconW / 2f,
-        cy,
-        dp(21f),
-        0xFF8E8E93.toInt(),
-        255,
-        0.05f
+    val edit = EditText(act).apply {
+        background = null
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(19f))
+        setTextColor(0xFF000000.toInt())
+        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        setSingleLine(true)
+        includeFontPadding = false
+        setPadding(0, 0, 0, 0)
+        inputType = InputType.TYPE_CLASS_TEXT
+        imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        alpha = 0f
+
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+
+            override fun afterTextChanged(s: Editable?) {
+                wsApplyFilter(s?.toString() ?: "")
+            }
+        })
+
+        setOnEditorActionListener { _, _, _ ->
+            hideWidgetKeyboard()
+            true
+        }
+    }
+
+    host.addView(
+        edit,
+        FrameLayout.LayoutParams(boxW, ph.toInt()).apply {
+            gravity = Gravity.TOP or Gravity.START
+            leftMargin = (x + textLeft).toInt()
+            topMargin = (y + boxTop).toInt()
+        }
     )
 
-    val fm = wsText.fontMetrics
+    wsSearchEdit = edit
 
-    c.drawText(
-        label,
-        startX + iconW + gap,
-        cy - (fm.ascent + fm.descent) / 2f,
-        wsText
-    )
+    animateWidgetSearch(1f)
+
+    edit.requestFocus()
+
+    edit.post {
+        try {
+            val imm = act.getSystemService(Context.INPUT_METHOD_SERVICE)
+                as InputMethodManager
+
+            imm.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT)
+        } catch (e: Throwable) {
+        }
+    }
+
+    invalidate()
+}
+
+// Cierra el teclado y devuelve la barra a su tamaño anterior
+internal fun HomeView.endWidgetSearch(animate: Boolean) {
+    if (!wsSearchActive) return
+
+    wsSearchActive = false
+
+    hideWidgetKeyboard()
+
+    val edit = wsSearchEdit
+    wsSearchEdit = null
+
+    if (edit != null) {
+        edit.setText("")
+        (edit.parent as? ViewGroup)?.removeView(edit)
+    }
+
+    try {
+        act.window.setSoftInputMode(wsPrevSoftMode)
+    } catch (e: Throwable) {
+    }
+
+    wsShown = wsApps
+    wsScroll = 0f
+
+    if (animate) {
+        animateWidgetSearch(0f)
+    } else {
+        wsSearchAnim?.cancel()
+        wsSearchP = 0f
+    }
+
+    invalidate()
+}
+
+// "X": borra lo escrito; si no hay nada, sale de la búsqueda
+private fun HomeView.onWidgetSearchX() {
+    val edit = wsSearchEdit
+
+    if (edit != null && edit.text.isNotEmpty()) {
+        edit.setText("")
+    } else {
+        endWidgetSearch(true)
+    }
 }
 
 // Lista de apps con widgets, con el estilo de la hoja de iOS
@@ -892,11 +1149,20 @@ private fun HomeView.drawWidgetList(c: Canvas, top: Float, r: Float) {
     val headerH = dp(33f) + dp(44f) + dp(14f)
     val listTop = top + headerH
 
-    val visibleH = height - (widgetSheetTop() + headerH)
-    wsMaxScroll = maxOf(0f, wsApps.size * rowH - visibleH + dp(28f))
+    // Con el teclado abierto, la lista se puede desplazar hasta por encima de él
+    val imeB = if (wsSearchActive) {
+        ViewCompat.getRootWindowInsets(this)
+            ?.getInsets(WindowInsetsCompat.Type.ime())
+            ?.bottom ?: 0
+    } else {
+        0
+    }
+
+    val visibleH = height - (widgetSheetTop() + headerH) - imeB
+    wsMaxScroll = maxOf(0f, wsShown.size * rowH - visibleH + dp(28f))
     wsScroll = wsScroll.coerceIn(0f, wsMaxScroll)
 
-    if (wsApps.isEmpty()) return
+    if (wsShown.isEmpty()) return
 
     wsClipPath.reset()
     wsClipPath.addRoundRect(0f, top, w, height + r, r, r, Path.Direction.CW)
@@ -913,14 +1179,14 @@ private fun HomeView.drawWidgetList(c: Canvas, top: Float, r: Float) {
     wsSep.strokeWidth = maxOf(1f, dp(0.5f))
 
     val fm = wsRowText.fontMetrics
-    val last = wsApps.size - 1
+    val last = wsShown.size - 1
 
-    for (i in wsApps.indices) {
+    for (i in wsShown.indices) {
         val y0 = listTop + i * rowH - wsScroll
 
         if (y0 + rowH < top || y0 > height) continue
 
-        val app = wsApps[i]
+        val app = wsShown[i]
         val cy = y0 + rowH / 2f
 
         emRect.set(iconL, cy - iconS / 2f, iconL + iconS, cy + iconS / 2f)
@@ -1015,8 +1281,11 @@ internal fun HomeView.handleWidgetSheetTouch(e: MotionEvent): Boolean {
                 val headerBottom =
                     widgetSheetTop() + widgetSheetY + dp(33f) + dp(44f) + dp(14f)
 
-                wsMode =
-                    if (wsDownY < headerBottom || (dy > 0f && wsScroll <= 0f)) 2 else 1
+                wsMode = when {
+                    wsSearchActive -> 1
+                    wsDownY < headerBottom || (dy > 0f && wsScroll <= 0f) -> 2
+                    else -> 1
+                }
 
                 wsLastY = e.y
             }
@@ -1047,8 +1316,16 @@ internal fun HomeView.handleWidgetSheetTouch(e: MotionEvent): Boolean {
                 !wsDragging -> {
                     releaseWidgetTracker()
 
-                    if (wsDownY < widgetSheetTop() + widgetSheetY) {
-                        closeWidgetSheet()
+                    when {
+                        wsSearchActive && wsXRect.contains(e.x, e.y) ->
+                            onWidgetSearchX()
+
+                        !wsSearchActive && wsPillRect.contains(e.x, e.y) ->
+                            startWidgetSearch()
+
+                        wsDownY < widgetSheetTop() + widgetSheetY ->
+                            if (wsSearchActive) endWidgetSearch(true)
+                            else closeWidgetSheet()
                     }
                 }
 
