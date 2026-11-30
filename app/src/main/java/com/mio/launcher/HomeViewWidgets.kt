@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LightingColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
@@ -537,11 +538,16 @@ internal class WidgetLayer(
         // No dibujar etiquetas ni botones por encima de hojas y diálogos.
         if (
             home.openFolderId != null ||
-            home.menu.open ||
             home.widgetSheetOpen ||
             home.editMenuOpen ||
-            home.renameEdit != null
+            home.renameEdit != null ||
+            home.menu.alert
         ) return
+
+        // Con el menú contextual abierto la etiqueta se queda, pero
+        // oscurecida como el resto de etiquetas (el velo del menú se
+        // dibuja debajo de esta capa) y solo si el panel no la tapa
+        val menuOpen = home.menu.open
 
         for (item in w.items.values) {
             if (item.view == null || !w.baseRect(item, dr)) continue
@@ -558,16 +564,32 @@ internal class WidgetLayer(
             val right = dr.right + shift + dx
             val bottom = dr.bottom + dy
 
-            if (item.label.isNotEmpty()) {
+            val covered = menuOpen && home.menu.panel.intersects(
+                left,
+                bottom,
+                right,
+                bottom + home.dp(26f)
+            )
+
+            if (item.label.isNotEmpty() && !covered) {
+                val prevFilter = home.labelPaint.colorFilter
+
+                if (menuOpen) {
+                    home.labelPaint.colorFilter =
+                        LightingColorFilter(0xFFB3B3B3.toInt(), 0)
+                }
+
                 c.drawText(
                     home.fit(item.label, (right - left) - home.dp(6f)),
                     (left + right) / 2f,
                     bottom + home.dp(17f),
                     home.labelPaint
                 )
+
+                home.labelPaint.colorFilter = prevFilter
             }
 
-            if (home.editMode) drawBadge(c, left, top)
+            if (home.editMode && !menuOpen) drawBadge(c, left, top)
         }
     }
 
