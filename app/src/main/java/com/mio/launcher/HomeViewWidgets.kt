@@ -200,7 +200,11 @@ internal class HomeRoot(
         val lp = (view.layoutParams as? FrameLayout.LayoutParams)
             ?: FrameLayout.LayoutParams(view.width, view.height)
         dragOverlay.addView(view, lp)
+        // La etiqueta y el botón de eliminar se dibujan en esta misma capa.
+        // Invalidarla aquí asegura que aparezcan junto al widget desde el
+        // primer fotograma del arrastre.
         dragOverlay.invalidate()
+        dragOverlay.postInvalidateOnAnimation()
     }
 
     internal fun restoreDraggedView(item: WidgetItem) {
@@ -213,6 +217,7 @@ internal class HomeRoot(
         w.layer.addView(view, lp)
         w.layer.invalidate()
         dragOverlay.invalidate()
+        dragOverlay.postInvalidateOnAnimation()
     }
 
     init {
@@ -418,6 +423,7 @@ internal class WidgetLayer(
         downEvent = null
 
         invalidate()
+        w.root.dragOverlay.invalidate()
     }
 
     // Fuera del modo de edición: si el dedo va de lado, el gesto es de
@@ -500,7 +506,12 @@ internal class WidgetLayer(
         if (dragging) {
             dragDx = dx
             dragDy = dy
+            // El widget real se mueve como hijo de dragOverlay; la etiqueta
+            // y el botón "−" se dibujan en dispatchDraw de esa misma capa.
+            // Hay que invalidar ambas capas en cada fotograma.
             invalidate()
+            w.root.dragOverlay.invalidate()
+            w.root.dragOverlay.postInvalidateOnAnimation()
         }
     }
 
@@ -1507,7 +1518,9 @@ internal class HomeWidgets(
             if (item === layer.dragItem && layer.dragging) {
                 tx += layer.dragDx
                 ty += layer.dragDy
-                scale = 1.04f
+                // Mantener escala 1:1 para que el widget, su etiqueta y el
+                // botón de eliminar conserven exactamente la misma geometría.
+                scale = 1f
             }
 
             if (v.translationX != tx) v.translationX = tx
