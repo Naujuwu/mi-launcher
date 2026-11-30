@@ -110,6 +110,12 @@ internal class LibraryState(density: Float) {
     var groups: List<LibGroup> = emptyList()
     var open: String? = null
 
+    // Animación de apertura/cierre de una categoría (de tarjeta a pantalla)
+    var groupProgress = 1f
+    var groupAnim: ValueAnimator? = null
+    val groupSrc = RectF()
+    var groupClosing = false
+
     var scroll = 0f
     var savedScroll = 0f
     var maxScroll = 0f
@@ -233,6 +239,9 @@ internal fun HomeView.libProgress(): Float {
 internal fun HomeView.libReset() {
     lib.fling?.cancel()
     lib.hiddenUnlocked = false
+    lib.groupAnim?.cancel()
+    lib.groupProgress = 1f
+    lib.groupClosing = false
     lib.open = null
     lib.scroll = 0f
     lib.savedScroll = 0f
@@ -255,7 +264,76 @@ private fun HomeView.libShowGroup(key: String) {
     lib.savedScroll = lib.scroll
     lib.open = key
     lib.scroll = 0f
-    invalidate()
+
+    // La tarjeta pulsada crece hasta ocupar la pantalla
+    if (key != LIB_ALL && !lib.groupSrc.isEmpty) {
+        lib.groupProgress = 0f
+        libAnimateGroup(1f, null)
+    } else {
+        lib.groupAnim?.cancel()
+        lib.groupProgress = 1f
+        invalidate()
+    }
+}
+
+private fun libLerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+private fun HomeView.libAnimateGroup(to: Float, onEnd: (() -> Unit)?) {
+    lib.groupAnim?.cancel()
+
+    val a = ValueAnimator.ofFloat(lib.groupProgress, to)
+
+    a.duration = if (to > 0f) 320L else 250L
+    a.interpolator = android.view.animation.DecelerateInterpolator(1.7f)
+
+    a.addUpdateListener {
+        lib.groupProgress = it.animatedValue as Float
+        invalidate()
+    }
+
+    if (onEnd != null) {
+        a.addListener(object : android.animation.AnimatorListenerAdapter() {
+            private var cancelled = false
+
+            override fun onAnimationCancel(animation: android.animation.Animator) {
+                cancelled = true
+            }
+
+            override fun onAnimationEnd(animation: android.animation.Animator) {
+                if (!cancelled) onEnd()
+            }
+        })
+    }
+
+    lib.groupAnim = a
+    a.start()
+}
+
+// Rectángulo del icono de una app de la biblioteca (para el zoom al abrir)
+private fun HomeView.libIconRect(h: LibHit): RectF {
+    val r = RectF(h.rect)
+    r.offset(0f, -lib.scroll)
+
+    if (h.kind == LIB_ROW) {
+        val il = libListIcon()
+        val side = libListSide()
+        val top = r.top + (r.height() - il) / 2f
+
+        return RectF(side, top, side + il, top + il)
+    }
+
+    if (r.width() >= iconSize * 1.2f) {
+        val off = (r.height() - iconSize - dp(18f)) / 2f
+
+        return RectF(
+            r.centerX() - iconSize / 2f,
+            r.top + off,
+            r.centerX() + iconSize / 2f,
+            r.top + off + iconSize
+        )
+    }
+
+    return r
 }
 
 internal fun HomeView.libLockHidden() {
@@ -446,6 +524,30 @@ internal fun HomeView.libUnhide(pkg: String) {
 }
 
 internal fun HomeView.libCloseGroup() {
+    val open = lib.open
+
+    // La categoría se encoge de vuelta a su tarjeta
+    if (
+        open != null &&
+        open != LIB_ALL &&
+        !lib.groupClosing &&
+        !lib.groupSrc.isEmpty
+    ) {
+        lib.fling?.cancel()
+        lib.groupClosing = true
+
+        libAnimateGroup(0f) { libFinishClose() }
+        return
+    }
+
+    libFinishClose()
+}
+
+private fun HomeView.libFinishClose() {
+    lib.groupAnim?.cancel()
+    lib.groupClosing = false
+    lib.groupProgress = 1f
+
     lib.fling?.cancel()
     lib.open = null
     lib.scroll = lib.savedScroll
@@ -641,6 +743,8 @@ internal fun HomeView.libReleaseTracker() {
 }
 
 internal fun HomeView.libTap(x: Float, y: Float) {
+    if (lib.groupClosing) return
+
     if (lib.open == LIB_ALL && lib.cancelRect.contains(x, y)) {
         libCloseGroup()
         return
@@ -661,8 +765,12 @@ internal fun HomeView.libTap(x: Float, y: Float) {
         val h = lib.hits[i]
         if (!h.rect.contains(x, cy)) continue
         when (h.kind) {
-            LIB_APP, LIB_ROW -> h.key?.let { launch(it) }
-            LIB_GROUP -> h.key?.let { libOpenGroup(it) }
+            LIB_APP, LIB_ROW -> h.key?.let { launch(it, libIconRect(h)) }
+            LIB_GROUP -> h.key?.let {
+                lib.groupSrc.set(h.rect)
+                lib.groupSrc.offset(0f, -lib.scroll)
+                libOpenGroup(it)
+            }
             LIB_BACK -> libCloseGroup()
         }
         return
@@ -752,6 +860,41 @@ internal fun HomeView.drawLibrary(c: Canvas, offX: Float) {
     var bottom = areaTop
 
     val drawContent: (Canvas) -> Unit = { cv ->
+        val gp = lib.groupProgress
+        val growing = gp < 0.999f &&
+            lib.open != null &&
+            lib.open != LIB_ALL
+
+        val outer = if (growing) {
+            val n = cv.save()
+            val src = lib.groupSrc
+
+            val sc = libLerp(
+                (src.width() / w).coerceAtLeast(0.12f),
+                1f,
+                gp
+            )
+
+            cv.translate(
+                libLerp(src.centerX(), w / 2f, gp),
+                libLerp(src.centerY(), h / 2f, gp)
+            )
+            cv.scale(sc, sc)
+            cv.translate(-w / 2f, -h / 2f)
+
+            cv.saveLayerAlpha(
+                -w,
+                -h,
+                w * 2f,
+                h * 2f,
+                (255 * kotlin.math.min(1f, gp * 2.2f)).toInt()
+            )
+
+            n
+        } else {
+            -1
+        }
+
         cv.save()
         cv.clipRect(offX, 0f, offX + w, h)
         cv.translate(offX, -lib.scroll)
@@ -763,6 +906,8 @@ internal fun HomeView.drawLibrary(c: Canvas, offX: Float) {
         }
 
         cv.restore()
+
+        if (outer >= 0) cv.restoreToCount(outer)
     }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
