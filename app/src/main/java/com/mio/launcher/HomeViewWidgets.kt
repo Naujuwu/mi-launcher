@@ -294,12 +294,6 @@ internal class WidgetLayer(
 
     private val dr = RectF()
 
-    // Filo de luz fino alrededor del widget
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        color = 0x40FFFFFF
-    }
-
     private val badgeFill = Paint(Paint.ANTI_ALIAS_FLAG)
 
     private val badgeRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -528,9 +522,6 @@ internal class WidgetLayer(
         super.dispatchDraw(canvas)
 
         val home = w.home
-        val radius = home.iconSize * WIDGET_RADIUS
-
-        borderPaint.strokeWidth = home.dp(1f)
 
         for (item in w.items.values) {
             // El widget arrastrado y sus adornos se dibujan en dragOverlay.
@@ -554,26 +545,6 @@ internal class WidgetLayer(
             val r = dr.right + sx
             val b = dr.bottom + sy
 
-            if (!item.fallback) {
-                val ww = r - l
-                val hh = b - t
-
-                var path = item.shape
-
-                if (path == null || item.shapeW != ww || item.shapeH != hh) {
-                    path = widgetShape(ww, hh, radius)
-
-                    item.shape = path
-                    item.shapeW = ww
-                    item.shapeH = hh
-                }
-
-                canvas.save()
-                canvas.translate(l, t)
-                canvas.drawPath(path, borderPaint)
-                canvas.restore()
-            }
-
             // Nombre de la app debajo, con el mismo estilo que el de los iconos
             if (item.label.isNotEmpty()) {
                 canvas.drawText(
@@ -588,9 +559,8 @@ internal class WidgetLayer(
         }
     }
 
-    // Decoración del widget arrastrado. Se dibuja en la capa superior junto
-    // con su AppWidgetHostView, para que también el borde, etiqueta y botón −
-    // permanezcan por encima de iconos, Dock y demás elementos.
+    // Etiqueta y botón del widget arrastrado. El contorno decorativo se eliminó
+    // para que no aparezca una línea separada alrededor del contenido real.
     internal fun drawDraggedOverlay(c: Canvas) {
         val item = dragItem ?: return
         if (!dragging || !w.baseRect(item, dr)) return
@@ -601,18 +571,6 @@ internal class WidgetLayer(
         val right = dr.right + shift + dragDx
         val bottom = dr.bottom + dragDy
         val home = w.home
-
-        if (!item.fallback) {
-            val ww = right - left
-            val hh = bottom - top
-            val radius = home.iconSize * WIDGET_RADIUS
-            val path = widgetShape(ww, hh, radius)
-            borderPaint.strokeWidth = home.dp(1f)
-            c.save()
-            c.translate(left, top)
-            c.drawPath(path, borderPaint)
-            c.restore()
-        }
 
         if (item.label.isNotEmpty()) {
             c.drawText(
@@ -680,6 +638,31 @@ internal class WidgetLayer(
     }
 }
 
+// AppWidgetHostView suele añadir insets propios alrededor del RemoteViews.
+// Este host los mantiene en cero también después de que el proveedor actualice
+// su contenido, para que el widget aproveche todo el rectángulo asignado.
+private class EdgeToEdgeAppWidgetHostView(context: Context) : AppWidgetHostView(context) {
+    init {
+        setPadding(0, 0, 0, 0)
+        clipToPadding = false
+    }
+
+    override fun onLayout(
+        changed: Boolean,
+        left: Int,
+        top: Int,
+        right: Int,
+        bottom: Int
+    ) {
+        super.onLayout(changed, left, top, right, bottom)
+
+        // Algunos RemoteViews vuelven a aplicar padding al actualizarse.
+        if (paddingLeft != 0 || paddingTop != 0 || paddingRight != 0 || paddingBottom != 0) {
+            setPadding(0, 0, 0, 0)
+        }
+    }
+}
+
 // ───────────── Controlador ─────────────
 
 internal class HomeWidgets(
@@ -687,7 +670,15 @@ internal class HomeWidgets(
     internal val home: HomeView
 ) {
     private val mgr: AppWidgetManager = AppWidgetManager.getInstance(act)
-    private val host = AppWidgetHost(act, WIDGET_HOST_ID)
+    private val host = object : AppWidgetHost(act, WIDGET_HOST_ID) {
+        override fun onCreateView(
+            context: Context,
+            appWidgetId: Int,
+            appWidget: AppWidgetProviderInfo
+        ): AppWidgetHostView {
+            return EdgeToEdgeAppWidgetHostView(context)
+        }
+    }
 
     private val prefs =
         act.getSharedPreferences("layout", Context.MODE_PRIVATE)
@@ -1227,11 +1218,12 @@ internal class HomeWidgets(
 
         val view = real ?: fallbackView()
 
-        // Quita el inset que algunos hosts aplican alrededor del RemoteViews.
-        // El recorte squircle sigue controlando los bordes externos.
+        // Quita los insets del host para aprovechar todo el rectángulo.
+        // El recorte squircle controla únicamente el límite exterior.
         if (view is AppWidgetHostView) {
             view.setPadding(0, 0, 0, 0)
             view.clipToPadding = false
+            view.clipChildren = true
         }
 
         val radius = home.iconSize * WIDGET_RADIUS
@@ -1489,9 +1481,11 @@ internal class HomeWidgets(
 
                 // Para que el widget elija el diseño que mejor le cabe
                 if (v is AppWidgetHostView) {
-                    val wd = (wPx / density).toInt()
-                    val hd = (hPx / density).toInt()
+                    val wd = (wPx / density).roundToInt().coerceAtLeast(1)
+                    val hd = (hPx / density).roundToInt().coerceAtLeast(1)
 
+                    // Min y max iguales: el proveedor recibe el tamaño real
+                    // del hueco, sin un rango ambiguo que provoque otro layout.
                     v.updateAppWidgetSize(Bundle(), wd, hd, wd, hd)
                 }
             }
