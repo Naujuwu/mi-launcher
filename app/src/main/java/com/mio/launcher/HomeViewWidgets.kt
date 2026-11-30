@@ -188,7 +188,7 @@ internal class HomeRoot(
 
         override fun dispatchDraw(canvas: Canvas) {
             super.dispatchDraw(canvas)
-            w.layer.drawDraggedOverlay(canvas)
+            w.layer.drawOverlayDecorations(canvas)
         }
     }
 
@@ -418,6 +418,7 @@ internal class WidgetLayer(
         dragDx = 0f
         dragDy = 0f
         dragItem = null
+        w.syncAnimationFrame()
 
         downEvent?.recycle()
         downEvent = null
@@ -527,72 +528,47 @@ internal class WidgetLayer(
         }
     }
 
-    // ── Botón "−" en modo de edición ──
-
-    override fun dispatchDraw(canvas: Canvas) {
-        super.dispatchDraw(canvas)
-
+    // Las etiquetas y los botones de widgets se dibujan siempre en la capa
+    // superior de HomeRoot, nunca detrás de HomeView. Así permanecen visibles
+    // y sincronizados durante los cambios de página y el arrastre.
+    internal fun drawOverlayDecorations(c: Canvas) {
         val home = w.home
 
+        // No dibujar etiquetas ni botones por encima de hojas y diálogos.
+        if (
+            home.openFolderId != null ||
+            home.menu.open ||
+            home.widgetSheetOpen ||
+            home.editMenuOpen ||
+            home.renameEdit != null
+        ) return
+
         for (item in w.items.values) {
-            // El widget arrastrado y sus adornos se dibujan en dragOverlay.
-            if (item === dragItem && dragging) continue
             if (item.view == null || !w.baseRect(item, dr)) continue
 
             val shift = w.pageShift(item)
+            if (abs(shift) >= home.width) continue
 
-            if (abs(shift) >= width) continue
+            val isDragged = item === dragItem && dragging
+            val dx = if (isDragged) dragDx else 0f
+            val dy = if (isDragged) dragDy else 0f
 
-            var sx = shift
-            var sy = 0f
+            val left = dr.left + shift + dx
+            val top = dr.top + dy
+            val right = dr.right + shift + dx
+            val bottom = dr.bottom + dy
 
-            if (item === dragItem && dragging) {
-                sx += dragDx
-                sy += dragDy
-            }
-
-            val l = dr.left + sx
-            val t = dr.top + sy
-            val r = dr.right + sx
-            val b = dr.bottom + sy
-
-            // Nombre de la app debajo, con el mismo estilo que el de los iconos
             if (item.label.isNotEmpty()) {
-                canvas.drawText(
-                    home.fit(item.label, (r - l) - home.dp(6f)),
-                    (l + r) / 2f,
-                    b + home.dp(17f),
+                c.drawText(
+                    home.fit(item.label, (right - left) - home.dp(6f)),
+                    (left + right) / 2f,
+                    bottom + home.dp(17f),
                     home.labelPaint
                 )
             }
 
-            if (home.editMode) drawBadge(canvas, l, t)
+            if (home.editMode) drawBadge(c, left, top)
         }
-    }
-
-    // Etiqueta y botón del widget arrastrado. El contorno decorativo se eliminó
-    // para que no aparezca una línea separada alrededor del contenido real.
-    internal fun drawDraggedOverlay(c: Canvas) {
-        val item = dragItem ?: return
-        if (!dragging || !w.baseRect(item, dr)) return
-
-        val shift = w.pageShift(item)
-        val left = dr.left + shift + dragDx
-        val top = dr.top + dragDy
-        val right = dr.right + shift + dragDx
-        val bottom = dr.bottom + dragDy
-        val home = w.home
-
-        if (item.label.isNotEmpty()) {
-            c.drawText(
-                home.fit(item.label, (right - left) - home.dp(6f)),
-                (left + right) / 2f,
-                bottom + home.dp(17f),
-                home.labelPaint
-            )
-        }
-
-        if (home.editMode) drawBadge(c, left, top)
     }
 
     private fun drawBadge(c: Canvas, left: Float, top: Float) {
@@ -709,6 +685,7 @@ internal class HomeWidgets(
     private var deferred: (() -> Unit)? = null
 
     private var shownAlpha = 1f
+    private var lastOverlayBlocked = false
 
     private val tmp = RectF()
 
@@ -1191,6 +1168,7 @@ internal class HomeWidgets(
         item.view = null
 
         items.remove(item.id)
+        root.dragOverlay.invalidate()
 
         try {
             host.deleteAppWidgetId(item.id)
@@ -1260,6 +1238,7 @@ internal class HomeWidgets(
 
         layer.addView(view, FrameLayout.LayoutParams(10, 10))
         layer.invalidate()
+        root.dragOverlay.invalidate()
     }
 
     private fun appLabel(info: AppWidgetProviderInfo): String {
@@ -1348,12 +1327,24 @@ internal class HomeWidgets(
         val left = home.gridLeft + item.col * home.cellW + padX
         val top = home.gridTop + item.row * home.cellH + padY
 
-        out.set(
-            left,
-            top,
-            left + (item.cw - 1) * home.cellW + home.iconSize,
-            top + (item.ch - 1) * home.cellH + home.iconSize
-        )
+        val naturalWidth = (item.cw - 1) * home.cellW + home.iconSize
+        val naturalHeight = (item.ch - 1) * home.cellH + home.iconSize
+
+        // El widget pequeño de iOS es cuadrado. En esta cuadrícula los pasos
+        // horizontal y vertical no siempre son iguales; usar el menor de los
+        // dos lados mantiene el 2x2 cuadrado sin invadir la siguiente casilla.
+        val width = if (item.cw == 2 && item.ch == 2) {
+            minOf(naturalWidth, naturalHeight)
+        } else {
+            naturalWidth
+        }
+        val height = if (item.cw == 2 && item.ch == 2) {
+            width
+        } else {
+            naturalHeight
+        }
+
+        out.set(left, top, left + width, top + height)
 
         return true
     }
@@ -1421,6 +1412,7 @@ internal class HomeWidgets(
     // reales de Android sigan el mismo fotograma que el contenido dibujado.
     internal fun syncAnimationFrame() {
         sync()
+        root.dragOverlay.invalidate()
     }
 
     // Se ejecuta antes de dibujar cada fotograma de HomeView: coloca los
@@ -1445,12 +1437,22 @@ internal class HomeWidgets(
         if (layer.alpha != shownAlpha) layer.alpha = shownAlpha
         if (root.dragOverlay.alpha != shownAlpha) root.dragOverlay.alpha = shownAlpha
 
-        if (home.editMode != lastEdit) {
+        val editChanged = home.editMode != lastEdit
+        if (editChanged) {
             lastEdit = home.editMode
             layer.invalidate()
         }
 
+        val overlayBlocked = home.openFolderId != null ||
+            home.menu.open ||
+            home.widgetSheetOpen ||
+            home.editMenuOpen ||
+            home.renameEdit != null
+        val overlayStateChanged = overlayBlocked != lastOverlayBlocked
+        lastOverlayBlocked = overlayBlocked
+
         val density = home.resources.displayMetrics.density
+        var overlayChanged = false
 
         for (item in items.values) {
             val v = item.view ?: continue
@@ -1458,6 +1460,7 @@ internal class HomeWidgets(
             if (!baseRect(item, tmp)) {
                 if (v.visibility != View.INVISIBLE) {
                     v.visibility = View.INVISIBLE
+                    overlayChanged = true
                 }
 
                 continue
@@ -1478,6 +1481,7 @@ internal class HomeWidgets(
                 item.lastT = t
                 item.lastW = wPx
                 item.lastH = hPx
+                overlayChanged = true
 
                 val lp = (v.layoutParams as? FrameLayout.LayoutParams)
                     ?: FrameLayout.LayoutParams(wPx, hPx)
@@ -1509,7 +1513,10 @@ internal class HomeWidgets(
                 View.VISIBLE
             }
 
-            if (v.visibility != vis) v.visibility = vis
+            if (v.visibility != vis) {
+                v.visibility = vis
+                overlayChanged = true
+            }
 
             var tx = shift
             var ty = 0f
@@ -1523,12 +1530,25 @@ internal class HomeWidgets(
                 scale = 1f
             }
 
-            if (v.translationX != tx) v.translationX = tx
-            if (v.translationY != ty) v.translationY = ty
+            if (v.translationX != tx) {
+                v.translationX = tx
+                overlayChanged = true
+            }
+            if (v.translationY != ty) {
+                v.translationY = ty
+                overlayChanged = true
+            }
             if (v.scaleX != scale) {
                 v.scaleX = scale
                 v.scaleY = scale
+                overlayChanged = true
             }
+        }
+
+        // Redibujar la capa superior solo cuando cambie la geometría. Durante
+        // un swipe syncAnimationFrame() también la invalida en cada fotograma.
+        if (overlayChanged || editChanged || overlayStateChanged) {
+            root.dragOverlay.invalidate()
         }
     }
 }
