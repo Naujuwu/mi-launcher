@@ -110,11 +110,19 @@ internal fun HomeView.folderPanelGeometry() {
 
 // Dibujo de carpeta abierta
 
+private fun fLerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
 internal fun HomeView.drawOpenFolder(c: Canvas) {
-    val id = openFolderId ?: return
-    val folder = store.folders[id] ?: return
+    if (openFolderId == null) return
 
     folderPanelGeometry()
+
+    val p = folderProgress.coerceIn(0f, 1f)
+
+    // Oscurecido de fondo: aparece a la vez que crece el panel
+    val oa = folderOverlayPaint.alpha
+
+    folderOverlayPaint.alpha = (oa * p).toInt()
 
     c.drawRect(
         0f,
@@ -123,6 +131,52 @@ internal fun HomeView.drawOpenFolder(c: Canvas) {
         height.toFloat(),
         folderOverlayPaint
     )
+
+    folderOverlayPaint.alpha = oa
+
+    if (p >= 0.999f) {
+        drawOpenFolderBody(c)
+        return
+    }
+
+    // El panel nace en el icono de la carpeta y crece hasta su sitio
+    val src = folderSrc
+
+    val sc = fLerp(
+        (src.width() / folderPanel.width()).coerceAtLeast(0.05f),
+        1f,
+        p
+    )
+
+    val cx = fLerp(src.centerX(), folderPanel.centerX(), p)
+    val cy = fLerp(src.centerY(), folderPanel.centerY(), p)
+
+    val alpha = (255 * kotlin.math.min(1f, p * 2.2f)).toInt()
+
+    val outer = c.save()
+
+    c.translate(cx, cy)
+    c.scale(sc, sc)
+    c.translate(-folderPanel.centerX(), -folderPanel.centerY())
+
+    c.saveLayerAlpha(
+        -width * 2f,
+        -height * 2f,
+        width * 3f,
+        height * 3f,
+        alpha
+    )
+
+    drawOpenFolderBody(c)
+
+    c.restoreToCount(outer)
+}
+
+private fun HomeView.drawOpenFolderBody(c: Canvas) {
+    val id = openFolderId ?: return
+    val folder = store.folders[id] ?: return
+
+    folderPanelGeometry()
 
     folderTitlePaint.textSize = width * 0.083f
     folderLabelPaint.textSize = folderPanel.width() * 0.037f
