@@ -13,6 +13,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
@@ -62,8 +63,52 @@ private const val WIDGET_HOST_ID = 1024
 private const val REQ_WIDGET_BIND = 7001
 private const val REQ_WIDGET_CONFIG = 7002
 
-// Radio de las esquinas de un widget
-private const val WIDGET_RADIUS_DP = 22f
+// Tamaño de las esquinas de un widget: proporcional al icono, como en iOS
+private const val WIDGET_RADIUS = 0.50f
+
+// Forma de un widget: rectángulo con esquinas "squircle" de iOS (superelipse
+// n=5, la misma curva que los iconos). Sirve igual para 2x2, 4x2 y 4x4, y el
+// tamaño de las esquinas no cambia con las proporciones. Es convexa, así que
+// se puede usar para recortar la vista del widget
+private fun widgetShape(w: Float, h: Float, corner: Float): Path {
+    val r = minOf(corner, w / 2f, h / 2f)
+    val e = 2.0 / 5.0
+    val steps = 20
+
+    // Centro de cada esquina y ángulo de inicio:
+    // arriba-derecha, abajo-derecha, abajo-izquierda, arriba-izquierda
+    val cx = floatArrayOf(w - r, w - r, r, r)
+    val cy = floatArrayOf(r, h - r, h - r, r)
+    val a0 = doubleArrayOf(-Math.PI / 2, 0.0, Math.PI / 2, Math.PI)
+
+    val path = Path()
+    var first = true
+
+    for (k in 0 until 4) {
+        for (i in 0..steps) {
+            val t = a0[k] + (Math.PI / 2) * i / steps
+            val c = Math.cos(t)
+            val s = Math.sin(t)
+
+            val x = Math.signum(c) * Math.pow(Math.abs(c), e)
+            val y = Math.signum(s) * Math.pow(Math.abs(s), e)
+
+            val px = (cx[k] + x * r).toFloat()
+            val py = (cy[k] + y * r).toFloat()
+
+            if (first) {
+                path.moveTo(px, py)
+                first = false
+            } else {
+                path.lineTo(px, py)
+            }
+        }
+    }
+
+    path.close()
+
+    return path
+}
 
 // Botón "−" igual que el de las apps (proporciones de HomeViewEdit.kt)
 private const val BADGE_R = 0.19f
@@ -77,6 +122,14 @@ internal class WidgetItem(
     val ch: Int
 ) {
     var view: View? = null
+
+    // Nombre de la app, se muestra debajo del widget
+    var label = ""
+
+    // Contorno ya calculado (para el borde)
+    var shape: Path? = null
+    var shapeW = -1f
+    var shapeH = -1f
 
     // true si no se pudo crear el widget real (app desinstalada o actualizándose)
     var fallback = false
@@ -194,6 +247,12 @@ internal class WidgetLayer(
     private val longPress = Runnable { onLongPress() }
 
     private val dr = RectF()
+
+    // Filo de luz fino alrededor del widget
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = 0x40FFFFFF
+    }
 
     private val badgeFill = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -422,8 +481,9 @@ internal class WidgetLayer(
         super.dispatchDraw(canvas)
 
         val home = w.home
+        val radius = home.iconSize * WIDGET_RADIUS
 
-        if (!home.editMode) return
+        borderPaint.strokeWidth = home.dp(1f)
 
         for (item in w.items.values) {
             if (item.view == null || !w.baseRect(item, dr)) continue
@@ -440,7 +500,42 @@ internal class WidgetLayer(
                 sy += dragDy
             }
 
-            drawBadge(canvas, dr.left + sx, dr.top + sy)
+            val l = dr.left + sx
+            val t = dr.top + sy
+            val r = dr.right + sx
+            val b = dr.bottom + sy
+
+            if (!item.fallback) {
+                val ww = r - l
+                val hh = b - t
+
+                var path = item.shape
+
+                if (path == null || item.shapeW != ww || item.shapeH != hh) {
+                    path = widgetShape(ww, hh, radius)
+
+                    item.shape = path
+                    item.shapeW = ww
+                    item.shapeH = hh
+                }
+
+                canvas.save()
+                canvas.translate(l, t)
+                canvas.drawPath(path, borderPaint)
+                canvas.restore()
+            }
+
+            // Nombre de la app debajo, con el mismo estilo que el de los iconos
+            if (item.label.isNotEmpty()) {
+                canvas.drawText(
+                    home.fit(item.label, (r - l) - home.dp(6f)),
+                    (l + r) / 2f,
+                    b + home.dp(17f),
+                    home.labelPaint
+                )
+            }
+
+            if (home.editMode) drawBadge(canvas, l, t)
         }
     }
 
@@ -727,7 +822,8 @@ internal class HomeWidgets(
             return
         }
 
-        savePending(id, cw.coerceIn(1, 4), ch.coerceIn(1, 4))
+        // Tamaños como en iOS: pequeño 2x2, mediano 4x2 y grande 4x4
+        savePending(id, if (cw <= 2) 2 else 4, if (ch <= 2) 2 else 4)
 
         val bound = try {
             mgr.bindAppWidgetIdIfAllowed(id, info.profile, info.provider, null)
@@ -1040,14 +1136,19 @@ internal class HomeWidgets(
         }
 
         item.fallback = real == null
+        item.label = if (info != null) appLabel(info) else ""
 
         val view = real ?: fallbackView()
 
-        val radius = home.dp(WIDGET_RADIUS_DP)
+        val radius = home.iconSize * WIDGET_RADIUS
 
         view.outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(v: View, outline: Outline) {
-                outline.setRoundRect(0, 0, v.width, v.height, radius)
+                if (v.width <= 0 || v.height <= 0) return
+
+                outline.setConvexPath(
+                    widgetShape(v.width.toFloat(), v.height.toFloat(), radius)
+                )
             }
         }
 
@@ -1064,6 +1165,22 @@ internal class HomeWidgets(
         layer.invalidate()
     }
 
+    private fun appLabel(info: AppWidgetProviderInfo): String {
+        val pm = act.packageManager
+
+        return try {
+            pm.getApplicationLabel(
+                pm.getApplicationInfo(info.provider.packageName, 0)
+            ).toString()
+        } catch (e: Throwable) {
+            try {
+                info.loadLabel(pm) ?: ""
+            } catch (e2: Throwable) {
+                ""
+            }
+        }
+    }
+
     private fun fallbackView(): View {
         return TextView(act).apply {
             text = "Widget no disponible"
@@ -1073,7 +1190,7 @@ internal class HomeWidgets(
 
             background = GradientDrawable().apply {
                 setColor(0x66000000)
-                cornerRadius = home.dp(WIDGET_RADIUS_DP)
+                cornerRadius = home.iconSize * WIDGET_RADIUS
             }
         }
     }
