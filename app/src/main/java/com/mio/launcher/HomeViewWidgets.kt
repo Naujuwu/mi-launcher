@@ -1,0 +1,1309 @@
+package com.mio.launcher
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetHostView
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.Context
+import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.view.ViewTreeObserver
+import android.widget.FrameLayout
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+
+/*
+ * WIDGETS DEL INICIO
+ *
+ * Todo lo de los widgets vive en este archivo:
+ *
+ *  - Los widgets son vistas reales (AppWidgetHostView) que están en una capa
+ *    DETRÁS de HomeView. HomeView no dibuja nada en las casillas que ocupa un
+ *    widget, así que se ven a través de él, y los menús, carpetas y la hoja
+ *    "Search Widgets" quedan por encima sin trucos.
+ *  - Cada casilla que ocupa un widget guarda "@widget:<id>" en store.pages.
+ *    Así las apps nuevas y el arrastre ya saben que esa casilla está ocupada.
+ *    Posición y página se leen de esas casillas, no se guardan aparte.
+ *  - Aquí solo se guarda el id, el ancho y el alto de cada widget
+ *    (SharedPreferences "layout", clave "widgets").
+ *  - Los toques sobre un widget se reparten en HomeRoot: lo que cae sobre un
+ *    widget va a la capa; lo demás, a HomeView.
+ *
+ * Desde fuera solo se usa:
+ *    HomeWidgets(activity, home)  → se crea en MainActivity
+ *    HomeView.addWidgetFromPicker(...) → lo llama el botón "Add Widget"
+ */
+
+private const val WIDGET_HOST_ID = 1024
+private const val REQ_WIDGET_BIND = 7001
+private const val REQ_WIDGET_CONFIG = 7002
+
+// Radio de las esquinas de un widget
+private const val WIDGET_RADIUS_DP = 22f
+
+// Botón "−" igual que el de las apps (proporciones de HomeViewEdit.kt)
+private const val BADGE_R = 0.19f
+private const val BADGE_OFF = 0.04f
+
+// ───────────── Datos ─────────────
+
+internal class WidgetItem(
+    val id: Int,
+    val cw: Int,
+    val ch: Int
+) {
+    var view: View? = null
+
+    // true si no se pudo crear el widget real (app desinstalada o actualizándose)
+    var fallback = false
+
+    // Posición leída de las casillas de store.pages (-1 = no está colocado)
+    var page = -1
+    var col = 0
+    var row = 0
+
+    // Última geometría aplicada a la vista
+    var lastL = -1
+    var lastT = -1
+    var lastW = -1
+    var lastH = -1
+}
+
+// Para llegar al controlador desde HomeView sin tocar HomeView.kt
+internal object HomeWidgetsRegistry {
+    private val map = WeakHashMap<HomeView, WeakReference<HomeWidgets>>()
+
+    fun set(home: HomeView, w: HomeWidgets?) {
+        if (w == null) {
+            map.remove(home)
+        } else {
+            map[home] = WeakReference(w)
+        }
+    }
+
+    fun get(home: HomeView): HomeWidgets? = map[home]?.get()
+}
+
+// Lo llama el botón verde "Add Widget" de la hoja "Search Widgets"
+internal fun HomeView.addWidgetFromPicker(
+    info: AppWidgetProviderInfo,
+    cw: Int,
+    ch: Int
+) {
+    HomeWidgetsRegistry.get(this)?.addFromProvider(info, cw, ch)
+}
+
+// ───────────── Raíz: reparte los toques ─────────────
+
+internal class HomeRoot(
+    ctx: Context,
+    private val w: HomeWidgets
+) : FrameLayout(ctx) {
+
+    private var target: View? = null
+
+    init {
+        // Primero la capa de widgets (detrás) y encima HomeView
+        addView(
+            w.layer,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        addView(
+            w.home,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            target = if (w.wantsTouch(ev.x, ev.y)) w.layer else w.home
+        }
+
+        val t = target ?: return false
+
+        val handled = t.dispatchTouchEvent(ev)
+
+        if (
+            ev.actionMasked == MotionEvent.ACTION_UP ||
+            ev.actionMasked == MotionEvent.ACTION_CANCEL
+        ) {
+            target = null
+        }
+
+        return handled
+    }
+}
+
+// ───────────── Capa con los widgets ─────────────
+
+internal class WidgetLayer(
+    ctx: Context,
+    private val w: HomeWidgets
+) : FrameLayout(ctx) {
+
+    private val slop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
+
+    private var downX = 0f
+    private var downY = 0f
+    private var downEvent: MotionEvent? = null
+    private var downItem: WidgetItem? = null
+
+    // El gesto se pasó a HomeView (deslizar para cambiar de página)
+    private var toHome = false
+
+    // Mantener pulsado ya activó el modo de edición
+    private var longFired = false
+
+    // Widget que se arrastra en modo de edición
+    internal var dragItem: WidgetItem? = null
+    internal var dragging = false
+    internal var dragDx = 0f
+    internal var dragDy = 0f
+
+    private val longPress = Runnable { onLongPress() }
+
+    private val dr = RectF()
+
+    private val badgeFill = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private val badgeRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+
+    private val badgeMinus = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        color = Color.WHITE
+    }
+
+    // ── Reparto de toques ──
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                beginGesture(ev)
+
+                // En modo de edición los widgets no reciben toques
+                return w.home.editMode
+            }
+
+            MotionEvent.ACTION_MOVE -> return trackMove(ev)
+
+            MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPress)
+                return longFired
+            }
+        }
+
+        return false
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        val home = w.home
+
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> return true
+
+            MotionEvent.ACTION_MOVE -> {
+                if (toHome) {
+                    home.onTouchEvent(ev)
+                } else if (home.editMode || longFired) {
+                    editMove(ev)
+                } else {
+                    trackMove(ev)
+                }
+
+                return true
+            }
+
+            MotionEvent.ACTION_UP -> {
+                removeCallbacks(longPress)
+
+                if (toHome) {
+                    home.onTouchEvent(ev)
+                    toHome = false
+                } else if (home.editMode) {
+                    editUp(ev)
+                }
+
+                endGesture()
+                return true
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPress)
+
+                if (toHome) {
+                    home.onTouchEvent(ev)
+                    toHome = false
+                }
+
+                endGesture()
+                return true
+            }
+        }
+
+        return true
+    }
+
+    private fun beginGesture(ev: MotionEvent) {
+        val home = w.home
+
+        downX = ev.x
+        downY = ev.y
+
+        downEvent?.recycle()
+        downEvent = MotionEvent.obtain(ev)
+
+        val slack = if (home.editMode) home.iconSize * BADGE_R else 0f
+        downItem = w.itemAt(ev.x, ev.y, slack)
+
+        toHome = false
+        longFired = false
+
+        dragItem = if (home.editMode) downItem else null
+        dragging = false
+        dragDx = 0f
+        dragDy = 0f
+
+        removeCallbacks(longPress)
+
+        if (!home.editMode) {
+            postDelayed(
+                longPress,
+                ViewConfiguration.getLongPressTimeout().toLong()
+            )
+        }
+    }
+
+    private fun endGesture() {
+        dragging = false
+        dragDx = 0f
+        dragDy = 0f
+        dragItem = null
+
+        downEvent?.recycle()
+        downEvent = null
+
+        invalidate()
+    }
+
+    // Fuera del modo de edición: si el dedo va de lado, el gesto es de
+    // HomeView (cambiar de página); si se queda quieto, es un toque largo
+    private fun trackMove(ev: MotionEvent): Boolean {
+        if (toHome || longFired) return true
+
+        val dx = ev.x - downX
+        val dy = ev.y - downY
+
+        if (abs(dx) > slop || abs(dy) > slop) {
+            removeCallbacks(longPress)
+        }
+
+        if (
+            !w.home.editMode &&
+            abs(dx) > slop &&
+            abs(dx) > abs(dy)
+        ) {
+            handOff(ev)
+            return true
+        }
+
+        return false
+    }
+
+    // Se le entrega a HomeView el gesto como si hubiera empezado en él
+    private fun handOff(ev: MotionEvent) {
+        val first = downEvent ?: return
+
+        toHome = true
+        removeCallbacks(longPress)
+
+        val home = w.home
+
+        val down = MotionEvent.obtain(first)
+
+        home.onTouchEvent(down)
+        down.recycle()
+
+        home.onTouchEvent(ev)
+    }
+
+    private fun onLongPress() {
+        val home = w.home
+
+        if (toHome || longFired || home.editMode) return
+
+        val item = downItem ?: return
+
+        if (!w.interactive()) return
+
+        longFired = true
+
+        home.editMode = true
+        home.editJustEntered = true
+
+        home.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+
+        // Se puede arrastrar sin soltar el dedo
+        dragItem = item
+
+        home.invalidate()
+        invalidate()
+    }
+
+    // ── Modo de edición ──
+
+    private fun editMove(ev: MotionEvent) {
+        val item = dragItem ?: return
+
+        val dx = ev.x - downX
+        val dy = ev.y - downY
+
+        if (!dragging && (abs(dx) > slop || abs(dy) > slop)) {
+            dragging = true
+            item.view?.bringToFront()
+        }
+
+        if (dragging) {
+            dragDx = dx
+            dragDy = dy
+            invalidate()
+        }
+    }
+
+    private fun editUp(ev: MotionEvent) {
+        val item = dragItem
+
+        if (item == null) return
+
+        if (dragging) {
+            w.dropWidget(item, dragDx, dragDy)
+        } else if (!longFired && w.badgeHit(item, ev.x, ev.y)) {
+            w.confirmRemove(item)
+        }
+    }
+
+    // ── Botón "−" en modo de edición ──
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+
+        val home = w.home
+
+        if (!home.editMode) return
+
+        for (item in w.items.values) {
+            if (item.view == null || !w.baseRect(item, dr)) continue
+
+            val shift = w.pageShift(item)
+
+            if (abs(shift) >= width) continue
+
+            var sx = shift
+            var sy = 0f
+
+            if (item === dragItem && dragging) {
+                sx += dragDx
+                sy += dragDy
+            }
+
+            drawBadge(canvas, dr.left + sx, dr.top + sy)
+        }
+    }
+
+    private fun drawBadge(c: Canvas, left: Float, top: Float) {
+        val home = w.home
+        val size = home.iconSize
+
+        val r = size * BADGE_R
+        val cx = left + size * BADGE_OFF
+        val cy = top + size * BADGE_OFF
+
+        // Cristal translúcido, como el "−" de las apps
+        badgeFill.shader = LinearGradient(
+            cx - r,
+            cy - r,
+            cx + r,
+            cy + r,
+            intArrayOf(
+                0x99DDF5FF.toInt(),
+                0x779BBED6.toInt(),
+                0x6684A9C8.toInt()
+            ),
+            null,
+            Shader.TileMode.CLAMP
+        )
+
+        badgeRim.shader = LinearGradient(
+            cx,
+            cy - r,
+            cx,
+            cy + r,
+            intArrayOf(
+                0xF2FFFFFF.toInt(),
+                0xD9E9FFFF.toInt(),
+                0xCCFFFFFF.toInt()
+            ),
+            null,
+            Shader.TileMode.CLAMP
+        )
+
+        badgeRim.strokeWidth = home.dp(1.7f)
+        badgeMinus.strokeWidth = home.dp(2.3f)
+
+        c.drawCircle(cx, cy, r, badgeFill)
+        c.drawCircle(cx, cy, r, badgeRim)
+
+        val half = r * 0.46f
+
+        c.drawLine(cx - half, cy, cx + half, cy, badgeMinus)
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(longPress)
+        super.onDetachedFromWindow()
+    }
+}
+
+// ───────────── Controlador ─────────────
+
+internal class HomeWidgets(
+    private val act: Activity,
+    internal val home: HomeView
+) {
+    private val mgr: AppWidgetManager = AppWidgetManager.getInstance(act)
+    private val host = AppWidgetHost(act, WIDGET_HOST_ID)
+
+    private val prefs =
+        act.getSharedPreferences("layout", Context.MODE_PRIVATE)
+
+    internal val items = LinkedHashMap<Int, WidgetItem>()
+
+    // El orden importa: la raíz necesita que la capa ya exista
+    internal val layer = WidgetLayer(act, this)
+    internal val root = HomeRoot(act, this)
+
+    private var metaLoaded = false
+    private var listening = false
+    private var attached = false
+    private var lastEdit = false
+
+    // Añadido que llegó antes de que HomeView cargara su diseño
+    private var deferred: (() -> Unit)? = null
+
+    private var shownAlpha = 1f
+
+    private val tmp = RectF()
+
+    private val preDraw = ViewTreeObserver.OnPreDrawListener {
+        sync()
+        true
+    }
+
+    // ── Ciclo de vida (se llama desde MainActivity) ──
+
+    fun attach() {
+        if (attached) return
+
+        attached = true
+
+        HomeWidgetsRegistry.set(home, this)
+        home.viewTreeObserver.addOnPreDrawListener(preDraw)
+    }
+
+    fun detach() {
+        if (attached) {
+            attached = false
+
+            try {
+                home.viewTreeObserver.removeOnPreDrawListener(preDraw)
+            } catch (e: Throwable) {
+                // La ventana ya no existe
+            }
+        }
+
+        HomeWidgetsRegistry.set(home, null)
+
+        stop()
+    }
+
+    // Los widgets solo se actualizan mientras el inicio es visible
+    fun start() {
+        if (listening) return
+
+        try {
+            host.startListening()
+            listening = true
+        } catch (e: Throwable) {
+            // Algunos móviles fallan aquí: los widgets se quedan como estaban
+        }
+    }
+
+    fun stop() {
+        if (!listening) return
+
+        try {
+            host.stopListening()
+        } catch (e: Throwable) {
+            // Nada que hacer
+        }
+
+        listening = false
+    }
+
+    // Se llama justo después de home.reloadApps()
+    fun reload() {
+        if (!metaLoaded) {
+            loadMeta()
+            metaLoaded = true
+        }
+
+        deferred?.let {
+            deferred = null
+            it()
+        }
+
+        val store = home.store
+        var changed = false
+
+        // Casillas de widgets que ya no existen: quedan libres
+        for (cells in store.pages) {
+            for (i in cells.indices) {
+                val id = store.widgetIdFromSlot(cells[i]) ?: continue
+
+                if (!items.containsKey(id)) {
+                    cells[i] = null
+                    changed = true
+                }
+            }
+        }
+
+        // Widgets a los que les falta alguna casilla: se eliminan
+        refreshPlacements()
+
+        val broken = ArrayList<WidgetItem>()
+
+        for (item in items.values) {
+            if (item.page < 0 || countCells(item) != item.cw * item.ch) {
+                broken.add(item)
+            }
+        }
+
+        for (item in broken) {
+            dropItem(item)
+            changed = true
+        }
+
+        // Vistas: se crean las que faltan y se reintentan las que fallaron
+        for (item in items.values) {
+            val v = item.view
+
+            if (v == null) {
+                buildView(item)
+            } else if (item.fallback && providerInfo(item.id) != null) {
+                buildView(item)
+            }
+        }
+
+        if (changed) {
+            val wasOnLibrary = home.currentPage >= store.pages.size
+
+            home.currentPage = store.trimEmptyPages(home.currentPage)
+
+            if (wasOnLibrary) home.currentPage = store.pages.size
+
+            store.save()
+            saveMeta()
+        }
+
+        home.invalidate()
+    }
+
+    // ── Persistencia ──
+
+    private fun loadMeta() {
+        val raw = prefs.getString("widgets", null) ?: return
+
+        try {
+            val arr = JSONArray(raw)
+
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+
+                val id = o.optInt("id", -1)
+
+                if (id < 0 || items.containsKey(id)) continue
+
+                items[id] = WidgetItem(
+                    id,
+                    o.optInt("cw", 2).coerceIn(1, 4),
+                    o.optInt("ch", 2).coerceIn(1, 4)
+                )
+            }
+        } catch (_: Exception) {
+            // Datos dañados: se empieza sin widgets
+        }
+    }
+
+    private fun saveMeta() {
+        val arr = JSONArray()
+
+        for (item in items.values) {
+            arr.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("cw", item.cw)
+                    .put("ch", item.ch)
+            )
+        }
+
+        prefs.edit().putString("widgets", arr.toString()).apply()
+    }
+
+    // ── Añadir ──
+
+    // El añadido pasa por varias pantallas del sistema (permiso y
+    // configuración), así que se apunta qué se estaba añadiendo
+    private fun savePending(id: Int, cw: Int, ch: Int) {
+        prefs.edit()
+            .putInt("wPendId", id)
+            .putInt("wPendCw", cw)
+            .putInt("wPendCh", ch)
+            .apply()
+    }
+
+    private fun pendingId(): Int = prefs.getInt("wPendId", -1)
+
+    private fun clearPending() {
+        prefs.edit().remove("wPendId").apply()
+    }
+
+    private fun toast(msg: String) {
+        Toast.makeText(act, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    fun addFromProvider(info: AppWidgetProviderInfo, cw: Int, ch: Int) {
+        val id = try {
+            host.allocateAppWidgetId()
+        } catch (e: Throwable) {
+            -1
+        }
+
+        if (id < 0) {
+            toast("No se pudo crear el widget")
+            return
+        }
+
+        savePending(id, cw.coerceIn(1, 4), ch.coerceIn(1, 4))
+
+        val bound = try {
+            mgr.bindAppWidgetIdIfAllowed(id, info.profile, info.provider, null)
+        } catch (e: Throwable) {
+            false
+        }
+
+        if (bound) {
+            afterBind(id)
+            return
+        }
+
+        // Android pide permiso al usuario la primera vez
+        try {
+            val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+                .putExtra(
+                    AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE,
+                    info.profile
+                )
+
+            act.startActivityForResult(intent, REQ_WIDGET_BIND)
+        } catch (e: Throwable) {
+            cancelPending(id)
+            toast("No se pudo añadir el widget")
+        }
+    }
+
+    // Respuesta del permiso y de la pantalla de configuración
+    fun handleResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode != REQ_WIDGET_BIND && requestCode != REQ_WIDGET_CONFIG) {
+            return false
+        }
+
+        val id = pendingId()
+
+        if (id < 0) return true
+
+        if (resultCode != Activity.RESULT_OK) {
+            cancelPending(id)
+            return true
+        }
+
+        if (requestCode == REQ_WIDGET_BIND) {
+            afterBind(id)
+        } else {
+            finishFromPending(id)
+        }
+
+        return true
+    }
+
+    private fun afterBind(id: Int) {
+        val info = providerInfo(id)
+
+        if (info == null) {
+            cancelPending(id)
+            toast("El widget ya no está disponible")
+            return
+        }
+
+        if (info.configure != null) {
+            try {
+                host.startAppWidgetConfigureActivityForResult(
+                    act,
+                    id,
+                    0,
+                    REQ_WIDGET_CONFIG,
+                    null
+                )
+
+                return
+            } catch (e: Throwable) {
+                // No se pudo abrir la configuración: se añade tal cual
+            }
+        }
+
+        finishFromPending(id)
+    }
+
+    private fun cancelPending(id: Int) {
+        try {
+            host.deleteAppWidgetId(id)
+        } catch (e: Throwable) {
+            // Ya no existía
+        }
+
+        clearPending()
+    }
+
+    private fun finishFromPending(id: Int) {
+        val cw = prefs.getInt("wPendCw", 2)
+        val ch = prefs.getInt("wPendCh", 2)
+
+        clearPending()
+
+        if (home.loaded) {
+            finishAdd(id, cw, ch)
+        } else {
+            // La actividad se recreó: se coloca cuando HomeView ya cargó
+            deferred = { finishAdd(id, cw, ch) }
+        }
+    }
+
+    private fun finishAdd(id: Int, cw: Int, ch: Int) {
+        val store = home.store
+        val spot = findSpot(cw, ch)
+        val slot = store.widgetSlot(id)
+
+        val cells = store.pages[spot[0]]
+
+        for (r in 0 until ch) {
+            for (c in 0 until cw) {
+                cells[(spot[2] + r) * home.cols + spot[1] + c] = slot
+            }
+        }
+
+        val item = WidgetItem(id, cw, ch)
+
+        items[id] = item
+
+        store.save()
+        saveMeta()
+
+        refreshPlacements()
+        buildView(item)
+
+        if (spot[0] != home.currentPage) {
+            home.animateToPage(spot[0])
+        }
+
+        home.invalidate()
+    }
+
+    // Busca un hueco libre: primero en la página actual, luego en las demás
+    // y, si no cabe en ninguna, en una página nueva. Devuelve [página, col, fila]
+    private fun findSpot(cw: Int, ch: Int): IntArray {
+        val store = home.store
+        val pages = store.pages
+        val cols = home.cols
+        val rows = home.rows
+
+        val first = if (home.currentPage in pages.indices) {
+            home.currentPage
+        } else {
+            (pages.size - 1).coerceAtLeast(0)
+        }
+
+        val order = ArrayList<Int>()
+
+        order.add(first)
+
+        for (p in pages.indices) {
+            if (p != first) order.add(p)
+        }
+
+        for (p in order) {
+            val cells = pages.getOrNull(p) ?: continue
+
+            for (row in 0..(rows - ch)) {
+                for (col in 0..(cols - cw)) {
+                    var free = true
+
+                    for (r in 0 until ch) {
+                        for (c in 0 until cw) {
+                            if (cells[(row + r) * cols + col + c] != null) {
+                                free = false
+                            }
+                        }
+                    }
+
+                    if (free) return intArrayOf(p, col, row)
+                }
+            }
+        }
+
+        pages.add(arrayOfNulls(home.perPage))
+
+        return intArrayOf(pages.size - 1, 0, 0)
+    }
+
+    // ── Mover y quitar ──
+
+    // Suelta un widget arrastrado: se coloca en la casilla más cercana
+    // de su misma página si está libre; si no, vuelve a su sitio
+    fun dropWidget(item: WidgetItem, dx: Float, dy: Float): Boolean {
+        if (!baseRect(item, tmp)) return false
+
+        val padX = (home.cellW - home.iconSize) / 2f
+        val padY = (home.cellH - home.iconSize - home.dp(18f)) / 2f
+
+        val col = ((tmp.left + dx - home.gridLeft - padX) / home.cellW)
+            .roundToInt()
+            .coerceIn(0, home.cols - item.cw)
+
+        val row = ((tmp.top + dy - home.gridTop - padY) / home.cellH)
+            .roundToInt()
+            .coerceIn(0, home.rows - item.ch)
+
+        return moveWidget(item, col, row)
+    }
+
+    private fun moveWidget(item: WidgetItem, col: Int, row: Int): Boolean {
+        val store = home.store
+        val cells = store.pages.getOrNull(item.page) ?: return false
+        val slot = store.widgetSlot(item.id)
+        val cols = home.cols
+
+        // Las casillas nuevas deben estar libres o ser del propio widget
+        for (r in 0 until item.ch) {
+            for (c in 0 until item.cw) {
+                val s = cells[(row + r) * cols + col + c]
+
+                if (s != null && s != slot) return false
+            }
+        }
+
+        for (i in cells.indices) {
+            if (cells[i] == slot) cells[i] = null
+        }
+
+        for (r in 0 until item.ch) {
+            for (c in 0 until item.cw) {
+                cells[(row + r) * cols + col + c] = slot
+            }
+        }
+
+        store.save()
+        home.invalidate()
+
+        return true
+    }
+
+    fun confirmRemove(item: WidgetItem) {
+        AlertDialog.Builder(act)
+            .setTitle("Remove Widget")
+            .setMessage("¿Quitar este widget del inicio?")
+            .setPositiveButton("Remove") { _, _ ->
+                removeWidget(item)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun removeWidget(item: WidgetItem) {
+        dropItem(item)
+
+        val store = home.store
+
+        val wasOnLibrary = home.currentPage >= store.pages.size
+
+        home.currentPage = store.trimEmptyPages(home.currentPage)
+
+        if (wasOnLibrary) home.currentPage = store.pages.size
+
+        store.save()
+        saveMeta()
+
+        layer.invalidate()
+        home.invalidate()
+    }
+
+    // Quita el widget: vista, casillas e id del sistema
+    private fun dropItem(item: WidgetItem) {
+        val store = home.store
+        val slot = store.widgetSlot(item.id)
+
+        for (cells in store.pages) {
+            for (i in cells.indices) {
+                if (cells[i] == slot) cells[i] = null
+            }
+        }
+
+        item.view?.let { layer.removeView(it) }
+        item.view = null
+
+        items.remove(item.id)
+
+        try {
+            host.deleteAppWidgetId(item.id)
+        } catch (e: Throwable) {
+            // Ya no existía
+        }
+    }
+
+    // ── Vistas ──
+
+    private fun providerInfo(id: Int): AppWidgetProviderInfo? {
+        return try {
+            mgr.getAppWidgetInfo(id)
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
+    private fun buildView(item: WidgetItem) {
+        item.view?.let { layer.removeView(it) }
+
+        val info = providerInfo(item.id)
+
+        var real: View? = null
+
+        if (info != null) {
+            real = try {
+                host.createView(act, item.id, info)
+            } catch (e: Throwable) {
+                null
+            }
+        }
+
+        item.fallback = real == null
+
+        val view = real ?: fallbackView()
+
+        val radius = home.dp(WIDGET_RADIUS_DP)
+
+        view.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: Outline) {
+                outline.setRoundRect(0, 0, v.width, v.height, radius)
+            }
+        }
+
+        view.clipToOutline = true
+
+        item.view = view
+
+        item.lastL = -1
+        item.lastT = -1
+        item.lastW = -1
+        item.lastH = -1
+
+        layer.addView(view, FrameLayout.LayoutParams(10, 10))
+        layer.invalidate()
+    }
+
+    private fun fallbackView(): View {
+        return TextView(act).apply {
+            text = "Widget no disponible"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            gravity = Gravity.CENTER
+
+            background = GradientDrawable().apply {
+                setColor(0x66000000)
+                cornerRadius = home.dp(WIDGET_RADIUS_DP)
+            }
+        }
+    }
+
+    // ── Geometría ──
+
+    // Lee de store.pages dónde está cada widget (su casilla de arriba a la izquierda)
+    internal fun refreshPlacements() {
+        for (item in items.values) item.page = -1
+
+        if (items.isEmpty()) return
+
+        val store = home.store
+        val cols = home.cols
+        val pages = store.pages
+
+        for (p in pages.indices) {
+            val cells = pages[p]
+
+            for (i in cells.indices) {
+                val s = cells[i] ?: continue
+
+                if (!store.isWidgetSlot(s)) continue
+
+                val id = store.widgetIdFromSlot(s) ?: continue
+                val item = items[id] ?: continue
+
+                if (item.page < 0) {
+                    item.page = p
+                    item.col = i % cols
+                    item.row = i / cols
+                }
+            }
+        }
+    }
+
+    private fun countCells(item: WidgetItem): Int {
+        val cells = home.store.pages.getOrNull(item.page) ?: return 0
+        val slot = home.store.widgetSlot(item.id)
+
+        var n = 0
+
+        for (s in cells) {
+            if (s == slot) n++
+        }
+
+        return n
+    }
+
+    // Rectángulo del widget en su página (sin el desplazamiento de página).
+    // Sus bordes coinciden con los de los iconos de las apps
+    internal fun baseRect(item: WidgetItem, out: RectF): Boolean {
+        if (item.page < 0 || home.cellW <= 0f || home.cellH <= 0f) return false
+
+        val padX = (home.cellW - home.iconSize) / 2f
+        val padY = (home.cellH - home.iconSize - home.dp(18f)) / 2f
+
+        val left = home.gridLeft + item.col * home.cellW + padX
+        val top = home.gridTop + item.row * home.cellH + padY
+
+        out.set(
+            left,
+            top,
+            left + (item.cw - 1) * home.cellW + home.iconSize,
+            top + (item.ch - 1) * home.cellH + home.iconSize
+        )
+
+        return true
+    }
+
+    // Cuánto se ha movido su página respecto a la pantalla
+    internal fun pageShift(item: WidgetItem): Float =
+        (item.page - home.currentPage) * home.width.toFloat() + home.pageOffset
+
+    // Los widgets solo reciben toques cuando no hay nada encima
+    internal fun interactive(): Boolean =
+        home.openFolderId == null &&
+            !home.folderClosing &&
+            !home.menu.open &&
+            !home.widgetSheetOpen &&
+            !home.editMenuOpen &&
+            home.renameEdit == null &&
+            !home.libOnPage() &&
+            home.mode == MODE_NONE
+
+    // Widget bajo el dedo. slack amplía la zona arriba y a la izquierda
+    // para alcanzar el botón "−", que sobresale del widget
+    internal fun itemAt(x: Float, y: Float, slack: Float): WidgetItem? {
+        refreshPlacements()
+
+        var found: WidgetItem? = null
+
+        for (item in items.values) {
+            if (item.view == null || !baseRect(item, tmp)) continue
+
+            val s = pageShift(item)
+
+            if (
+                x >= tmp.left + s - slack &&
+                x <= tmp.right + s &&
+                y >= tmp.top - slack &&
+                y <= tmp.bottom
+            ) {
+                found = item
+            }
+        }
+
+        return found
+    }
+
+    internal fun wantsTouch(x: Float, y: Float): Boolean {
+        if (!interactive()) return false
+
+        val slack = if (home.editMode) home.iconSize * BADGE_R else 0f
+
+        return itemAt(x, y, slack) != null
+    }
+
+    internal fun badgeHit(item: WidgetItem, x: Float, y: Float): Boolean {
+        if (!baseRect(item, tmp)) return false
+
+        val size = home.iconSize
+
+        val cx = tmp.left + pageShift(item) + size * BADGE_OFF
+        val cy = tmp.top + size * BADGE_OFF
+
+        return hypot(x - cx, y - cy) <= size * BADGE_R + home.dp(8f)
+    }
+
+    // Se ejecuta antes de dibujar cada fotograma de HomeView: coloca los
+    // widgets según la página y el desplazamiento de HomeView
+    private fun sync() {
+        if (home.width == 0 || !layer.isAttachedToWindow) return
+
+        refreshPlacements()
+
+        // Con una carpeta abierta el fondo se desenfoca y los widgets,
+        // que están detrás, se desvanecen
+        val target = if (home.openFolderId != null) 0f else 1f
+
+        if (shownAlpha != target) {
+            shownAlpha += (target - shownAlpha) * 0.4f
+
+            if (abs(target - shownAlpha) < 0.02f) shownAlpha = target
+
+            home.invalidate()
+        }
+
+        if (layer.alpha != shownAlpha) layer.alpha = shownAlpha
+
+        if (home.editMode != lastEdit) {
+            lastEdit = home.editMode
+            layer.invalidate()
+        }
+
+        val density = home.resources.displayMetrics.density
+
+        for (item in items.values) {
+            val v = item.view ?: continue
+
+            if (!baseRect(item, tmp)) {
+                if (v.visibility != View.INVISIBLE) {
+                    v.visibility = View.INVISIBLE
+                }
+
+                continue
+            }
+
+            val l = tmp.left.roundToInt()
+            val t = tmp.top.roundToInt()
+            val wPx = tmp.width().roundToInt()
+            val hPx = tmp.height().roundToInt()
+
+            if (
+                l != item.lastL ||
+                t != item.lastT ||
+                wPx != item.lastW ||
+                hPx != item.lastH
+            ) {
+                item.lastL = l
+                item.lastT = t
+                item.lastW = wPx
+                item.lastH = hPx
+
+                val lp = (v.layoutParams as? FrameLayout.LayoutParams)
+                    ?: FrameLayout.LayoutParams(wPx, hPx)
+
+                lp.width = wPx
+                lp.height = hPx
+                lp.leftMargin = l
+                lp.topMargin = t
+                lp.gravity = Gravity.TOP or Gravity.LEFT
+
+                v.layoutParams = lp
+
+                // Para que el widget elija el diseño que mejor le cabe
+                if (v is AppWidgetHostView) {
+                    val wd = (wPx / density).toInt()
+                    val hd = (hPx / density).toInt()
+
+                    v.updateAppWidgetSize(Bundle(), wd, hd, wd, hd)
+                }
+            }
+
+            val shift = pageShift(item)
+
+            val vis = if (abs(shift) >= home.width) {
+                View.INVISIBLE
+            } else {
+                View.VISIBLE
+            }
+
+            if (v.visibility != vis) v.visibility = vis
+
+            var tx = shift
+            var ty = 0f
+            var scale = 1f
+
+            if (item === layer.dragItem && layer.dragging) {
+                tx += layer.dragDx
+                ty += layer.dragDy
+                scale = 1.04f
+            }
+
+            if (v.translationX != tx) v.translationX = tx
+            if (v.translationY != ty) v.translationY = ty
+            if (v.scaleX != scale) {
+                v.scaleX = scale
+                v.scaleY = scale
+            }
+        }
+    }
+}
