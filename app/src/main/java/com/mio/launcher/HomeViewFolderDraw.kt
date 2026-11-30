@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import com.mio.launcher.ui.IconRenderer
 import kotlin.math.max
 import kotlin.math.min
 
@@ -43,6 +44,15 @@ internal fun HomeView.drawFolderIcon(
     c.drawPath(
         squirclePath(left, top, size),
         folderIconBorderPaint
+    )
+
+    // Misma luz de esquinas que los iconos de las apps
+    IconRenderer.cornerLight(
+        c,
+        squirclePath(left, top, size),
+        left,
+        top,
+        size
     )
 
     val padding = size * 0.13f
