@@ -77,6 +77,10 @@ internal fun HomeView.dropFromFolder(
             arr[idx] = pkg
         }
 
+        store.isWidgetSlot(target) -> {
+            // Sobre un widget no se puede soltar: se cancela
+        }
+
         !ready -> {
             // Soltado rápido sobre otra app o carpeta: no se hace nada
         }
@@ -158,6 +162,10 @@ internal fun HomeView.dropDragged() {
                         currentPage,
                         if (dIdx >= 0) dIdx else gridCellAt(dragX, dragY)
                     )
+                }
+
+                store.isWidgetSlot(target) -> {
+                    // Sobre un widget no se puede soltar: se cancela
                 }
 
                 target == pkg -> {
@@ -299,7 +307,7 @@ internal fun HomeView.drawFolderTarget(c: Canvas) {
 
     val target = arr.getOrNull(idx) ?: return
 
-    if (target == dragging) return
+    if (target == dragging || store.isWidgetSlot(target)) return
 
     val cx: Float
     val top: Float
