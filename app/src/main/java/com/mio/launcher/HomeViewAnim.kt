@@ -115,7 +115,7 @@ internal fun HomeView.animateToPage(target: Int) {
         override fun onAnimationEnd(animation: Animator) {
             currentPage = target
             pageOffset = 0f
-            HomeWidgetsRegistry.get(this)?.syncAnimationFrame()
+            HomeWidgetsRegistry.get(this@animateToPage)?.syncAnimationFrame()
 
             if (currentPage != store.pages.size) libReset()
             scheduleHideDots()
