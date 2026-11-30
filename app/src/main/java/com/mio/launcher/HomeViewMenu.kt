@@ -825,7 +825,7 @@ internal fun HomeView.drawEditDone(c: Canvas) {
     val h = dp(32f)
 
     val right = width - dp(20f)
-    val top = topInset + dp(8f)
+    val top = editPillTop()
 
     editDoneRect.set(right - w, top, right, top + h)
 
