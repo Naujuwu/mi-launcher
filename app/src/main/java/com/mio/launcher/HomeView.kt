@@ -284,6 +284,15 @@ class HomeView(internal val act: Activity) : View(act) {
     internal val editMenuRows = ArrayList<RectF>()
     internal var editMenuOpen = false
     internal var editMenuProgress = 0f
+
+    // Hoja "Search Widgets" que sube desde abajo
+    internal var widgetSheetOpen = false
+    internal var widgetSheetClosing = false
+    internal var widgetSheetY = 1e9f
+    internal var widgetSheetAnim: ValueAnimator? = null
+    internal var wsDownY = 0f
+    internal var wsStartOffset = 0f
+    internal var wsDragging = false
     internal var editMenuAnim: ValueAnimator? = null
 
     // Biblioteca de aplicaciones
@@ -416,6 +425,8 @@ class HomeView(internal val act: Activity) : View(act) {
     // Botón Home
 
     fun goToFirstPage() {
+        if (widgetSheetOpen) closeWidgetSheet()
+
         if (menu.open) closeAppMenu()
 
         editMode = false
@@ -433,6 +444,8 @@ class HomeView(internal val act: Activity) : View(act) {
 
     fun goBack() {
         when {
+            widgetSheetOpen -> closeWidgetSheet()
+
             menu.open -> closeAppMenu()
 
             editMenuOpen -> closeEditMenu()
@@ -693,6 +706,8 @@ class HomeView(internal val act: Activity) : View(act) {
         if (menu.open) {
             drawAppMenu(canvas)
         }
+
+        drawWidgetSheet(canvas)
     }
 
     internal val sqTmp = Path()
@@ -718,6 +733,10 @@ class HomeView(internal val act: Activity) : View(act) {
             }
 
             return true
+        }
+
+        if (widgetSheetOpen) {
+            return handleWidgetSheetTouch(e)
         }
 
         if (editMenuOpen && editMode) {
