@@ -269,7 +269,7 @@ internal fun HomeView.updateHover() {
     ui.removeCallbacks(folderDwell)
 
     if (key >= 0) {
-        ui.postDelayed(folderDwell, 500)
+        ui.postDelayed(folderDwell, FOLDER_DWELL_MS)
     }
 }
 
