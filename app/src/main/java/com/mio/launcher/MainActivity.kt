@@ -19,6 +19,7 @@ import androidx.core.view.WindowInsetsCompat
 class MainActivity : Activity() {
 
     private lateinit var home: HomeView
+    private lateinit var widgets: HomeWidgets
 
     private var dockGlassOverlay: DockGlassOverlay? = null
 
@@ -37,7 +38,11 @@ class MainActivity : Activity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
         home = HomeView(this)
-        setContentView(home)
+
+        // Los widgets viven en una capa detrás del inicio (HomeViewWidgets.kt)
+        widgets = HomeWidgets(this, home)
+        setContentView(widgets.root)
+        widgets.attach()
 
         // Crear el overlay independiente del Dock.
         dockGlassOverlay = DockGlassOverlay(
@@ -66,11 +71,34 @@ class MainActivity : Activity() {
         ViewCompat.requestApplyInsets(home)
     }
 
+    override fun onStart() {
+        super.onStart()
+        widgets.start()
+    }
+
+    override fun onStop() {
+        widgets.stop()
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
 
         home.reloadApps()
+        widgets.reload()
         checkNotificationAccess()
+    }
+
+    @Deprecated("Resultado de añadir/configurar un widget")
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?
+    ) {
+        if (widgets.handleResult(requestCode, resultCode, data)) return
+
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     private fun hasNotifAccess(): Boolean {
@@ -140,6 +168,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        widgets.detach()
+
         dockGlassOverlay?.detach()
         dockGlassOverlay = null
 
