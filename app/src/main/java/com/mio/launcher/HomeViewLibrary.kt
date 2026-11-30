@@ -25,6 +25,20 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
+import android.graphics.drawable.GradientDrawable
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import java.text.Normalizer
 import kotlin.math.abs
 import kotlin.math.max
@@ -181,6 +195,14 @@ internal class LibraryState(density: Float) {
     var maskStart = -1f
     var maskEnd = -1f
 
+    // Búsqueda de apps
+    var query = ""
+    var results: List<String> = emptyList()
+    var edit: EditText? = null
+    var prevSoft = 0
+    var kbShown = false
+    val clearRect = RectF()
+
     val searchRect = RectF()
     val cancelRect = RectF()
 
@@ -237,6 +259,7 @@ internal fun HomeView.libProgress(): Float {
 }
 
 internal fun HomeView.libReset() {
+    libStopSearchInput()
     lib.fling?.cancel()
     lib.hiddenUnlocked = false
     lib.groupAnim?.cancel()
@@ -274,6 +297,8 @@ private fun HomeView.libShowGroup(key: String) {
         lib.groupProgress = 1f
         invalidate()
     }
+
+    if (key == LIB_ALL) libStartSearchInput()
 }
 
 private fun libLerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
@@ -544,6 +569,7 @@ internal fun HomeView.libCloseGroup() {
 }
 
 private fun HomeView.libFinishClose() {
+    libStopSearchInput()
     lib.groupAnim?.cancel()
     lib.groupClosing = false
     lib.groupProgress = 1f
@@ -688,6 +714,8 @@ internal fun HomeView.libBuild() {
         )
     )
 
+    if (lib.query.isNotBlank()) lib.results = libComputeResults()
+
     invalidate()
 }
 
@@ -704,6 +732,8 @@ internal fun HomeView.libTrack(e: MotionEvent) {
 }
 
 internal fun HomeView.libScrollTo(y: Float) {
+    if (lib.kbShown) libHideKeyboard()
+
     val dy = y - lib.lastY
     lib.lastY = y
     lib.scroll = (lib.scroll - dy).coerceIn(0f, lib.maxScroll)
@@ -750,8 +780,18 @@ internal fun HomeView.libTap(x: Float, y: Float) {
         return
     }
 
+    // "X" dentro de la barra: borra lo escrito
+    if (
+        lib.open == LIB_ALL &&
+        lib.query.isNotEmpty() &&
+        lib.clearRect.contains(x, y)
+    ) {
+        lib.edit?.setText("")
+        return
+    }
+
     if (libHasBar() && lib.searchRect.contains(x, y)) {
-        if (lib.open == null) libOpenGroup(LIB_ALL) else libCloseGroup()
+        if (lib.open == null) libOpenGroup(LIB_ALL) else libFocusSearch()
         return
     }
 
@@ -765,7 +805,10 @@ internal fun HomeView.libTap(x: Float, y: Float) {
         val h = lib.hits[i]
         if (!h.rect.contains(x, cy)) continue
         when (h.kind) {
-            LIB_APP, LIB_ROW -> h.key?.let { launch(it, libIconRect(h)) }
+            LIB_APP, LIB_ROW -> h.key?.let {
+                libHideKeyboard()
+                launch(it, libIconRect(h))
+            }
             LIB_GROUP -> h.key?.let {
                 lib.groupSrc.set(h.rect)
                 lib.groupSrc.offset(0f, -lib.scroll)
@@ -952,7 +995,8 @@ internal fun HomeView.drawLibrary(c: Canvas, offX: Float) {
 
     lib.maxScroll = max(
         0f,
-        bottom - h + bottomInset + dp(24f)
+        bottom - h + bottomInset + dp(24f) +
+            max(0f, libImeBottom() - bottomInset)
     )
 
     if (lib.scroll > lib.maxScroll) {
@@ -1031,12 +1075,38 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
         0.075f
     )
 
-    c.drawText(
-        "App Library",
-        textX,
-        libBaseline(lib.hint, rowY),
-        lib.hint
-    )
+    val typed = lib.query.isNotEmpty()
+
+    if (!typed) {
+        c.drawText(
+            "App Library",
+            textX,
+            libBaseline(lib.hint, rowY),
+            lib.hint
+        )
+    }
+
+    // Botón "X" blanco dentro de la barra cuando hay texto
+    if (expanded && typed) {
+        val r = dp(10f)
+        val cx = field.right - dp(31f)
+
+        lib.clearRect.set(cx - dp(16f), field.top, cx + dp(16f), field.bottom)
+
+        libClearFill.color = Color.WHITE
+        c.drawCircle(cx, rowY, r, libClearFill)
+
+        libClearStroke.strokeWidth = dp(2f)
+        val d = r * 0.36f
+
+        c.drawLine(cx - d, rowY - d, cx + d, rowY + d, libClearStroke)
+        c.drawLine(cx - d, rowY + d, cx + d, rowY - d, libClearStroke)
+    } else {
+        lib.clearRect.setEmpty()
+    }
+
+    // El campo de texto real sigue a la barra si la página se desplaza
+    lib.edit?.translationX = offX
 
     if (expanded) {
         val cancelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1054,7 +1124,11 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
             cancelPaint
         )
 
-        drawLibraryIndex(c, w)
+        if (!typed) {
+            drawLibraryIndex(c, w)
+        } else {
+            lib.indexRect.setEmpty()
+        }
     }
 
     c.restore()
@@ -1062,7 +1136,7 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
 
 private fun HomeView.drawLibraryIndex(c: Canvas, w: Float) {
     val areaTop = libAreaTop() + dp(54f) + dp(26f)
-    val areaBottom = height - bottomInset - dp(26f)
+    val areaBottom = height - max(bottomInset, libImeBottom()) - dp(26f)
     val area = areaBottom - areaTop
 
     // Columna compacta, centrada en el lado derecho (como en iOS)
@@ -1366,7 +1440,14 @@ private fun HomeView.drawLibraryList(c: Canvas, areaTop: Float): Float {
 
     lib.sections.clear()
 
-    for (pkg in lib.allSorted) {
+    val searching = lib.query.isNotBlank()
+    val list = if (searching) lib.results else lib.allSorted
+
+    if (searching && list.isEmpty()) {
+        return drawLibraryNoResults(c, areaTop)
+    }
+
+    for (pkg in list) {
         val app = apps[pkg] ?: continue
         val letter = libLetter(app.label)
 
@@ -1411,4 +1492,246 @@ private fun HomeView.drawLibraryList(c: Canvas, areaTop: Float): Float {
     }
 
     return y
+}
+
+
+// ───────────── Búsqueda de apps ─────────────
+
+private val libClearFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.FILL
+}
+
+private val libClearStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+    color = 0xFF2C4C94.toInt()
+}
+
+private val libNoTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xD0E3E6F2.toInt()
+    textAlign = Paint.Align.CENTER
+    typeface = Typeface.create("sans-serif", Typeface.BOLD)
+}
+
+private val libNoSub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xA0E3E6F2.toInt()
+    textAlign = Paint.Align.CENTER
+    typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+}
+
+private val libWordSplit = Regex("[^\\p{L}\\p{N}]+")
+
+// Altura del teclado mientras se busca
+internal fun HomeView.libImeBottom(): Float {
+    if (lib.edit == null) return 0f
+
+    val b = ViewCompat.getRootWindowInsets(this)
+        ?.getInsets(WindowInsetsCompat.Type.ime())
+        ?.bottom ?: 0
+
+    return b.toFloat()
+}
+
+// Coincidencias: primero las que empiezan por la búsqueda (en cualquier
+// palabra del nombre) y luego las que solo la contienen
+private fun HomeView.libComputeResults(): List<String> {
+    val q = libNorm(lib.query).trim().lowercase()
+
+    if (q.isEmpty()) return lib.allSorted
+
+    val starts = ArrayList<String>()
+    val contains = ArrayList<String>()
+
+    for (pkg in lib.allSorted) {
+        val label = libNorm(apps[pkg]?.label ?: continue).lowercase()
+
+        val wordHit = label.startsWith(q) ||
+            label.split(libWordSplit).any { it.startsWith(q) }
+
+        if (wordHit) {
+            starts.add(pkg)
+        } else if (label.contains(q)) {
+            contains.add(pkg)
+        }
+    }
+
+    return starts + contains
+}
+
+private fun HomeView.libApplyQuery(q: String) {
+    lib.query = q
+    lib.results = if (q.isBlank()) emptyList() else libComputeResults()
+
+    lib.fling?.cancel()
+    lib.scroll = 0f
+
+    invalidate()
+}
+
+internal fun HomeView.libHideKeyboard() {
+    lib.kbShown = false
+
+    try {
+        val imm = act.getSystemService(Context.INPUT_METHOD_SERVICE)
+            as InputMethodManager
+
+        imm.hideSoftInputFromWindow(lib.edit?.windowToken ?: windowToken, 0)
+    } catch (e: Throwable) {
+    }
+}
+
+private fun HomeView.libFocusSearch() {
+    val edit = lib.edit ?: return
+
+    edit.requestFocus()
+    lib.kbShown = true
+
+    edit.post {
+        try {
+            val imm = act.getSystemService(Context.INPUT_METHOD_SERVICE)
+                as InputMethodManager
+
+            imm.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT)
+        } catch (e: Throwable) {
+        }
+    }
+}
+
+// Al abrir la lista alfabética: campo de texto real sobre la barra + teclado
+internal fun HomeView.libStartSearchInput() {
+    if (lib.edit != null) return
+
+    val host = parent as? ViewGroup ?: return
+
+    val w = width.toFloat()
+    val side = dp(32f)
+    val fieldRight = w - side - dp(76f)
+    val textX = side + dp(55f)
+
+    val boxW = (fieldRight - dp(31f) - dp(22f) - textX)
+        .toInt()
+        .coerceAtLeast(dp(40f).toInt())
+
+    val boxH = dp(54f).toInt()
+    val boxTop = libAreaTop()
+
+    lib.prevSoft = act.window.attributes.softInputMode
+    act.window.setSoftInputMode(
+        WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+    )
+
+    val edit = EditText(act).apply {
+        background = null
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(17f))
+        setTextColor(Color.WHITE)
+        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        setSingleLine(true)
+        includeFontPadding = false
+        setPadding(0, 0, 0, 0)
+        inputType = InputType.TYPE_CLASS_TEXT
+        imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            textCursorDrawable = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                setSize(dp(2f).toInt(), 0)
+            }
+        }
+
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+
+            override fun afterTextChanged(s: Editable?) {
+                libApplyQuery(s?.toString() ?: "")
+            }
+        })
+
+        setOnEditorActionListener { _, _, _ ->
+            libHideKeyboard()
+            true
+        }
+    }
+
+    host.addView(
+        edit,
+        FrameLayout.LayoutParams(boxW, boxH).apply {
+            gravity = Gravity.TOP or Gravity.START
+            leftMargin = (x + textX).toInt()
+            topMargin = (y + boxTop).toInt()
+        }
+    )
+
+    lib.edit = edit
+    lib.query = ""
+    lib.results = emptyList()
+
+    libFocusSearch()
+}
+
+// Cierra el teclado, quita el campo y borra la búsqueda
+internal fun HomeView.libStopSearchInput() {
+    val edit = lib.edit
+
+    if (edit != null) {
+        libHideKeyboard()
+
+        lib.edit = null
+
+        (edit.parent as? ViewGroup)?.removeView(edit)
+
+        try {
+            act.window.setSoftInputMode(lib.prevSoft)
+        } catch (e: Throwable) {
+        }
+    }
+
+    lib.kbShown = false
+    lib.query = ""
+    lib.results = emptyList()
+}
+
+// Pantalla "No Results for ..."
+private fun HomeView.drawLibraryNoResults(c: Canvas, areaTop: Float): Float {
+    val w = width.toFloat()
+
+    val topArea = areaTop + dp(54f)
+    val bottomArea = height - max(bottomInset, libImeBottom())
+    val cy = (topArea + bottomArea) / 2f - dp(10f)
+
+    val iconCy = cy - dp(30f)
+
+    SfSymbols.draw(
+        c,
+        "magnifyingglass",
+        w / 2f,
+        iconCy,
+        dp(46f),
+        0xFFD6D9EA.toInt(),
+        175,
+        0.1f
+    )
+
+    libNoTitle.textSize = dp(20f)
+    libNoSub.textSize = dp(15f)
+
+    val title = libFit(
+        "No Results for \u201C${lib.query.trim()}\u201D",
+        w - dp(48f),
+        libNoTitle
+    )
+
+    val titleCy = iconCy + dp(56f)
+
+    c.drawText(title, w / 2f, libBaseline(libNoTitle, titleCy), libNoTitle)
+
+    c.drawText(
+        "Check the spelling or try a new search.",
+        w / 2f,
+        libBaseline(libNoSub, titleCy + dp(27f)),
+        libNoSub
+    )
+
+    return areaTop + dp(54f)
 }
