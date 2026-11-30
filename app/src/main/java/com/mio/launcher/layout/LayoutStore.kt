@@ -29,6 +29,19 @@ class LayoutStore(
 
     companion object {
         private const val FOLDER_PREFIX = "@folder:"
+        private const val WIDGET_PREFIX = "@widget:"
+    }
+
+    // Casillas reservadas por un widget: cada casilla que ocupa guarda
+    // "@widget:<id>" (el widget en sí lo dibuja HomeViewWidgets.kt)
+    fun isWidgetSlot(value: String?): Boolean =
+        value?.startsWith(WIDGET_PREFIX) == true
+
+    fun widgetSlot(id: Int): String = WIDGET_PREFIX + id
+
+    fun widgetIdFromSlot(value: String?): Int? {
+        if (!isWidgetSlot(value)) return null
+        return value!!.removePrefix(WIDGET_PREFIX).toIntOrNull()
     }
 
     fun isFolderSlot(value: String?): Boolean =
@@ -208,7 +221,7 @@ class LayoutStore(
             for (i in array.indices) {
                 val value = array[i] ?: continue
 
-                if (isFolderSlot(value)) continue
+                if (isFolderSlot(value) || isWidgetSlot(value)) continue
 
                 if (!apps.containsKey(value)) {
                     array[i] = null
