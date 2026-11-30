@@ -57,6 +57,9 @@ class MainActivity : Activity() {
                 bars.bottom
             )
 
+            // El teclado (búsqueda de widgets) cambia el área útil de la lista
+            home.invalidate()
+
             insets
         }
 
