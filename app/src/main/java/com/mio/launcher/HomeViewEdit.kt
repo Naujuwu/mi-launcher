@@ -708,7 +708,13 @@ private fun HomeView.animateWidgetSheet(to: Float, onEnd: (() -> Unit)?) {
             }
 
             override fun onAnimationEnd(animation: android.animation.Animator) {
-                if (!cancelled) onEnd()
+                if (!cancelled) {
+                    onEnd()
+                } else if (widgetSheetClosing) {
+                    // Cierre interrumpido: se remata de inmediato
+                    widgetSheetY = widgetSheetH()
+                    onEnd()
+                }
             }
         })
     }
@@ -861,6 +867,10 @@ internal fun HomeView.drawWidgetSheet(c: Canvas) {
 
 // Tocar fuera de la hoja o arrastrarla hacia abajo la cierra
 internal fun HomeView.handleWidgetSheetTouch(e: MotionEvent): Boolean {
+    // Mientras se cierra no se atiende ningún toque: cancelar esa animación
+    // dejaba la hoja a medias en pantalla
+    if (widgetSheetClosing) return true
+
     val h = widgetSheetH()
 
     when (e.actionMasked) {
