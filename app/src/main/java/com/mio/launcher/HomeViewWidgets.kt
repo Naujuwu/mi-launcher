@@ -68,22 +68,18 @@ private const val REQ_WIDGET_BIND = 7001
 private const val REQ_WIDGET_CONFIG = 7002
 
 // Tamaño de las esquinas de un widget: proporcional al icono, como en iOS
-private const val WIDGET_RADIUS = 0.58f
-
-// Los widgets son un poco más grandes que el hueco de los iconos
-// (crecen desde el centro, las etiquetas no cambian de tamaño)
-private const val WIDGET_GROW = 1.06f
+private const val WIDGET_RADIUS = 0.515f
 
 // Borde de cristal: grosor en dp
-private const val WIDGET_RIM_DP = 1.7f
+private const val WIDGET_RIM_DP = 1.0f
 
 // Forma de un widget: rectángulo con esquinas "squircle" de iOS (superelipse
-// n=4: esquinas más redondas que las de los iconos, como los widgets de iOS 26). Sirve igual para 2x2, 4x2 y 4x4, y el
+// n=3: esquinas más redondas que las de los iconos, medidas sobre un iPhone real). Sirve igual para 2x2, 4x2 y 4x4, y el
 // tamaño de las esquinas no cambia con las proporciones. Es convexa, así que
 // se puede usar para recortar la vista del widget
 private fun widgetShape(w: Float, h: Float, corner: Float): Path {
     val r = minOf(corner, w / 2f, h / 2f)
-    val e = 2.0 / 4.0
+    val e = 2.0 / 3.0
     val steps = 24
 
     // Centro de cada esquina y ángulo de inicio:
@@ -152,7 +148,7 @@ private class WidgetRimDrawable(
             b.top.toFloat(),
             0f,
             b.bottom.toFloat(),
-            intArrayOf(0xB3FFFFFF.toInt(), 0x40FFFFFF, 0x1AFFFFFF),
+            intArrayOf(0x3DFFFFFF, 0x1FFFFFFF, 0x14FFFFFF),
             floatArrayOf(0f, 0.55f, 1f),
             Shader.TileMode.CLAMP
         )
@@ -631,7 +627,7 @@ internal class WidgetLayer(
                 left,
                 bottom,
                 right,
-                bottom + home.dp(34f)
+                bottom + home.dp(26f)
             )
 
             if (item.label.isNotEmpty() && !covered) {
@@ -645,7 +641,7 @@ internal class WidgetLayer(
                 c.drawText(
                     home.fit(item.label, (right - left) - home.dp(6f)),
                     (left + right) / 2f,
-                    bottom + home.dp(25f),
+                    bottom + home.dp(17f),
                     home.labelPaint
                 )
 
@@ -1414,28 +1410,22 @@ internal class HomeWidgets(
         val padX = (home.cellW - home.iconSize) / 2f
         val padY = (home.cellH - home.iconSize - home.dp(18f)) / 2f
 
-        // Medidas de widgets de iOS: el 4x2 ocupa todo el ancho de la fila de
-        // iconos, el hueco entre widgets es ~6 % de ese ancho y el 2x2 es un
-        // cuadrado que cabe dos veces en el 4x2 con ese hueco en medio.
-        val baseFull = 3f * home.cellW + home.iconSize
-        val baseGap = baseFull * 0.062f
-        val baseSmall = (baseFull - baseGap) / 2f
+        // Medidas tomadas de un iPhone real (captura de iOS, ancho 1179 px):
+        //  - el 2x2 es un cuadrado de (separación entre filas + icono),
+        //    unos 0,41 del ancho de pantalla
+        //  - entre widgets hay un hueco de 0,1235 de ese lado (60 de 486 px)
+        //  - el 4x2 son dos 2x2 más el hueco, centrado en la pantalla
+        //  - el borde superior coincide con el de la fila de iconos y la
+        //    altura es (filas - 1) * paso de fila + icono
+        val small = home.cellH + home.iconSize
+        val gap = small * 0.1235f
+        val fullW = 2f * small + gap
 
-        // Mismas medidas, un poco más grandes, centradas sobre el hueco
-        val fullW = baseFull * WIDGET_GROW
-        val gap = fullW * 0.062f
-        val small = (fullW - gap) / 2f
-
-        val units = item.ch / 2f
-        val height = units * small + (units - 1f) * gap
-        val baseHeight = units * baseSmall + (units - 1f) * baseGap
-
-        val left = home.gridLeft + padX - (fullW - baseFull) / 2f +
-            item.col * (small + gap) / 2f
-        val top = home.gridTop + item.row * home.cellH + padY -
-            (height - baseHeight) / 2f
+        val left = (home.width - fullW) / 2f + item.col * (small + gap) / 2f
+        val top = home.gridTop + item.row * home.cellH + padY
 
         val width = if (item.cw >= 4) fullW else small
+        val height = (item.ch - 1) * home.cellH + home.iconSize
 
         out.set(left, top, left + width, top + height)
 
