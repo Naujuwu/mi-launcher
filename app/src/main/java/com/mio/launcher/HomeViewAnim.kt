@@ -105,6 +105,9 @@ internal fun HomeView.animateToPage(target: Int) {
 
     a.addUpdateListener {
         pageOffset = it.animatedValue as Float
+        // Mantiene los AppWidgetHostView sincronizados con el mismo fotograma
+        // que HomeView; evita que el shape se deslice con retraso entre páginas.
+        HomeWidgetsRegistry.get(this)?.syncAnimationFrame()
         invalidate()
     }
 
@@ -112,6 +115,7 @@ internal fun HomeView.animateToPage(target: Int) {
         override fun onAnimationEnd(animation: Animator) {
             currentPage = target
             pageOffset = 0f
+            HomeWidgetsRegistry.get(this)?.syncAnimationFrame()
 
             if (currentPage != store.pages.size) libReset()
             scheduleHideDots()
