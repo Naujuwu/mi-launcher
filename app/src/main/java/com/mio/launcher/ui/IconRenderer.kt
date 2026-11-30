@@ -206,25 +206,98 @@ object IconRenderer {
         val left = cx - side / 2f
         val top = cy - side / 2f
 
-        // ¿Hay un borde o aro de otro color pegado al contorno?
-        val outer = bandColor(px, s, left, top, side, 0.015f)
-        val inner = bandColor(px, s, left, top, side, 0.06f)
+        // ¿Hay un borde o aro de otro color pegado al contorno? Se compara
+        // cada franja exterior con el color del interior y se recorta hasta
+        // donde llega el aro
+        val ref = bandColor(px, s, left, top, side, 0.13f)
 
         var trim = 0.03f
 
-        if (outer != null && inner != null) {
-            val dr = outer[0] - inner[0]
-            val dg = outer[1] - inner[1]
-            val db = outer[2] - inner[2]
+        if (ref != null) {
+            var d = 0.01f
 
-            if (Math.sqrt((dr * dr + dg * dg + db * db).toDouble()) > 45.0) {
-                trim = 0.065f
+            while (d <= 0.11f) {
+                val band = bandColor(px, s, left, top, side, d)
+
+                if (band != null) {
+                    val dr = band[0] - ref[0]
+                    val dg = band[1] - ref[1]
+                    val db = band[2] - ref[2]
+
+                    val dist = Math.sqrt((dr * dr + dg * dg + db * db).toDouble())
+
+                    if (dist > 40.0) trim = d + 0.02f
+                }
+
+                d += 0.01f
             }
         }
+
+        if (trim > 0.12f) trim = 0.12f
 
         val k = side * (1f - trim * 2f)
 
         return RectF(cx - k / 2f, cy - k / 2f, cx + k / 2f, cy + k / 2f)
+    }
+
+    /**
+     * Rellena lo que queda fuera de la silueta propia del icono (las
+     * esquinas redondeadas) con el color del borde más cercano, en vez de
+     * un color de fondo cualquiera.
+     */
+    private fun fillOutside(px: IntArray, s: Int) {
+        val src = px.copyOf()
+        val c = (s - 1) / 2f
+
+        for (y in 0 until s) {
+            for (x in 0 until s) {
+                if ((src[y * s + x] ushr 24) >= 250) continue
+
+                val dx = c - x
+                val dy = c - y
+                val len = Math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+
+                if (len < 1f) continue
+
+                val ux = dx / len
+                val uy = dy / len
+
+                var found = 0
+                var hit = false
+                var step = 1
+
+                while (step < s) {
+                    val xi = Math.round(x + ux * step)
+                    val yi = Math.round(y + uy * step)
+
+                    if (xi !in 0 until s || yi !in 0 until s) break
+
+                    if ((src[yi * s + xi] ushr 24) >= 250) {
+                        // unos píxeles más adentro, para no tomar el borde suavizado
+                        val xj = Math.round(x + ux * (step + 3))
+                        val yj = Math.round(y + uy * (step + 3))
+
+                        val pick = if (
+                            xj in 0 until s &&
+                            yj in 0 until s &&
+                            (src[yj * s + xj] ushr 24) >= 250
+                        ) {
+                            src[yj * s + xj]
+                        } else {
+                            src[yi * s + xi]
+                        }
+
+                        found = pick
+                        hit = true
+                        break
+                    }
+
+                    step++
+                }
+
+                if (hit) px[y * s + x] = found or (0xFF shl 24)
+            }
+        }
     }
 
     // ───────────── Luz en las esquinas (iOS 26) ─────────────
@@ -255,7 +328,7 @@ object IconRenderer {
             left + size * 0.08f,
             top + size * 0.08f,
             size * 0.62f,
-            intArrayOf(0x40FFFFFF, 0x12FFFFFF, 0x00FFFFFF),
+            intArrayOf(0x1CFFFFFF, 0x08FFFFFF, 0x00FFFFFF),
             floatArrayOf(0f, 0.45f, 1f),
             Shader.TileMode.CLAMP
         )
@@ -266,7 +339,7 @@ object IconRenderer {
             left + size * 0.94f,
             top + size * 0.94f,
             size * 0.50f,
-            intArrayOf(0x2AFFFFFF, 0x0CFFFFFF, 0x00FFFFFF),
+            intArrayOf(0x10FFFFFF, 0x05FFFFFF, 0x00FFFFFF),
             floatArrayOf(0f, 0.45f, 1f),
             Shader.TileMode.CLAMP
         )
@@ -274,7 +347,7 @@ object IconRenderer {
         c.drawRect(left, top, left + size, top + size, glowPaint)
 
         // Filo de luz en el borde, fuerte en las esquinas y casi nulo en medio
-        rimPaint.strokeWidth = size * 0.034f
+        rimPaint.strokeWidth = size * 0.026f
 
         rimPaint.shader = LinearGradient(
             left,
@@ -282,10 +355,10 @@ object IconRenderer {
             left + size,
             top + size,
             intArrayOf(
-                0xD9FFFFFF.toInt(),
+                0x70FFFFFF.toInt(),
                 0x00FFFFFF,
                 0x00FFFFFF,
-                0x8CFFFFFF.toInt()
+                0x48FFFFFF.toInt()
             ),
             floatArrayOf(0f, 0.30f, 0.68f, 1f),
             Shader.TileMode.CLAMP
@@ -380,6 +453,14 @@ object IconRenderer {
 
         val px = IntArray(s * s)
         source.getPixels(px, 0, s, 0, 0, s, s)
+
+        // Iconos con silueta propia: las esquinas se rellenan con el color
+        // del borde, no con el color dominante del icono
+        if (crop != null) {
+            fillOutside(px, s)
+            source.setPixels(px, 0, s, 0, 0, s, s)
+        }
+
         val back = backingColor(px)
 
         val composed = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
