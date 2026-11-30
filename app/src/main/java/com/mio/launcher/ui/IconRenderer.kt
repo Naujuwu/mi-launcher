@@ -4,8 +4,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
@@ -78,10 +82,240 @@ object IconRenderer {
         return if (avgLum > 150.0) 0xFF1C1C1E.toInt() else 0xFFF2F2F7.toInt()
     }
 
+    // ───────────── Máscara universal ─────────────
+
+    private class Box(
+        val l: Int,
+        val t: Int,
+        val r: Int,
+        val b: Int,
+        val solid: Float
+    )
+
+    /** Caja que ocupa la parte opaca del icono y cuánto la llena. */
+    private fun contentBox(px: IntArray, s: Int): Box? {
+        var l = s
+        var t = s
+        var r = -1
+        var b = -1
+        var n = 0
+
+        for (y in 0 until s) {
+            val row = y * s
+
+            for (x in 0 until s) {
+                if ((px[row + x] ushr 24) < 200) continue
+
+                n++
+
+                if (x < l) l = x
+                if (x > r) r = x
+                if (y < t) t = y
+                if (y > b) b = y
+            }
+        }
+
+        if (r < 0) return null
+
+        val area = (r - l + 1).toLong() * (b - t + 1)
+
+        return Box(l, t, r, b, n.toFloat() / area)
+    }
+
+    /** Color medio de una franja de píxeles a cierta profundidad del borde. */
+    private fun bandColor(
+        px: IntArray,
+        s: Int,
+        left: Float,
+        top: Float,
+        side: Float,
+        depth: Float
+    ): IntArray? {
+        var sr = 0L
+        var sg = 0L
+        var sb = 0L
+        var cnt = 0
+
+        val d = depth * side
+
+        for (edge in 0..3) {
+            for (i in 0 until 12) {
+                // Solo el tramo central de cada lado (sin esquinas)
+                val u = (0.3f + 0.4f * i / 11f) * side
+
+                val x: Float
+                val y: Float
+
+                when (edge) {
+                    0 -> { x = left + u; y = top + d }
+                    1 -> { x = left + u; y = top + side - 1f - d }
+                    2 -> { x = left + d; y = top + u }
+                    else -> { x = left + side - 1f - d; y = top + u }
+                }
+
+                val xi = x.toInt()
+                val yi = y.toInt()
+
+                if (xi !in 0 until s || yi !in 0 until s) continue
+
+                val c = px[yi * s + xi]
+
+                if ((c ushr 24) < 200) continue
+
+                sr += (c shr 16) and 0xFF
+                sg += (c shr 8) and 0xFF
+                sb += c and 0xFF
+                cnt++
+            }
+        }
+
+        if (cnt < 8) return null
+
+        return intArrayOf(
+            (sr / cnt).toInt(),
+            (sg / cnt).toInt(),
+            (sb / cnt).toInt()
+        )
+    }
+
+    /**
+     * Zona cuadrada del dibujo que debe llenar la forma, o null si el
+     * icono ya la llena. Los iconos que traen su propia silueta (tarjeta
+     * redondeada o círculo dentro de un lienzo mayor) se recortan a su
+     * contenido para que ocupen toda la máscara, sin deformarse.
+     */
+    private fun cropSquare(px: IntArray, s: Int): RectF? {
+        val box = contentBox(px, s) ?: return null
+
+        val bw = box.r - box.l + 1
+        val bh = box.b - box.t + 1
+
+        // Ya ocupa todo el lienzo
+        if (bw >= s * 0.97f && bh >= s * 0.97f) return null
+
+        // Solo un símbolo suelto sobre transparente: no se amplía
+        if (box.solid < 0.74f) return null
+
+        // Demasiado pequeño para ser un icono con silueta propia
+        if (maxOf(bw, bh) < s * 0.45f) return null
+
+        val side = maxOf(bw, bh).toFloat()
+        val cx = (box.l + box.r + 1) / 2f
+        val cy = (box.t + box.b + 1) / 2f
+
+        val left = cx - side / 2f
+        val top = cy - side / 2f
+
+        // ¿Hay un borde o aro de otro color pegado al contorno?
+        val outer = bandColor(px, s, left, top, side, 0.015f)
+        val inner = bandColor(px, s, left, top, side, 0.06f)
+
+        var trim = 0.03f
+
+        if (outer != null && inner != null) {
+            val dr = outer[0] - inner[0]
+            val dg = outer[1] - inner[1]
+            val db = outer[2] - inner[2]
+
+            if (Math.sqrt((dr * dr + dg * dg + db * db).toDouble()) > 45.0) {
+                trim = 0.065f
+            }
+        }
+
+        val k = side * (1f - trim * 2f)
+
+        return RectF(cx - k / 2f, cy - k / 2f, cx + k / 2f, cy + k / 2f)
+    }
+
+    // ───────────── Luz en las esquinas (iOS 26) ─────────────
+
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+
+    /**
+     * Brillo de cristal: resplandor suave en las esquinas superior
+     * izquierda e inferior derecha y un filo de luz en el borde.
+     * [path] ya está colocado en el lienzo; [left]/[top]/[size] son su caja.
+     */
+    fun cornerLight(
+        c: Canvas,
+        path: Path,
+        left: Float,
+        top: Float,
+        size: Float
+    ) {
+        c.save()
+        c.clipPath(path)
+
+        // Resplandor en las esquinas
+        glowPaint.shader = RadialGradient(
+            left + size * 0.08f,
+            top + size * 0.08f,
+            size * 0.62f,
+            intArrayOf(0x40FFFFFF, 0x12FFFFFF, 0x00FFFFFF),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+        )
+
+        c.drawRect(left, top, left + size, top + size, glowPaint)
+
+        glowPaint.shader = RadialGradient(
+            left + size * 0.94f,
+            top + size * 0.94f,
+            size * 0.50f,
+            intArrayOf(0x2AFFFFFF, 0x0CFFFFFF, 0x00FFFFFF),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+        )
+
+        c.drawRect(left, top, left + size, top + size, glowPaint)
+
+        // Filo de luz en el borde, fuerte en las esquinas y casi nulo en medio
+        rimPaint.strokeWidth = size * 0.034f
+
+        rimPaint.shader = LinearGradient(
+            left,
+            top,
+            left + size,
+            top + size,
+            intArrayOf(
+                0xD9FFFFFF.toInt(),
+                0x00FFFFFF,
+                0x00FFFFFF,
+                0x8CFFFFFF.toInt()
+            ),
+            floatArrayOf(0f, 0.30f, 0.68f, 1f),
+            Shader.TileMode.CLAMP
+        )
+
+        c.drawPath(path, rimPaint)
+
+        glowPaint.shader = null
+        rimPaint.shader = null
+
+        c.restore()
+    }
+
     fun roundedIcon(d: Drawable, iconPx: Int, squircle: Path): Bitmap {
         val s = iconPx
+
+        // La silueta se ajusta siempre al tamaño real del icono
+        val sq = Path(squircle)
+        val sb = RectF()
+        squircle.computeBounds(sb, true)
+
+        if (sb.width() > 0f && sb.height() > 0f) {
+            val m = Matrix()
+            m.setRectToRect(sb, RectF(0f, 0f, s.toFloat(), s.toFloat()), Matrix.ScaleToFit.FILL)
+            sq.transform(m)
+        }
+
         val raw = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
         val rc = Canvas(raw)
+
         if (d is AdaptiveIconDrawable) {
             // las capas miden 108dp y solo se ven los 72dp centrales: ampliar para llenar
             val pad = (s * 0.25f).toInt()
@@ -94,24 +328,78 @@ object IconRenderer {
                 it.draw(rc)
             }
         } else {
-            d.setBounds(0, 0, s, s)
+            // Se respeta la proporción del dibujo: nunca se estira
+            val iw = d.intrinsicWidth
+            val ih = d.intrinsicHeight
+
+            if (iw > 0 && ih > 0 && iw != ih) {
+                val k = minOf(s.toFloat() / iw, s.toFloat() / ih)
+                val w = iw * k
+                val h = ih * k
+                val l = (s - w) / 2f
+                val t = (s - h) / 2f
+
+                d.setBounds(
+                    l.toInt(),
+                    t.toInt(),
+                    (l + w).toInt(),
+                    (t + h).toInt()
+                )
+            } else {
+                d.setBounds(0, 0, s, s)
+            }
+
             d.draw(rc)
         }
 
+        val rawPx = IntArray(s * s)
+        raw.getPixels(rawPx, 0, s, 0, 0, s, s)
+
+        // Recorte uniforme: el contenido llena toda la forma
+        var source = raw
+        val crop = cropSquare(rawPx, s)
+
+        if (crop != null) {
+            val cropped = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+            val m = Matrix()
+
+            m.setRectToRect(
+                crop,
+                RectF(0f, 0f, s.toFloat(), s.toFloat()),
+                Matrix.ScaleToFit.FILL
+            )
+
+            Canvas(cropped).drawBitmap(
+                raw,
+                m,
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            )
+
+            source = cropped
+        }
+
         val px = IntArray(s * s)
-        raw.getPixels(px, 0, s, 0, 0, s, s)
+        source.getPixels(px, 0, s, 0, 0, s, s)
         val back = backingColor(px)
 
         val composed = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
         val cc = Canvas(composed)
         if (back != null) cc.drawColor(back)
-        cc.drawBitmap(raw, 0f, 0f, null)
+        cc.drawBitmap(source, 0f, 0f, null)
+
+        if (source !== raw) source.recycle()
         raw.recycle()
 
         val out = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         p.shader = BitmapShader(composed, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-        Canvas(out).drawPath(squircle, p)
+
+        val oc = Canvas(out)
+        oc.drawPath(sq, p)
+
+        // Luz en las esquinas, como en iOS 26
+        cornerLight(oc, sq, 0f, 0f, s.toFloat())
+
         composed.recycle()
         return out
     }
