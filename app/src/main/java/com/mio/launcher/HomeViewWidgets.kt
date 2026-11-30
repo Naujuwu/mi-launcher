@@ -65,16 +65,16 @@ private const val REQ_WIDGET_BIND = 7001
 private const val REQ_WIDGET_CONFIG = 7002
 
 // Tamaño de las esquinas de un widget: proporcional al icono, como en iOS
-private const val WIDGET_RADIUS = 0.50f
+private const val WIDGET_RADIUS = 0.58f
 
 // Forma de un widget: rectángulo con esquinas "squircle" de iOS (superelipse
-// n=5, la misma curva que los iconos). Sirve igual para 2x2, 4x2 y 4x4, y el
+// n=4: esquinas más redondas que las de los iconos, como los widgets de iOS 26). Sirve igual para 2x2, 4x2 y 4x4, y el
 // tamaño de las esquinas no cambia con las proporciones. Es convexa, así que
 // se puede usar para recortar la vista del widget
 private fun widgetShape(w: Float, h: Float, corner: Float): Path {
     val r = minOf(corner, w / 2f, h / 2f)
-    val e = 2.0 / 5.0
-    val steps = 20
+    val e = 2.0 / 4.0
+    val steps = 24
 
     // Centro de cada esquina y ángulo de inicio:
     // arriba-derecha, abajo-derecha, abajo-izquierda, arriba-izquierda
@@ -568,7 +568,7 @@ internal class WidgetLayer(
                 left,
                 bottom,
                 right,
-                bottom + home.dp(26f)
+                bottom + home.dp(34f)
             )
 
             if (item.label.isNotEmpty() && !covered) {
@@ -582,7 +582,7 @@ internal class WidgetLayer(
                 c.drawText(
                     home.fit(item.label, (right - left) - home.dp(6f)),
                     (left + right) / 2f,
-                    bottom + home.dp(17f),
+                    bottom + home.dp(25f),
                     home.labelPaint
                 )
 
