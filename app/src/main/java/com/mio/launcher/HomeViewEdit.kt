@@ -1568,8 +1568,9 @@ private fun HomeView.wsLoadInfos(app: WidgetApp): List<WInfo> {
                     label,
                     desc,
                     preview,
-                    cw.coerceIn(1, 4),
-                    ch.coerceIn(1, 4),
+                    // Tamaños como en iOS: 2x2, 4x2 y 4x4
+                    if (cw <= 2) 2 else 4,
+                    if (ch <= 2) 2 else 4,
                     info
                 )
             )
