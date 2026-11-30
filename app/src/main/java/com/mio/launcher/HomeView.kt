@@ -272,6 +272,12 @@ class HomeView(internal val act: Activity) : View(act) {
     internal var editJustEntered = false
     internal val editDoneRect = RectF()
 
+    // Píldora "Edit" y su menú contextual
+    internal val editPillRect = RectF()
+    internal val editMenuRect = RectF()
+    internal val editMenuRows = ArrayList<RectF>()
+    internal var editMenuOpen = false
+
     // Biblioteca de aplicaciones
 
     internal val lib = LibraryState(resources.displayMetrics.density)
@@ -420,6 +426,11 @@ class HomeView(internal val act: Activity) : View(act) {
     fun goBack() {
         when {
             menu.open -> closeAppMenu()
+
+            editMenuOpen -> {
+                editMenuOpen = false
+                invalidate()
+            }
 
             editMode -> {
                 editMode = false
@@ -666,6 +677,10 @@ class HomeView(internal val act: Activity) : View(act) {
         if (editMode) {
             drawEditBadges(canvas)
             drawEditDone(canvas)
+            drawEditPill(canvas)
+            drawEditMenu(canvas)
+        } else {
+            editMenuOpen = false
         }
 
         if (menu.open) {
@@ -696,6 +711,10 @@ class HomeView(internal val act: Activity) : View(act) {
             }
 
             return true
+        }
+
+        if (editMenuOpen && editMode) {
+            return handleEditMenuTouch(e)
         }
 
         if (menu.open) {
@@ -837,6 +856,13 @@ class HomeView(internal val act: Activity) : View(act) {
 
                     MODE_PRESS -> if (libOnPage()) {
                         libTap(e.x, e.y)
+
+                    } else if (
+                        editMode &&
+                        !editJustEntered &&
+                        editPillRect.contains(e.x, e.y)
+                    ) {
+                        openEditMenu()
 
                     } else if (
                         editMode &&
