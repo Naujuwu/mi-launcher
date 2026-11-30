@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.animation.DecelerateInterpolator
@@ -418,7 +419,8 @@ internal fun HomeView.handleEditMenuTouch(e: MotionEvent): Boolean {
                 }
             }
 
-            EM_ADD_WIDGET,
+            EM_ADD_WIDGET -> openWidgetSheet()
+
             EM_CUSTOMIZE,
             EM_PAGES -> {
                 Toast.makeText(
@@ -604,4 +606,225 @@ private fun HomeView.drawIconPages(
             )
         }
     }
+}
+
+
+// ───────────── Hoja "Search Widgets" (sube desde abajo) ─────────────
+
+private val wsDim = Paint().apply { color = 0xFF000000.toInt() }
+
+private val wsFill = Paint(Paint.ANTI_ALIAS_FLAG)
+
+private val wsGrabber = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFFBFBFC4.toInt()
+}
+
+private val wsPill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFFFBFBFB.toInt()
+}
+
+private val wsPillShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFF000000.toInt()
+}
+
+private val wsText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFF8E8E93.toInt()
+    typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+}
+
+internal fun HomeView.widgetSheetTop(): Float = height * 0.14f
+
+internal fun HomeView.widgetSheetH(): Float = height - widgetSheetTop()
+
+private fun HomeView.animateWidgetSheet(to: Float, onEnd: (() -> Unit)?) {
+    widgetSheetAnim?.cancel()
+
+    val a = ValueAnimator.ofFloat(widgetSheetY, to)
+
+    a.duration = if (to == 0f) 380L else 260L
+    a.interpolator = DecelerateInterpolator(1.9f)
+
+    a.addUpdateListener {
+        widgetSheetY = it.animatedValue as Float
+        invalidate()
+    }
+
+    if (onEnd != null) {
+        a.addListener(object : android.animation.AnimatorListenerAdapter() {
+            private var cancelled = false
+
+            override fun onAnimationCancel(animation: android.animation.Animator) {
+                cancelled = true
+            }
+
+            override fun onAnimationEnd(animation: android.animation.Animator) {
+                if (!cancelled) onEnd()
+            }
+        })
+    }
+
+    widgetSheetAnim = a
+    a.start()
+}
+
+internal fun HomeView.openWidgetSheet() {
+    if (widgetSheetOpen) return
+
+    widgetSheetOpen = true
+    widgetSheetClosing = false
+    widgetSheetY = widgetSheetH()
+
+    animateWidgetSheet(0f, null)
+}
+
+internal fun HomeView.closeWidgetSheet() {
+    if (!widgetSheetOpen || widgetSheetClosing) return
+
+    widgetSheetClosing = true
+
+    animateWidgetSheet(widgetSheetH()) {
+        widgetSheetOpen = false
+        widgetSheetClosing = false
+        invalidate()
+    }
+}
+
+internal fun HomeView.drawWidgetSheet(c: Canvas) {
+    val h = widgetSheetH()
+    val y = widgetSheetY
+
+    if (!widgetSheetOpen && y >= h - 1f) return
+
+    val open = (1f - y / h).coerceIn(0f, 1f)
+
+    // Oscurecido suave del inicio
+    wsDim.alpha = (0x40 * open).toInt()
+    c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), wsDim)
+
+    val top = widgetSheetTop() + y
+    val r = width * 0.085f
+
+    // Hoja: esquinas superiores muy redondeadas, llega hasta abajo
+    emBox.set(0f, top, width.toFloat(), height + r)
+
+    wsFill.shader = LinearGradient(
+        0f,
+        top,
+        0f,
+        top + dp(260f),
+        0xFFF8F8F9.toInt(),
+        0xFFF4F4F5.toInt(),
+        Shader.TileMode.CLAMP
+    )
+
+    c.drawRoundRect(emBox, r, r, wsFill)
+    wsFill.shader = null
+
+    // Tirador
+    val gw = dp(37f)
+    val gh = dp(5f)
+    val gy = top + dp(13f)
+
+    emRect.set(width / 2f - gw / 2f, gy - gh / 2f, width / 2f + gw / 2f, gy + gh / 2f)
+    c.drawRoundRect(emRect, gh / 2f, gh / 2f, wsGrabber)
+
+    // Barra de búsqueda
+    val pl = width * 0.065f
+    val pr = width - pl
+    val pt = top + dp(33f)
+    val ph = dp(44f)
+
+    // Sombra suave debajo de la píldora
+    for (i in 1..8) {
+        wsPillShadow.alpha = 7
+
+        emRect.set(
+            pl - i * dp(1.1f),
+            pt + i * dp(1.5f),
+            pr + i * dp(1.1f),
+            pt + ph + i * dp(1.5f)
+        )
+
+        c.drawRoundRect(emRect, ph / 2f + i * dp(1.1f), ph / 2f + i * dp(1.1f), wsPillShadow)
+    }
+
+    emRect.set(pl, pt, pr, pt + ph)
+    c.drawRoundRect(emRect, ph / 2f, ph / 2f, wsPill)
+
+    // Lupa + "Search Widgets", centrados en la píldora
+    wsText.textSize = dp(19f)
+
+    val label = "Search Widgets"
+    val iconW = dp(21f)
+    val gap = dp(11f)
+    val textW = wsText.measureText(label)
+
+    val startX = (pl + pr) / 2f - (iconW + gap + textW) / 2f
+    val cy = pt + ph / 2f
+
+    SfSymbols.draw(
+        c,
+        "magnifyingglass",
+        startX + iconW / 2f,
+        cy,
+        dp(21f),
+        0xFF8E8E93.toInt(),
+        255,
+        0.05f
+    )
+
+    val fm = wsText.fontMetrics
+
+    c.drawText(
+        label,
+        startX + iconW + gap,
+        cy - (fm.ascent + fm.descent) / 2f,
+        wsText
+    )
+}
+
+// Tocar fuera de la hoja o arrastrarla hacia abajo la cierra
+internal fun HomeView.handleWidgetSheetTouch(e: MotionEvent): Boolean {
+    val h = widgetSheetH()
+
+    when (e.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+            widgetSheetAnim?.cancel()
+
+            wsDownY = e.y
+            wsStartOffset = widgetSheetY
+            wsDragging = false
+        }
+
+        MotionEvent.ACTION_MOVE -> {
+            val dy = e.y - wsDownY
+
+            if (Math.abs(dy) > touchSlop) wsDragging = true
+
+            if (wsDragging && !widgetSheetClosing) {
+                widgetSheetY = (wsStartOffset + dy).coerceIn(0f, h)
+                invalidate()
+            }
+        }
+
+        MotionEvent.ACTION_UP -> {
+            if (widgetSheetClosing) return true
+
+            if (!wsDragging) {
+                if (wsDownY < widgetSheetTop() + widgetSheetY) {
+                    closeWidgetSheet()
+                }
+            } else if (widgetSheetY > h * 0.2f) {
+                closeWidgetSheet()
+            } else {
+                animateWidgetSheet(0f, null)
+            }
+        }
+
+        MotionEvent.ACTION_CANCEL -> {
+            if (!widgetSheetClosing) animateWidgetSheet(0f, null)
+        }
+    }
+
+    return true
 }
