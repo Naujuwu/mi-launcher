@@ -468,7 +468,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
     fun goBack() {
         when {
-            widgetSheetOpen -> closeWidgetSheet()
+            widgetSheetOpen -> widgetSheetBack()
 
             menu.open -> closeAppMenu()
 
