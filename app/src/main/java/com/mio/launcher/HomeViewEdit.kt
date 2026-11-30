@@ -620,8 +620,18 @@ private val wsGrabber = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 }
 
 private val wsPill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = 0xFFFBFBFB.toInt()
+    color = 0xFFFFFFFF.toInt()
 }
+
+// Borde "glass": línea fina con degradado (brillo arriba, sombra suave abajo)
+private val wsPillBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+}
+
+// Reflejo interior sutil en la parte alta de la píldora
+private val wsPillGloss = Paint(Paint.ANTI_ALIAS_FLAG)
+
+private val wsPillPath = Path()
 
 private val wsPillShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = 0xFF000000.toInt()
@@ -734,7 +744,14 @@ internal fun HomeView.drawWidgetSheet(c: Canvas) {
     val pt = top + dp(33f)
     val ph = dp(44f)
 
-    // Sombra suave debajo de la píldora
+    // Sombra suave debajo de la píldora (se recorta el interior para que
+    // no se transparente a través del cristal)
+    wsPillPath.reset()
+    wsPillPath.addRoundRect(pl, pt, pr, pt + ph, ph / 2f, ph / 2f, Path.Direction.CW)
+
+    c.save()
+    c.clipPath(wsPillPath, android.graphics.Region.Op.DIFFERENCE)
+
     for (i in 1..8) {
         wsPillShadow.alpha = 7
 
@@ -748,8 +765,45 @@ internal fun HomeView.drawWidgetSheet(c: Canvas) {
         c.drawRoundRect(emRect, ph / 2f + i * dp(1.1f), ph / 2f + i * dp(1.1f), wsPillShadow)
     }
 
+    c.restore()
+
+    // Cuerpo de cristal: blanco translúcido, algo más claro arriba
     emRect.set(pl, pt, pr, pt + ph)
+
+    wsPill.shader = LinearGradient(
+        0f, pt, 0f, pt + ph,
+        intArrayOf(0xB8FFFFFF.toInt(), 0x8CFFFFFF.toInt()),
+        null,
+        Shader.TileMode.CLAMP
+    )
     c.drawRoundRect(emRect, ph / 2f, ph / 2f, wsPill)
+    wsPill.shader = null
+
+    // Reflejo interior en la mitad superior
+    val inset = dp(1f)
+    emRect.set(pl + inset, pt + inset, pr - inset, pt + ph * 0.55f)
+
+    wsPillGloss.shader = LinearGradient(
+        0f, pt, 0f, pt + ph * 0.55f,
+        intArrayOf(0x66FFFFFF, 0x00FFFFFF),
+        null,
+        Shader.TileMode.CLAMP
+    )
+    c.drawRoundRect(emRect, ph / 2f, ph / 2f, wsPillGloss)
+    wsPillGloss.shader = null
+
+    // Borde glass: brillo blanco arriba -> hairline gris suave abajo
+    val bw = dp(1f)
+    wsPillBorder.strokeWidth = bw
+    wsPillBorder.shader = LinearGradient(
+        0f, pt, 0f, pt + ph,
+        intArrayOf(0xFFFFFFFF.toInt(), 0x55FFFFFF, 0x1F000000, 0x33000000),
+        floatArrayOf(0f, 0.35f, 0.8f, 1f),
+        Shader.TileMode.CLAMP
+    )
+    emRect.set(pl + bw / 2f, pt + bw / 2f, pr - bw / 2f, pt + ph - bw / 2f)
+    c.drawRoundRect(emRect, ph / 2f - bw / 2f, ph / 2f - bw / 2f, wsPillBorder)
+    wsPillBorder.shader = null
 
     // Lupa + "Search Widgets", centrados en la píldora
     wsText.textSize = dp(19f)
