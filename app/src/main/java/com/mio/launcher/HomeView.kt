@@ -293,6 +293,13 @@ class HomeView(internal val act: Activity) : View(act) {
     internal var wsDownY = 0f
     internal var wsStartOffset = 0f
     internal var wsDragging = false
+    internal var wsMode = 0 // 0 = sin decidir, 1 = scroll de la lista, 2 = arrastre de la hoja
+    internal var wsLastY = 0f
+    internal var wsScroll = 0f
+    internal var wsMaxScroll = 0f
+    internal var wsVelocity: android.view.VelocityTracker? = null
+    internal var wsFling: ValueAnimator? = null
+    internal var wsApps: List<AppItem> = emptyList()
     internal var editMenuAnim: ValueAnimator? = null
 
     // Biblioteca de aplicaciones
@@ -694,9 +701,30 @@ class HomeView(internal val act: Activity) : View(act) {
 
         if (editMode) {
             drawEditBadges(canvas)
-            drawEditDone(canvas)
-            drawEditPill(canvas)
-            drawEditMenu(canvas)
+
+            // Las píldoras "Edit" y "Done" se desvanecen mientras sube
+            // la hoja "Search Widgets" y vuelven al bajarla.
+            val pillsAlpha = editPillsAlpha()
+
+            if (pillsAlpha > 0f) {
+                val layer = if (pillsAlpha < 1f) {
+                    canvas.saveLayerAlpha(
+                        0f,
+                        0f,
+                        width.toFloat(),
+                        height.toFloat(),
+                        (pillsAlpha * 255).toInt()
+                    )
+                } else {
+                    -1
+                }
+
+                drawEditDone(canvas)
+                drawEditPill(canvas)
+                drawEditMenu(canvas)
+
+                if (layer >= 0) canvas.restoreToCount(layer)
+            }
         } else {
             editMenuOpen = false
             editMenuAnim?.cancel()
