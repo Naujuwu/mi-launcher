@@ -4,7 +4,11 @@ package com.mio.launcher
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.RenderEffect
+import android.graphics.RenderNode
+import android.os.Build
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
@@ -33,21 +37,74 @@ import kotlin.math.hypot
 
 // Botón "−" de las apps en el modo de edición (Frosted Glass)
 
-private fun badgeRadius(size: Float): Float = size * 0.19f
+private fun badgeRadius(size: Float): Float = size * 0.135f
 
 private fun badgeCx(left: Float, size: Float): Float = left + size * 0.04f
 
 private fun badgeCy(top: Float, size: Float): Float = top + size * 0.04f
 
+// Nodos reutilizables para el desenfoque de fondo de cada botón
+private val badgeNodes = ArrayList<RenderNode>()
+private var badgeNodeIdx = 0
+private val badgeBlurPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+private val badgeBlurPath = Path()
+private val badgeIconRect = RectF()
+
 private fun HomeView.drawEditBadge(
     c: Canvas,
     left: Float,
     top: Float,
-    size: Float
+    size: Float,
+    icon: Bitmap?
 ) {
     val r = badgeRadius(size)
     val cx = badgeCx(left, size)
     val cy = badgeCy(top, size)
+
+    // Desenfoque de fondo: el icono que queda bajo el botón se ve borroso
+    if (
+        icon != null &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        c.isHardwareAccelerated
+    ) {
+        val big = r + dp(8f)
+        val side = (big * 2f).toInt() + 1
+
+        val node = if (badgeNodeIdx < badgeNodes.size) {
+            badgeNodes[badgeNodeIdx]
+        } else {
+            RenderNode("badgeBlur").also { badgeNodes.add(it) }
+        }
+
+        badgeNodeIdx++
+
+        val ox = cx - big
+        val oy = cy - big
+
+        node.setPosition(0, 0, side, side)
+        node.setRenderEffect(
+            RenderEffect.createBlurEffect(
+                dp(4.5f),
+                dp(4.5f),
+                Shader.TileMode.CLAMP
+            )
+        )
+
+        val rc = node.beginRecording()
+        rc.translate(-ox, -oy)
+        badgeIconRect.set(left, top, left + size, top + size)
+        rc.drawBitmap(icon, null, badgeIconRect, badgeBlurPaint)
+        node.endRecording()
+
+        badgeBlurPath.reset()
+        badgeBlurPath.addCircle(big, big, r, Path.Direction.CW)
+
+        c.save()
+        c.translate(ox, oy)
+        c.clipPath(badgeBlurPath)
+        c.drawRenderNode(node)
+        c.restore()
+    }
 
     // Cristal translúcido con un ligero tono frío
     menu.badgeFill.shader = LinearGradient(
@@ -79,7 +136,7 @@ private fun HomeView.drawEditBadge(
         Shader.TileMode.CLAMP
     )
 
-    menu.badgeRim.strokeWidth = dp(1.7f)
+    menu.badgeRim.strokeWidth = dp(1.3f)
 
     c.drawCircle(cx, cy, r, menu.badgeFill)
     c.drawCircle(cx, cy, r, menu.badgeRim)
@@ -87,7 +144,7 @@ private fun HomeView.drawEditBadge(
     // Símbolo de eliminación
     val half = r * 0.46f
 
-    menu.badgeMinus.strokeWidth = dp(2.3f)
+    menu.badgeMinus.strokeWidth = dp(1.8f)
     menu.badgeMinus.color = 0xFFFFFFFF.toInt()
 
     c.drawLine(
@@ -100,6 +157,8 @@ private fun HomeView.drawEditBadge(
 }
 
 internal fun HomeView.drawEditBadges(c: Canvas) {
+    badgeNodeIdx = 0
+
     if (libOnPage()) return
 
     // Páginas visibles
@@ -123,7 +182,7 @@ internal fun HomeView.drawEditBadges(c: Canvas) {
             val top = gridTop + (i / cols) * cellH +
                 (cellH - iconSize - dp(18f)) / 2f
 
-            drawEditBadge(c, left, top, iconSize)
+            drawEditBadge(c, left, top, iconSize, apps[pkg]?.icon)
         }
     }
 
@@ -138,7 +197,7 @@ internal fun HomeView.drawEditBadges(c: Canvas) {
         val left = dockLeft + (i + 0.5f) * dockPitch - dockIcon / 2f
         val top = dockRect.centerY() - dockIcon / 2f
 
-        drawEditBadge(c, left, top, dockIcon)
+        drawEditBadge(c, left, top, dockIcon, apps[pkg]?.icon)
     }
 }
 
