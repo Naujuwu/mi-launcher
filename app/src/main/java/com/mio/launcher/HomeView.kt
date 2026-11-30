@@ -290,6 +290,26 @@ class HomeView(internal val act: Activity) : View(act) {
 
     // Barra de estado oculta mientras se edita el inicio
     internal var statusHidden = false
+
+    // La ventana siempre llega hasta el borde superior (también sobre la
+    // cámara), así el oscurecido de la hoja de widgets cubre toda la pantalla
+    // y el diseño no se mueve al ocultar la barra de estado
+    @Suppress("unused")
+    private val cutoutFix: Unit = run {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                val lp = act.window.attributes
+
+                lp.layoutInDisplayCutoutMode =
+                    android.view.WindowManager.LayoutParams
+                        .LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+
+                act.window.attributes = lp
+            } catch (e: Exception) {
+                // Se deja el modo por defecto
+            }
+        }
+    }
     internal var widgetSheetClosing = false
     internal var widgetSheetY = 1e9f
     internal var widgetSheetAnim: ValueAnimator? = null
@@ -700,9 +720,36 @@ class HomeView(internal val act: Activity) : View(act) {
 
         if (editMode) {
             drawEditBadges(canvas)
-            drawEditDone(canvas)
-            drawEditPill(canvas)
-            drawEditMenu(canvas)
+
+            // Las píldoras se desvanecen cuando sube la hoja de widgets
+            val sheetShown = widgetSheetOpen ||
+                widgetSheetY < widgetSheetH() - 1f
+
+            val barsAlpha = if (sheetShown) {
+                (widgetSheetY / widgetSheetH()).coerceIn(0f, 1f)
+            } else {
+                1f
+            }
+
+            if (barsAlpha > 0.02f) {
+                val layer = if (barsAlpha < 0.999f) {
+                    canvas.saveLayerAlpha(
+                        0f,
+                        0f,
+                        width.toFloat(),
+                        height.toFloat(),
+                        (255 * barsAlpha).toInt()
+                    )
+                } else {
+                    -1
+                }
+
+                drawEditDone(canvas)
+                drawEditPill(canvas)
+                drawEditMenu(canvas)
+
+                if (layer >= 0) canvas.restoreToCount(layer)
+            }
         } else {
             editMenuOpen = false
             editMenuAnim?.cancel()
