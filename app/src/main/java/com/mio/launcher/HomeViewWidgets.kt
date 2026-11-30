@@ -179,8 +179,44 @@ internal class HomeRoot(
 
     private var target: View? = null
 
+    internal val dragOverlay = object : FrameLayout(ctx) {
+        init {
+            clipChildren = false
+            clipToPadding = false
+            setWillNotDraw(false)
+        }
+
+        override fun dispatchDraw(canvas: Canvas) {
+            super.dispatchDraw(canvas)
+            w.layer.drawDraggedOverlay(canvas)
+        }
+    }
+
+    internal fun promoteDraggedView(item: WidgetItem) {
+        val view = item.view ?: return
+        if (view.parent === dragOverlay) return
+
+        (view.parent as? ViewGroup)?.removeView(view)
+        val lp = (view.layoutParams as? FrameLayout.LayoutParams)
+            ?: FrameLayout.LayoutParams(view.width, view.height)
+        dragOverlay.addView(view, lp)
+        dragOverlay.invalidate()
+    }
+
+    internal fun restoreDraggedView(item: WidgetItem) {
+        val view = item.view ?: return
+        if (view.parent === w.layer) return
+
+        (view.parent as? ViewGroup)?.removeView(view)
+        val lp = (view.layoutParams as? FrameLayout.LayoutParams)
+            ?: FrameLayout.LayoutParams(view.width, view.height)
+        w.layer.addView(view, lp)
+        w.layer.invalidate()
+        dragOverlay.invalidate()
+    }
+
     init {
-        // Primero la capa de widgets (detrás) y encima HomeView
+        // Orden normal: widgets detrás del inicio.
         addView(
             w.layer,
             FrameLayout.LayoutParams(
@@ -191,6 +227,16 @@ internal class HomeRoot(
 
         addView(
             w.home,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        // Capa superior reservada exclusivamente para el widget que se arrastra.
+        // Así no elevamos todos los widgets ni alteramos el resto del inicio.
+        addView(
+            dragOverlay,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -368,6 +414,7 @@ internal class WidgetLayer(
     }
 
     private fun endGesture() {
+        dragItem?.let { w.root.restoreDraggedView(it) }
         dragging = false
         dragDx = 0f
         dragDy = 0f
@@ -453,7 +500,7 @@ internal class WidgetLayer(
 
         if (!dragging && (abs(dx) > slop || abs(dy) > slop)) {
             dragging = true
-            item.view?.bringToFront()
+            w.root.promoteDraggedView(item)
         }
 
         if (dragging) {
@@ -486,6 +533,8 @@ internal class WidgetLayer(
         borderPaint.strokeWidth = home.dp(1f)
 
         for (item in w.items.values) {
+            // El widget arrastrado y sus adornos se dibujan en dragOverlay.
+            if (item === dragItem && dragging) continue
             if (item.view == null || !w.baseRect(item, dr)) continue
 
             val shift = w.pageShift(item)
@@ -537,6 +586,44 @@ internal class WidgetLayer(
 
             if (home.editMode) drawBadge(canvas, l, t)
         }
+    }
+
+    // Decoración del widget arrastrado. Se dibuja en la capa superior junto
+    // con su AppWidgetHostView, para que también el borde, etiqueta y botón −
+    // permanezcan por encima de iconos, Dock y demás elementos.
+    internal fun drawDraggedOverlay(c: Canvas) {
+        val item = dragItem ?: return
+        if (!dragging || !w.baseRect(item, dr)) return
+
+        val shift = w.pageShift(item)
+        val left = dr.left + shift + dragDx
+        val top = dr.top + dragDy
+        val right = dr.right + shift + dragDx
+        val bottom = dr.bottom + dragDy
+        val home = w.home
+
+        if (!item.fallback) {
+            val ww = right - left
+            val hh = bottom - top
+            val radius = home.iconSize * WIDGET_RADIUS
+            val path = widgetShape(ww, hh, radius)
+            borderPaint.strokeWidth = home.dp(1f)
+            c.save()
+            c.translate(left, top)
+            c.drawPath(path, borderPaint)
+            c.restore()
+        }
+
+        if (item.label.isNotEmpty()) {
+            c.drawText(
+                home.fit(item.label, (right - left) - home.dp(6f)),
+                (left + right) / 2f,
+                bottom + home.dp(17f),
+                home.labelPaint
+            )
+        }
+
+        if (home.editMode) drawBadge(c, left, top)
     }
 
     private fun drawBadge(c: Canvas, left: Float, top: Float) {
@@ -1098,7 +1185,7 @@ internal class HomeWidgets(
             }
         }
 
-        item.view?.let { layer.removeView(it) }
+        item.view?.let { (it.parent as? ViewGroup)?.removeView(it) }
         item.view = null
 
         items.remove(item.id)
@@ -1121,7 +1208,7 @@ internal class HomeWidgets(
     }
 
     private fun buildView(item: WidgetItem) {
-        item.view?.let { layer.removeView(it) }
+        item.view?.let { (it.parent as? ViewGroup)?.removeView(it) }
 
         val info = providerInfo(item.id)
 
@@ -1139,6 +1226,13 @@ internal class HomeWidgets(
         item.label = if (info != null) appLabel(info) else ""
 
         val view = real ?: fallbackView()
+
+        // Quita el inset que algunos hosts aplican alrededor del RemoteViews.
+        // El recorte squircle sigue controlando los bordes externos.
+        if (view is AppWidgetHostView) {
+            view.setPadding(0, 0, 0, 0)
+            view.clipToPadding = false
+        }
 
         val radius = home.iconSize * WIDGET_RADIUS
 
@@ -1320,6 +1414,12 @@ internal class HomeWidgets(
         return hypot(x - cx, y - cy) <= size * BADGE_R + home.dp(8f)
     }
 
+    // Llamado directamente por el animador de páginas para que las vistas
+    // reales de Android sigan el mismo fotograma que el contenido dibujado.
+    internal fun syncAnimationFrame() {
+        sync()
+    }
+
     // Se ejecuta antes de dibujar cada fotograma de HomeView: coloca los
     // widgets según la página y el desplazamiento de HomeView
     private fun sync() {
@@ -1340,6 +1440,7 @@ internal class HomeWidgets(
         }
 
         if (layer.alpha != shownAlpha) layer.alpha = shownAlpha
+        if (root.dragOverlay.alpha != shownAlpha) root.dragOverlay.alpha = shownAlpha
 
         if (home.editMode != lastEdit) {
             lastEdit = home.editMode
