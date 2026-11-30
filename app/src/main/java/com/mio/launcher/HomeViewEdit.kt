@@ -1,6 +1,7 @@
 
 package com.mio.launcher
 
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -10,6 +11,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
 import kotlin.math.hypot
 
@@ -225,6 +227,9 @@ internal fun HomeView.drawEditPill(c: Canvas) {
 
     editPillRect.set(left, top, left + w, top + h)
 
+    // Mientras el menú está abierto, la propia píldora se transforma en él
+    if (editMenuProgress > 0.001f) return
+
     c.drawRoundRect(editPillRect, h / 2f, h / 2f, menu.panelFill)
     c.drawRoundRect(editPillRect, h / 2f, h / 2f, menu.panelBorder)
 
@@ -239,14 +244,34 @@ internal fun HomeView.drawEditPill(c: Canvas) {
     )
 }
 
+private val emBox = RectF()
+
+private fun HomeView.animateEditMenu(to: Float) {
+    editMenuAnim?.cancel()
+
+    val a = ValueAnimator.ofFloat(editMenuProgress, to)
+
+    a.duration = if (to > 0f) 280L else 200L
+    a.interpolator = DecelerateInterpolator(1.7f)
+
+    a.addUpdateListener {
+        editMenuProgress = it.animatedValue as Float
+        invalidate()
+    }
+
+    editMenuAnim = a
+    a.start()
+}
+
 internal fun HomeView.openEditMenu() {
     val rowH = dp(43f)
     val padV = dp(9.5f)
     val panelW = kotlin.math.min(width * 0.62f, dp(280f))
     val panelH = rowH * emLabels.size + padV * 2f
 
+    // El menú nace en la propia píldora: misma esquina superior izquierda
     val left = editPillRect.left
-    val top = editPillRect.bottom + dp(10f)
+    val top = editPillRect.top
 
     editMenuRect.set(left, top, left + panelW, top + panelH)
 
@@ -258,42 +283,95 @@ internal fun HomeView.openEditMenu() {
         editMenuRows.add(RectF(left, y, left + panelW, y + rowH))
     }
 
+    // Mismo cristal que los menús de las apps
     emGlass.shader = LinearGradient(
         left,
         top,
         left + panelW,
         top + panelH,
-        0xF2DDF8E4.toInt(),
-        0xF2D4EDFF.toInt(),
+        0xF4EEF3FF.toInt(),
+        0xF2E3F3F2.toInt(),
         Shader.TileMode.CLAMP
     )
 
     editMenuOpen = true
 
     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-    invalidate()
+    animateEditMenu(1f)
+}
+
+internal fun HomeView.closeEditMenu() {
+    editMenuOpen = false
+    animateEditMenu(0f)
 }
 
 internal fun HomeView.drawEditMenu(c: Canvas) {
-    if (!editMenuOpen) return
+    val p = editMenuProgress
 
-    val rad = dp(28f)
+    if (p <= 0.001f) return
 
-    c.drawRoundRect(editMenuRect, rad, rad, emGlass)
-    c.drawRoundRect(editMenuRect, rad, rad, menu.panelBorder)
+    val pill = editPillRect
+
+    // La píldora crece hasta ser el menú
+    emBox.set(
+        pill.left,
+        pill.top,
+        pill.right + (editMenuRect.right - pill.right) * p,
+        pill.bottom + (editMenuRect.bottom - pill.bottom) * p
+    )
+
+    val rad = pill.height() / 2f + (dp(28f) - pill.height() / 2f) * p
+
+    c.drawRoundRect(emBox, rad, rad, menu.panelFill)
+
+    emGlass.alpha = (255 * kotlin.math.min(1f, p * 2.5f)).toInt()
+    c.drawRoundRect(emBox, rad, rad, emGlass)
+
+    c.drawRoundRect(emBox, rad, rad, menu.panelBorder)
 
     val fm = menu.text.fontMetrics
+
+    // El texto "Edit" se desvanece al empezar a crecer
+    val labelAlpha = 1f - p * 3f
+
+    if (labelAlpha > 0f) {
+        menu.text.alpha = (255 * labelAlpha).toInt()
+
+        c.drawText(
+            "Edit",
+            pill.centerX() - menu.text.measureText("Edit") / 2f,
+            pill.centerY() - (fm.ascent + fm.descent) / 2f,
+            menu.text
+        )
+
+        menu.text.alpha = 255
+    }
+
+    // Las filas aparecen cuando el menú ya va tomando forma
+    val rowsAlpha = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
+
+    if (rowsAlpha <= 0f) return
+
+    c.save()
+
+    emPath.reset()
+    emPath.addRoundRect(emBox, rad, rad, Path.Direction.CW)
+    c.clipPath(emPath)
+
+    c.saveLayerAlpha(emBox, (255 * rowsAlpha).toInt())
+
+    val s = dp(20f)
 
     for (i in emLabels.indices) {
         val row = editMenuRows[i]
         val cy = row.centerY()
-        val ix = row.left + dp(36f)
+        val ix = row.left + dp(34f)
 
         when (i) {
-            EM_ADD_WIDGET -> drawIconAddWidget(c, ix, cy, dp(26f))
-            EM_CUSTOMIZE -> drawIconCustomize(c, ix, cy, dp(26f))
-            EM_WALLPAPER -> drawIconWallpaper(c, ix, cy, dp(26f))
-            EM_PAGES -> drawIconPages(c, ix, cy, dp(26f))
+            EM_ADD_WIDGET -> drawIconAddWidget(c, ix, cy, s)
+            EM_CUSTOMIZE -> drawIconCustomize(c, ix, cy, s)
+            EM_WALLPAPER -> drawIconWallpaper(c, ix, cy, s)
+            EM_PAGES -> drawIconPages(c, ix, cy, s)
         }
 
         c.drawText(
@@ -303,6 +381,9 @@ internal fun HomeView.drawEditMenu(c: Canvas) {
             menu.text
         )
     }
+
+    c.restore()
+    c.restore()
 }
 
 // Toques con el menú de "Edit" abierto: tocar una fila la ejecuta,
@@ -317,8 +398,7 @@ internal fun HomeView.handleEditMenuTouch(e: MotionEvent): Boolean {
             }
         }
 
-        editMenuOpen = false
-        invalidate()
+        closeEditMenu()
 
         when (picked) {
             EM_WALLPAPER -> {
@@ -349,8 +429,7 @@ internal fun HomeView.handleEditMenuTouch(e: MotionEvent): Boolean {
             }
         }
     } else if (e.actionMasked == MotionEvent.ACTION_CANCEL) {
-        editMenuOpen = false
-        invalidate()
+        closeEditMenu()
     }
 
     return true
@@ -373,11 +452,11 @@ private fun HomeView.drawIconAddWidget(
 ) {
     val p = iconStroke(s)
 
-    val l = cx - s * 0.46f
-    val t = cy - s * 0.18f
-    val bx = cx + s * 0.30f
-    val by = cy - s * 0.30f
-    val br = s * 0.22f
+    val l = cx - s * 0.50f
+    val t = cy - s * 0.20f
+    val bx = cx + s * 0.31f
+    val by = cy - s * 0.31f
+    val br = s * 0.19f
 
     // El cuerpo se recorta alrededor de la insignia
     c.save()
@@ -386,13 +465,13 @@ private fun HomeView.drawIconAddWidget(
     emPath.addCircle(bx, by, br + s * 0.09f, Path.Direction.CW)
     c.clipOutPath(emPath)
 
-    emRect.set(l, t, l + s * 0.80f, t + s * 0.62f)
+    emRect.set(l, t, l + s * 0.86f, t + s * 0.68f)
     c.drawRoundRect(emRect, s * 0.15f, s * 0.15f, p)
 
     c.restore()
 
     // Cuadrito interior
-    emRect.set(l + s * 0.13f, t + s * 0.13f, l + s * 0.29f, t + s * 0.29f)
+    emRect.set(l + s * 0.14f, t + s * 0.14f, l + s * 0.30f, t + s * 0.30f)
     c.drawRoundRect(emRect, s * 0.04f, s * 0.04f, emFill)
 
     // Insignia
@@ -415,10 +494,10 @@ private fun HomeView.drawIconCustomize(
 ) {
     val p = iconStroke(s)
 
-    val l = cx - s * 0.20f
-    val t = cy - s * 0.46f
+    val l = cx - s * 0.12f
+    val t = cy - s * 0.50f
 
-    emRect.set(l, t, l + s * 0.56f, t + s * 0.92f)
+    emRect.set(l, t, l + s * 0.62f, t + s * 1.0f)
     c.drawRoundRect(emRect, s * 0.10f, s * 0.10f, p)
 
     // Cuadrícula de puntos
@@ -427,8 +506,8 @@ private fun HomeView.drawIconCustomize(
     for (r in 0..2) {
         for (k in 0..2) {
             c.drawCircle(
-                l + s * 0.16f + k * s * 0.12f,
-                t + s * 0.17f + r * s * 0.12f,
+                l + s * 0.19f + k * s * 0.12f,
+                t + s * 0.19f + r * s * 0.12f,
                 d,
                 emFill
             )
@@ -438,14 +517,14 @@ private fun HomeView.drawIconCustomize(
     // Brocha
     emStroke.strokeWidth = s * 0.15f
     c.drawLine(
-        cx - s * 0.05f,
-        cy + s * 0.10f,
+        cx - s * 0.04f,
+        cy + s * 0.14f,
         cx - s * 0.20f,
-        cy + s * 0.27f,
+        cy + s * 0.30f,
         emStroke
     )
 
-    c.drawCircle(cx - s * 0.30f, cy + s * 0.37f, s * 0.10f, emFill)
+    c.drawCircle(cx - s * 0.37f, cy + s * 0.40f, s * 0.10f, emFill)
 }
 
 // Flor de ocho pétalos
@@ -462,10 +541,10 @@ private fun HomeView.drawIconWallpaper(
         c.rotate(i * 45f, cx, cy)
 
         emRect.set(
-            cx - s * 0.10f,
-            cy - s * 0.46f,
-            cx + s * 0.10f,
-            cy - s * 0.04f
+            cx - s * 0.11f,
+            cy - s * 0.50f,
+            cx + s * 0.11f,
+            cy - s * 0.05f
         )
 
         c.drawOval(emRect, p)
@@ -484,11 +563,11 @@ private fun HomeView.drawIconPages(
 ) {
     val p = iconStroke(s)
 
-    val w = s * 0.50f
-    val h = s * 0.80f
+    val w = s * 0.56f
+    val h = s * 0.84f
 
-    val fl = cx - s * 0.36f
-    val ft = cy - s * 0.46f
+    val fl = cx - s * 0.50f
+    val ft = cy - s * 0.50f
 
     // Pantalla de atrás, recortada por la de delante
     c.save()
@@ -504,7 +583,7 @@ private fun HomeView.drawIconPages(
     emPath.addRoundRect(emRect, s * 0.12f, s * 0.12f, Path.Direction.CW)
     c.clipOutPath(emPath)
 
-    emRect.set(fl + s * 0.20f, ft + s * 0.14f, fl + s * 0.20f + w, ft + s * 0.14f + h)
+    emRect.set(fl + s * 0.44f, ft + s * 0.16f, fl + s * 0.44f + w, ft + s * 0.16f + h)
     c.drawRoundRect(emRect, s * 0.10f, s * 0.10f, p)
 
     c.restore()
@@ -518,8 +597,8 @@ private fun HomeView.drawIconPages(
     for (r in 0..2) {
         for (k in 0..2) {
             c.drawCircle(
-                fl + s * 0.13f + k * s * 0.12f,
-                ft + s * 0.15f + r * s * 0.12f,
+                fl + s * 0.16f + k * s * 0.12f,
+                ft + s * 0.18f + r * s * 0.12f,
                 d,
                 emFill
             )
