@@ -63,7 +63,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
     internal val iconPx = (resources.displayMetrics.widthPixels * 0.16f).toInt()
     internal val iconSize = iconPx.toFloat()
-    internal val dockIcon = iconSize * 0.98f
+    internal val dockIcon = iconSize * 1.06f
 
     internal val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
@@ -287,26 +287,15 @@ class HomeView(internal val act: Activity) : View(act) {
 
     // Hoja "Search Widgets" que sube desde abajo
     internal var widgetSheetOpen = false
+
+    // Barra de estado oculta mientras se edita el inicio
+    internal var statusHidden = false
     internal var widgetSheetClosing = false
     internal var widgetSheetY = 1e9f
     internal var widgetSheetAnim: ValueAnimator? = null
     internal var wsDownY = 0f
     internal var wsStartOffset = 0f
     internal var wsDragging = false
-    internal var wsMode = 0 // 0 = sin decidir, 1 = scroll de la lista, 2 = arrastre de la hoja
-    internal var wsLastY = 0f
-    internal var wsScroll = 0f
-    internal var wsMaxScroll = 0f
-    internal var wsVelocity: android.view.VelocityTracker? = null
-    internal var wsFling: ValueAnimator? = null
-    internal var wsApps: List<AppItem> = emptyList()
-    internal var wsShown: List<AppItem> = emptyList()
-
-    // Búsqueda dentro de la hoja "Search Widgets"
-    internal var wsSearchActive = false
-    internal var wsSearchP = 0f
-    internal var wsSearchAnim: ValueAnimator? = null
-    internal var wsSearchEdit: EditText? = null
     internal var editMenuAnim: ValueAnimator? = null
 
     // Biblioteca de aplicaciones
@@ -431,7 +420,8 @@ class HomeView(internal val act: Activity) : View(act) {
     // API pública
 
     fun setInsets(top: Int, bottom: Int) {
-        topInset = max(top.toFloat(), dp(24f))
+        // Con la barra de estado oculta no se toca el diseño: los iconos no se mueven
+        if (!statusHidden) topInset = max(top.toFloat(), dp(24f))
         bottomInset = bottom.toFloat()
         computeGeometry()
     }
@@ -458,8 +448,6 @@ class HomeView(internal val act: Activity) : View(act) {
 
     fun goBack() {
         when {
-            wsSearchActive -> endWidgetSearch(true)
-
             widgetSheetOpen -> closeWidgetSheet()
 
             menu.open -> closeAppMenu()
@@ -562,8 +550,8 @@ class HomeView(internal val act: Activity) : View(act) {
 
         if (w == 0f || h == 0f) return
 
-        val dockH = dockIcon + w * 0.092f
-        val dockSide = w * 0.04f
+        val dockH = dockIcon + dp(38f)
+        val dockSide = w * 0.026f
         val dockBottom = h - bottomInset - dp(4f)
 
         dockRect.set(
@@ -673,6 +661,8 @@ class HomeView(internal val act: Activity) : View(act) {
     internal var bgNode: RenderNode? = null
 
     override fun onDraw(canvas: Canvas) {
+        syncStatusBar()
+
         val folderOpen = openFolderId != null
         val blurBg = folderOpen
 
@@ -710,30 +700,9 @@ class HomeView(internal val act: Activity) : View(act) {
 
         if (editMode) {
             drawEditBadges(canvas)
-
-            // Las píldoras "Edit" y "Done" se desvanecen mientras sube
-            // la hoja "Search Widgets" y vuelven al bajarla.
-            val pillsAlpha = editPillsAlpha()
-
-            if (pillsAlpha > 0f) {
-                val layer = if (pillsAlpha < 1f) {
-                    canvas.saveLayerAlpha(
-                        0f,
-                        0f,
-                        width.toFloat(),
-                        height.toFloat(),
-                        (pillsAlpha * 255).toInt()
-                    )
-                } else {
-                    -1
-                }
-
-                drawEditDone(canvas)
-                drawEditPill(canvas)
-                drawEditMenu(canvas)
-
-                if (layer >= 0) canvas.restoreToCount(layer)
-            }
+            drawEditDone(canvas)
+            drawEditPill(canvas)
+            drawEditMenu(canvas)
         } else {
             editMenuOpen = false
             editMenuAnim?.cancel()
