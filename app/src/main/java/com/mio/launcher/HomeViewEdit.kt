@@ -11,6 +11,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.view.HapticFeedbackConstants
+import android.view.VelocityTracker
 import android.view.MotionEvent
 import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
@@ -633,6 +634,31 @@ private val wsPillGloss = Paint(Paint.ANTI_ALIAS_FLAG)
 
 private val wsPillPath = Path()
 
+// Lista de apps con widgets
+private val wsClipPath = Path()
+
+private val wsIconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+private val wsRowText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFF000000.toInt()
+    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+}
+
+private val wsSep = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    color = 0xFFD9D9DC.toInt()
+}
+
+// Opacidad de las píldoras Edit/Done: 1 con la hoja cerrada, 0 cuando sube
+internal fun HomeView.editPillsAlpha(): Float {
+    if (!widgetSheetOpen) return 1f
+
+    val h = widgetSheetH()
+    if (h <= 0f) return 1f
+
+    return ((widgetSheetY / h - 0.55f) / 0.45f).coerceIn(0f, 1f)
+}
+
 private val wsPillShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = 0xFF000000.toInt()
 }
@@ -684,6 +710,24 @@ internal fun HomeView.openWidgetSheet() {
     widgetSheetClosing = false
     widgetSheetY = widgetSheetH()
 
+    // Apps que ofrecen widgets, ordenadas por nombre
+    wsFling?.cancel()
+    wsScroll = 0f
+
+    wsApps = try {
+        val pkgs = android.appwidget.AppWidgetManager
+            .getInstance(act)
+            .installedProviders
+            .map { it.provider.packageName }
+            .toSet()
+
+        apps.values
+            .filter { it.pkg in pkgs }
+            .sortedBy { it.label.lowercase() }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
     animateWidgetSheet(0f, null)
 }
 
@@ -729,6 +773,9 @@ internal fun HomeView.drawWidgetSheet(c: Canvas) {
 
     c.drawRoundRect(emBox, r, r, wsFill)
     wsFill.shader = null
+
+    // Lista de apps con widgets (se desliza por debajo de la barra de búsqueda)
+    drawWidgetList(c, top, r)
 
     // Tirador
     val gw = dp(37f)
@@ -837,46 +884,194 @@ internal fun HomeView.drawWidgetSheet(c: Canvas) {
     )
 }
 
-// Tocar fuera de la hoja o arrastrarla hacia abajo la cierra
+// Lista de apps con widgets, con el estilo de la hoja de iOS
+private fun HomeView.drawWidgetList(c: Canvas, top: Float, r: Float) {
+    val w = width.toFloat()
+
+    val rowH = w * 0.179f
+    val headerH = dp(33f) + dp(44f) + dp(14f)
+    val listTop = top + headerH
+
+    val visibleH = height - (widgetSheetTop() + headerH)
+    wsMaxScroll = maxOf(0f, wsApps.size * rowH - visibleH + dp(28f))
+    wsScroll = wsScroll.coerceIn(0f, wsMaxScroll)
+
+    if (wsApps.isEmpty()) return
+
+    wsClipPath.reset()
+    wsClipPath.addRoundRect(0f, top, w, height + r, r, r, Path.Direction.CW)
+
+    c.save()
+    c.clipPath(wsClipPath)
+
+    val iconS = w * 0.118f
+    val iconL = w * 0.066f
+    val textX = w * 0.224f
+    val maxTextW = w - textX - dp(18f)
+
+    wsRowText.textSize = w * 0.04f
+    wsSep.strokeWidth = maxOf(1f, dp(0.5f))
+
+    val fm = wsRowText.fontMetrics
+    val last = wsApps.size - 1
+
+    for (i in wsApps.indices) {
+        val y0 = listTop + i * rowH - wsScroll
+
+        if (y0 + rowH < top || y0 > height) continue
+
+        val app = wsApps[i]
+        val cy = y0 + rowH / 2f
+
+        emRect.set(iconL, cy - iconS / 2f, iconL + iconS, cy + iconS / 2f)
+        c.drawBitmap(app.icon, null, emRect, wsIconPaint)
+
+        var label = app.label
+        val fit = wsRowText.breakText(label, true, maxTextW, null)
+
+        if (fit < label.length) {
+            label = label.substring(0, maxOf(0, fit - 1)).trimEnd() + "…"
+        }
+
+        c.drawText(
+            label,
+            textX,
+            cy - (fm.ascent + fm.descent) / 2f,
+            wsRowText
+        )
+
+        if (i < last) {
+            val sy = y0 + rowH
+            c.drawLine(textX, sy, w, sy, wsSep)
+        }
+    }
+
+    c.restore()
+}
+
+private fun HomeView.endWidgetListScroll() {
+    val vt = wsVelocity ?: return
+
+    vt.computeCurrentVelocity(1000)
+    val vy = vt.yVelocity
+
+    vt.recycle()
+    wsVelocity = null
+
+    if (Math.abs(vy) < dp(200f)) return
+
+    val start = wsScroll
+    val target = (start - vy * 0.35f).coerceIn(0f, wsMaxScroll)
+
+    if (target == start) return
+
+    val a = ValueAnimator.ofFloat(start, target)
+
+    a.duration = 450
+    a.interpolator = DecelerateInterpolator()
+
+    a.addUpdateListener {
+        wsScroll = it.animatedValue as Float
+        invalidate()
+    }
+
+    wsFling = a
+    a.start()
+}
+
+private fun HomeView.releaseWidgetTracker() {
+    wsVelocity?.recycle()
+    wsVelocity = null
+}
+
+// Tocar fuera de la hoja la cierra; arrastrar la lista la desliza;
+// arrastrar hacia abajo desde arriba del todo (o desde la barra) la cierra
 internal fun HomeView.handleWidgetSheetTouch(e: MotionEvent): Boolean {
     val h = widgetSheetH()
 
     when (e.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
             widgetSheetAnim?.cancel()
+            wsFling?.cancel()
+
+            releaseWidgetTracker()
+            wsVelocity = VelocityTracker.obtain().also { it.addMovement(e) }
 
             wsDownY = e.y
+            wsLastY = e.y
             wsStartOffset = widgetSheetY
             wsDragging = false
+            wsMode = 0
         }
 
         MotionEvent.ACTION_MOVE -> {
+            wsVelocity?.addMovement(e)
+
             val dy = e.y - wsDownY
 
-            if (Math.abs(dy) > touchSlop) wsDragging = true
+            if (wsMode == 0 && Math.abs(dy) > touchSlop) {
+                wsDragging = true
 
-            if (wsDragging && !widgetSheetClosing) {
-                widgetSheetY = (wsStartOffset + dy).coerceIn(0f, h)
-                invalidate()
+                val headerBottom =
+                    widgetSheetTop() + widgetSheetY + dp(33f) + dp(44f) + dp(14f)
+
+                wsMode =
+                    if (wsDownY < headerBottom || (dy > 0f && wsScroll <= 0f)) 2 else 1
+
+                wsLastY = e.y
+            }
+
+            when (wsMode) {
+                1 -> {
+                    val d = e.y - wsLastY
+                    wsLastY = e.y
+
+                    wsScroll = (wsScroll - d).coerceIn(0f, wsMaxScroll)
+                    invalidate()
+                }
+
+                2 -> if (!widgetSheetClosing) {
+                    widgetSheetY = (wsStartOffset + dy).coerceIn(0f, h)
+                    invalidate()
+                }
             }
         }
 
         MotionEvent.ACTION_UP -> {
-            if (widgetSheetClosing) return true
+            if (widgetSheetClosing) {
+                releaseWidgetTracker()
+                return true
+            }
 
-            if (!wsDragging) {
-                if (wsDownY < widgetSheetTop() + widgetSheetY) {
-                    closeWidgetSheet()
+            when {
+                !wsDragging -> {
+                    releaseWidgetTracker()
+
+                    if (wsDownY < widgetSheetTop() + widgetSheetY) {
+                        closeWidgetSheet()
+                    }
                 }
-            } else if (widgetSheetY > h * 0.2f) {
-                closeWidgetSheet()
-            } else {
-                animateWidgetSheet(0f, null)
+
+                wsMode == 1 -> endWidgetListScroll()
+
+                else -> {
+                    releaseWidgetTracker()
+
+                    if (widgetSheetY > h * 0.2f) {
+                        closeWidgetSheet()
+                    } else {
+                        animateWidgetSheet(0f, null)
+                    }
+                }
             }
         }
 
         MotionEvent.ACTION_CANCEL -> {
-            if (!widgetSheetClosing) animateWidgetSheet(0f, null)
+            releaseWidgetTracker()
+
+            if (!widgetSheetClosing && wsMode != 1) {
+                animateWidgetSheet(0f, null)
+            }
         }
     }
 
