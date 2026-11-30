@@ -219,6 +219,12 @@ class HomeView(internal val act: Activity) : View(act) {
     internal var folderPageOffset = 0f
     internal var folderPageAnimator: ValueAnimator? = null
 
+    // Animación de apertura/cierre de carpetas (de icono a panel)
+    internal var folderProgress = 1f
+    internal var folderAnim: ValueAnimator? = null
+    internal val folderSrc = RectF()
+    internal var folderClosing = false
+
     // Puntos de página
 
     internal var dotsMix = 0f
@@ -436,7 +442,7 @@ class HomeView(internal val act: Activity) : View(act) {
                 invalidate()
             }
 
-            openFolderId != null -> closeFolder()
+            openFolderId != null -> closeFolderAnimated()
 
             libOnPage() && lib.open != null -> libCloseGroup()
 
@@ -699,7 +705,7 @@ class HomeView(internal val act: Activity) : View(act) {
         if (store.isFolderSlot(slot)) {
             openFolder(slot)
         } else {
-            launch(slot)
+            launch(slot, homeIconRect(pressInDock, pressIndex))
         }
     }
 
@@ -717,6 +723,9 @@ class HomeView(internal val act: Activity) : View(act) {
         if (editMenuOpen && editMode) {
             return handleEditMenuTouch(e)
         }
+
+        // Mientras la carpeta se cierra no se atienden toques
+        if (folderClosing) return true
 
         if (menu.open) {
             return handleMenuTouch(e)
