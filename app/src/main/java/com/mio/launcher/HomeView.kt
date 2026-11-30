@@ -63,7 +63,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
     internal val iconPx = (resources.displayMetrics.widthPixels * 0.16f).toInt()
     internal val iconSize = iconPx.toFloat()
-    internal val dockIcon = iconSize * 1.06f
+    internal val dockIcon = iconSize * 0.98f
 
     internal val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
@@ -562,8 +562,8 @@ class HomeView(internal val act: Activity) : View(act) {
 
         if (w == 0f || h == 0f) return
 
-        val dockH = dockIcon + dp(38f)
-        val dockSide = w * 0.026f
+        val dockH = dockIcon + w * 0.092f
+        val dockSide = w * 0.04f
         val dockBottom = h - bottomInset - dp(4f)
 
         dockRect.set(
