@@ -10,13 +10,16 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.LightingColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
@@ -67,6 +70,13 @@ private const val REQ_WIDGET_CONFIG = 7002
 // Tamaño de las esquinas de un widget: proporcional al icono, como en iOS
 private const val WIDGET_RADIUS = 0.58f
 
+// Los widgets son un poco más grandes que el hueco de los iconos
+// (crecen desde el centro, las etiquetas no cambian de tamaño)
+private const val WIDGET_GROW = 1.06f
+
+// Borde de cristal: grosor en dp
+private const val WIDGET_RIM_DP = 1.7f
+
 // Forma de un widget: rectángulo con esquinas "squircle" de iOS (superelipse
 // n=4: esquinas más redondas que las de los iconos, como los widgets de iOS 26). Sirve igual para 2x2, 4x2 y 4x4, y el
 // tamaño de las esquinas no cambia con las proporciones. Es convexa, así que
@@ -109,6 +119,59 @@ private fun widgetShape(w: Float, h: Float, corner: Float): Path {
     path.close()
 
     return path
+}
+
+// Borde de cristal de iOS 26: línea brillante arriba que se apaga abajo,
+// dibujada encima del widget (foreground) y recortada por su misma forma
+private class WidgetRimDrawable(
+    private val corner: Float,
+    private val strokeW: Float
+) : Drawable() {
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = strokeW
+    }
+
+    private val path = Path()
+
+    override fun onBoundsChange(b: android.graphics.Rect) {
+        val inset = strokeW / 2f
+        val w = b.width() - strokeW
+        val h = b.height() - strokeW
+
+        path.reset()
+
+        if (w > 0f && h > 0f) {
+            path.addPath(widgetShape(w, h, corner - inset))
+            path.offset(b.left + inset, b.top + inset)
+        }
+
+        paint.shader = LinearGradient(
+            0f,
+            b.top.toFloat(),
+            0f,
+            b.bottom.toFloat(),
+            intArrayOf(0xB3FFFFFF.toInt(), 0x40FFFFFF, 0x1AFFFFFF),
+            floatArrayOf(0f, 0.55f, 1f),
+            Shader.TileMode.CLAMP
+        )
+    }
+
+    override fun draw(canvas: Canvas) {
+        if (!path.isEmpty) canvas.drawPath(path, paint)
+    }
+
+    override fun setAlpha(alpha: Int) {
+        paint.alpha = alpha
+    }
+
+    override fun setColorFilter(cf: ColorFilter?) {
+        paint.colorFilter = cf
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }
 
 // Botón "−" igual que el de las apps (proporciones de HomeViewEdit.kt)
@@ -1251,6 +1314,11 @@ internal class HomeWidgets(
 
         view.clipToOutline = true
 
+        view.foreground = WidgetRimDrawable(
+            radius,
+            home.dp(WIDGET_RIM_DP)
+        )
+
         item.view = view
 
         item.lastL = -1
@@ -1349,17 +1417,25 @@ internal class HomeWidgets(
         // Medidas de widgets de iOS: el 4x2 ocupa todo el ancho de la fila de
         // iconos, el hueco entre widgets es ~6 % de ese ancho y el 2x2 es un
         // cuadrado que cabe dos veces en el 4x2 con ese hueco en medio.
-        val fullW = 3f * home.cellW + home.iconSize
+        val baseFull = 3f * home.cellW + home.iconSize
+        val baseGap = baseFull * 0.062f
+        val baseSmall = (baseFull - baseGap) / 2f
+
+        // Mismas medidas, un poco más grandes, centradas sobre el hueco
+        val fullW = baseFull * WIDGET_GROW
         val gap = fullW * 0.062f
         val small = (fullW - gap) / 2f
 
-        // Cada columna de la cuadrícula avanza media unidad de widget
-        val left = home.gridLeft + padX + item.col * (small + gap) / 2f
-        val top = home.gridTop + item.row * home.cellH + padY
-
-        val width = if (item.cw >= 4) fullW else small
         val units = item.ch / 2f
         val height = units * small + (units - 1f) * gap
+        val baseHeight = units * baseSmall + (units - 1f) * baseGap
+
+        val left = home.gridLeft + padX - (fullW - baseFull) / 2f +
+            item.col * (small + gap) / 2f
+        val top = home.gridTop + item.row * home.cellH + padY -
+            (height - baseHeight) / 2f
+
+        val width = if (item.cw >= 4) fullW else small
 
         out.set(left, top, left + width, top + height)
 
