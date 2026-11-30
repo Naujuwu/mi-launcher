@@ -140,7 +140,7 @@ internal fun HomeView.handleFolderTouch(e: MotionEvent): Boolean {
             }
 
             if (!folderPanel.contains(e.x, e.y)) {
-                closeFolder()
+                closeFolderAnimated()
                 return true
             }
 
@@ -150,7 +150,7 @@ internal fun HomeView.handleFolderTouch(e: MotionEvent): Boolean {
                 val pkg = folder.apps.getOrNull(index)
 
                 if (pkg != null) {
-                    launch(pkg)
+                    launch(pkg, folderAppRect(index))
                     closeFolder()
                 }
             }
