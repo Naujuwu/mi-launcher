@@ -42,6 +42,12 @@ internal const val EDIT_HOLD_MS = 1600L
 // Espacio vacío: entra al modo de edición casi de inmediato, como en iOS
 internal const val EDIT_EMPTY_MS = 600L
 
+// Biblioteca: tiempo (desde que tocas) para empezar a arrastrar una app
+internal const val LIB_DRAG_MS = 650L
+
+// Arrastrando: tiempo sobre otra app para crear/unir una carpeta
+internal const val FOLDER_DWELL_MS = 250L
+
 class HomeView(internal val act: Activity) : View(act) {
     internal val cols = 4
     internal val rows = 6
@@ -739,7 +745,11 @@ class HomeView(internal val act: Activity) : View(act) {
                 ui.removeCallbacks(editHold)
                 ui.postDelayed(
                     editHold,
-                    if (emptySpot) EDIT_EMPTY_MS else EDIT_HOLD_MS
+                    when {
+                        onLib -> LIB_DRAG_MS
+                        emptySpot -> EDIT_EMPTY_MS
+                        else -> EDIT_HOLD_MS
+                    }
                 )
 
                 return true
