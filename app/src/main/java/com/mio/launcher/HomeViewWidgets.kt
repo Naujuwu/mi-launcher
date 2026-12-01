@@ -558,6 +558,16 @@ internal class WidgetLayer(
     internal var dragDx = 0f
     internal var dragDy = 0f
 
+    // En modo edición, un toque o un deslizamiento casual sobre el widget
+    // no debe iniciar el arrastre. Se arma solo después de mantener el dedo
+    // quieto durante el tiempo de pulsación larga.
+    private var editDragArmed = false
+    private val editDragArm = Runnable {
+        if (w.home.editMode && dragItem != null && !resizing) {
+            editDragArmed = true
+        }
+    }
+
     private val longPress = Runnable { onLongPress() }
 
     private val dr = RectF()
@@ -709,8 +719,17 @@ internal class WidgetLayer(
         dragging = false
         dragDx = 0f
         dragDy = 0f
+        editDragArmed = false
 
         removeCallbacks(longPress)
+        removeCallbacks(editDragArm)
+
+        if (home.editMode && dragItem != null) {
+            postDelayed(
+                editDragArm,
+                ViewConfiguration.getLongPressTimeout().toLong()
+            )
+        }
 
         if (!home.editMode) {
             postDelayed(
@@ -722,6 +741,8 @@ internal class WidgetLayer(
 
     private fun endGesture() {
         removeCallbacks(edgeRun)
+        removeCallbacks(editDragArm)
+        editDragArmed = false
         edgeDirW = 0
 
         downItem?.let {
@@ -847,6 +868,16 @@ internal class WidgetLayer(
 
         val dx = ev.x - downX
         val dy = ev.y - downY
+
+        // No convertir un simple paso del dedo por el widget en un arrastre.
+        // Si el dedo se mueve antes de completar la pulsación larga, se cancela
+        // el armado y los botones "−" permanecen anclados en su sitio.
+        if (!editDragArmed) {
+            if (abs(dx) > slop || abs(dy) > slop) {
+                removeCallbacks(editDragArm)
+            }
+            return
+        }
 
         if (!dragging && (abs(dx) > slop || abs(dy) > slop)) {
             dragging = true
