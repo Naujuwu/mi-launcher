@@ -922,6 +922,28 @@ internal class WidgetLayer(
                 bottom + home.dp(26f)
             )
 
+            val lead = if (item.stackLeader >= 0) {
+                w.items[item.stackLeader] ?: item
+            } else {
+                item
+            }
+            val overlayScale = if (isDragged) 1f else lead.pop
+            val overlayPivotX = (left + right) / 2f
+            val overlayPivotY = (top + bottom) / 2f
+
+            // Android escala el AppWidgetHostView desde su centro. La capa
+            // superior debe aplicar exactamente la misma transformación para
+            // que el botón "−", el tirador y la etiqueta no se desplacen.
+            c.save()
+            if (overlayScale != 1f) {
+                c.scale(
+                    overlayScale,
+                    overlayScale,
+                    overlayPivotX,
+                    overlayPivotY
+                )
+            }
+
             val labelText = if (w.menuLeader === item) "" else w.activeOf(item).label
 
             if (labelText.isNotEmpty() && !covered) {
@@ -968,6 +990,8 @@ internal class WidgetLayer(
                     c.drawPath(pp, previewRim)
                 }
             }
+
+            c.restore()
         }
     }
 
@@ -2884,10 +2908,26 @@ internal class HomeWidgets(
 
         val size = home.iconSize
 
-        val cx = tmp.left + pageShift(item) + size * BADGE_OFF
-        val cy = tmp.top + size * BADGE_OFF
+        val left = tmp.left + pageShift(item)
+        val top = tmp.top
+        val right = tmp.right + pageShift(item)
+        val bottom = tmp.bottom
 
-        return hypot(x - cx, y - cy) <= size * BADGE_R + home.dp(8f)
+        val lead = if (item.stackLeader >= 0) {
+            items[item.stackLeader] ?: item
+        } else {
+            item
+        }
+        val scale = if (item === layer.dragItem && layer.dragging) 1f else lead.pop
+        val pivotX = (left + right) / 2f
+        val pivotY = (top + bottom) / 2f
+
+        val rawCx = left + size * BADGE_OFF
+        val rawCy = top + size * BADGE_OFF
+        val cx = pivotX + (rawCx - pivotX) * scale
+        val cy = pivotY + (rawCy - pivotY) * scale
+
+        return hypot(x - cx, y - cy) <= size * BADGE_R * scale + home.dp(8f)
     }
 
     // Llamado directamente por el animador de páginas para que las vistas

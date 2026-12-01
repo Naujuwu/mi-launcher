@@ -247,10 +247,16 @@ private val emPath = Path()
 // y lo más alto que sobresale de la primera fila (botón "−" y burbujas),
 // así no chocan con los iconos
 internal fun HomeView.editPillTop(): Float {
+    if (!editControlsTop.isNaN()) return editControlsTop
+
     val iconTop = gridTop + (cellH - iconSize - dp(18f)) / 2f
     val clear = iconTop - dp(16f)
+    val top = Math.max(dp(6f), clear / 2f - dp(16f))
 
-    return Math.max(dp(6f), clear / 2f - dp(16f))
+    // Se calcula una sola vez al entrar en edición. Edit y Done comparten
+    // esta coordenada fija hasta que se abandona el modo de edición.
+    editControlsTop = top
+    return top
 }
 
 // La barra de estado se oculta mientras se edita y vuelve al salir

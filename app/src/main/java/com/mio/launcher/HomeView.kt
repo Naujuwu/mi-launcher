@@ -277,6 +277,9 @@ class HomeView(internal val act: Activity) : View(act) {
     // Evita que al soltar el dedo justo tras entrar a edición se toque un "−"
     internal var editJustEntered = false
     internal val editDoneRect = RectF()
+    // Altura congelada durante toda la sesión de edición para que las
+    // píldoras Edit/Done no salten si cambia la geometría de la cuadrícula.
+    internal var editControlsTop = Float.NaN
 
     // Píldora "Edit" y su menú contextual
     internal val editPillRect = RectF()
@@ -754,6 +757,7 @@ class HomeView(internal val act: Activity) : View(act) {
             editMenuOpen = false
             editMenuAnim?.cancel()
             editMenuProgress = 0f
+            editControlsTop = Float.NaN
         }
 
         if (menu.open) {
