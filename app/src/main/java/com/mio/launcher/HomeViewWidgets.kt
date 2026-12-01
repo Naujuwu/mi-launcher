@@ -558,17 +558,21 @@ internal class WidgetLayer(
     internal var dragDx = 0f
     internal var dragDy = 0f
 
-    // En modo edición, un toque o un deslizamiento casual sobre el widget
-    // no debe iniciar el arrastre. Se arma solo después de mantener el dedo
-    // quieto durante el tiempo de pulsación larga.
-    private var editDragArmed = false
-    private val editDragArm = Runnable {
-        if (w.home.editMode && dragItem != null && !resizing) {
-            editDragArmed = true
+    private val longPress = Runnable { onLongPress() }
+
+    // En modo de edición, un widget solo empieza a moverse después
+    // de mantener el dedo quieto. Un deslizamiento normal no lo arrastra.
+    private val editDragLongPress = Runnable {
+        if (
+            w.home.editMode &&
+            downItem != null &&
+            !resizing &&
+            !dragging
+        ) {
+            longFired = true
+            w.home.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         }
     }
-
-    private val longPress = Runnable { onLongPress() }
 
     private val dr = RectF()
 
@@ -603,6 +607,7 @@ internal class WidgetLayer(
             MotionEvent.ACTION_UP,
             MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(longPress)
+                removeCallbacks(editDragLongPress)
                 return longFired
             }
         }
@@ -634,7 +639,18 @@ internal class WidgetLayer(
                     resizeMove(ev)
                 } else if (menuGesture) {
                     menuMove(ev)
-                } else if (home.editMode || longFired) {
+                } else if (home.editMode) {
+                    val dx = ev.x - downX
+                    val dy = ev.y - downY
+
+                    if (longFired) {
+                        editMove(ev)
+                    } else if (abs(dx) > slop || abs(dy) > slop) {
+                        // El dedo se deslizó antes de mantener pulsado:
+                        // cancelar el arrastre para no mover el widget.
+                        removeCallbacks(editDragLongPress)
+                    }
+                } else if (longFired) {
                     editMove(ev)
                 } else {
                     trackMove(ev)
@@ -645,6 +661,7 @@ internal class WidgetLayer(
 
             MotionEvent.ACTION_UP -> {
                 removeCallbacks(longPress)
+                removeCallbacks(editDragLongPress)
 
                 if (toHome) {
                     home.onTouchEvent(ev)
@@ -663,6 +680,7 @@ internal class WidgetLayer(
 
             MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(longPress)
+                removeCallbacks(editDragLongPress)
 
                 if (toHome) {
                     home.onTouchEvent(ev)
@@ -719,30 +737,24 @@ internal class WidgetLayer(
         dragging = false
         dragDx = 0f
         dragDy = 0f
-        editDragArmed = false
 
         removeCallbacks(longPress)
-        removeCallbacks(editDragArm)
 
-        if (home.editMode && dragItem != null) {
-            postDelayed(
-                editDragArm,
-                ViewConfiguration.getLongPressTimeout().toLong()
-            )
-        }
+        val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
 
-        if (!home.editMode) {
-            postDelayed(
-                longPress,
-                ViewConfiguration.getLongPressTimeout().toLong()
-            )
+        if (home.editMode) {
+            if (di != null && !resizing) {
+                postDelayed(editDragLongPress, longPressTimeout)
+            }
+        } else {
+            postDelayed(longPress, longPressTimeout)
         }
     }
 
     private fun endGesture() {
         removeCallbacks(edgeRun)
-        removeCallbacks(editDragArm)
-        editDragArmed = false
+        removeCallbacks(longPress)
+        removeCallbacks(editDragLongPress)
         edgeDirW = 0
 
         downItem?.let {
@@ -864,20 +876,13 @@ internal class WidgetLayer(
     // ── Modo de edición ──
 
     private fun editMove(ev: MotionEvent) {
+        // Nunca iniciar un arrastre en modo de edición por un simple swipe.
+        if (!longFired) return
+
         val item = dragItem ?: return
 
         val dx = ev.x - downX
         val dy = ev.y - downY
-
-        // No convertir un simple paso del dedo por el widget en un arrastre.
-        // Si el dedo se mueve antes de completar la pulsación larga, se cancela
-        // el armado y los botones "−" permanecen anclados en su sitio.
-        if (!editDragArmed) {
-            if (abs(dx) > slop || abs(dy) > slop) {
-                removeCallbacks(editDragArm)
-            }
-            return
-        }
 
         if (!dragging && (abs(dx) > slop || abs(dy) > slop)) {
             dragging = true
@@ -953,28 +958,6 @@ internal class WidgetLayer(
                 bottom + home.dp(26f)
             )
 
-            val lead = if (item.stackLeader >= 0) {
-                w.items[item.stackLeader] ?: item
-            } else {
-                item
-            }
-            val overlayScale = if (isDragged) 1f else lead.pop
-            val overlayPivotX = (left + right) / 2f
-            val overlayPivotY = (top + bottom) / 2f
-
-            // Android escala el AppWidgetHostView desde su centro. La capa
-            // superior debe aplicar exactamente la misma transformación para
-            // que el botón "−", el tirador y la etiqueta no se desplacen.
-            c.save()
-            if (overlayScale != 1f) {
-                c.scale(
-                    overlayScale,
-                    overlayScale,
-                    overlayPivotX,
-                    overlayPivotY
-                )
-            }
-
             val labelText = if (w.menuLeader === item) "" else w.activeOf(item).label
 
             if (labelText.isNotEmpty() && !covered) {
@@ -1021,8 +1004,6 @@ internal class WidgetLayer(
                     c.drawPath(pp, previewRim)
                 }
             }
-
-            c.restore()
         }
     }
 
@@ -2939,26 +2920,10 @@ internal class HomeWidgets(
 
         val size = home.iconSize
 
-        val left = tmp.left + pageShift(item)
-        val top = tmp.top
-        val right = tmp.right + pageShift(item)
-        val bottom = tmp.bottom
+        val cx = tmp.left + pageShift(item) + size * BADGE_OFF
+        val cy = tmp.top + size * BADGE_OFF
 
-        val lead = if (item.stackLeader >= 0) {
-            items[item.stackLeader] ?: item
-        } else {
-            item
-        }
-        val scale = if (item === layer.dragItem && layer.dragging) 1f else lead.pop
-        val pivotX = (left + right) / 2f
-        val pivotY = (top + bottom) / 2f
-
-        val rawCx = left + size * BADGE_OFF
-        val rawCy = top + size * BADGE_OFF
-        val cx = pivotX + (rawCx - pivotX) * scale
-        val cy = pivotY + (rawCy - pivotY) * scale
-
-        return hypot(x - cx, y - cy) <= size * BADGE_R * scale + home.dp(8f)
+        return hypot(x - cx, y - cy) <= size * BADGE_R + home.dp(8f)
     }
 
     // Llamado directamente por el animador de páginas para que las vistas
