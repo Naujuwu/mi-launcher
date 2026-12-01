@@ -262,6 +262,9 @@ internal class WidgetItem(
 
     // Última geometría aplicada a la vista
     var lastL = -1
+
+    // Desplazamiento vertical dentro de la pila (para recortar al hueco)
+    var stackOffY = 0f
     var lastT = -1
     var lastW = -1
     var lastH = -1
@@ -2740,9 +2743,34 @@ internal class HomeWidgets(
             override fun getOutline(v: View, outline: Outline) {
                 if (v.width <= 0 || v.height <= 0) return
 
-                outline.setConvexPath(
-                    widgetShape(v.width.toFloat(), v.height.toFloat(), radius)
-                )
+                val own = widgetShape(v.width.toFloat(), v.height.toFloat(), radius)
+                val off = item.stackOffY
+
+                if (off == 0f) {
+                    outline.setConvexPath(own)
+                    return
+                }
+
+                // En una pila el widget solo existe dentro del hueco de la
+                // pila: se recorta con la misma forma redondeada del hueco
+                val cell = widgetShape(v.width.toFloat(), v.height.toFloat(), radius)
+                cell.offset(0f, -off)
+
+                val res = android.graphics.Path()
+
+                try {
+                    if (res.op(own, cell, android.graphics.Path.Op.INTERSECT) && !res.isEmpty) {
+                        if (android.os.Build.VERSION.SDK_INT >= 30) {
+                            outline.setPath(res)
+                        } else {
+                            outline.setConvexPath(res)
+                        }
+                    } else {
+                        outline.setEmpty()
+                    }
+                } catch (e: Throwable) {
+                    outline.setConvexPath(own)
+                }
             }
         }
 
@@ -3109,6 +3137,11 @@ internal class HomeWidgets(
             if (inStack) {
                 val rel = lead.stack.indexOf(item.id) - lead.active
                 stackY = rel * (hPx + home.dp(STACK_GAP_DP)) + lead.scroll
+            }
+
+            if (item.stackOffY != stackY) {
+                item.stackOffY = stackY
+                v.invalidateOutline()
             }
 
             val hiddenInStack = inStack && abs(stackY) >= hPx
