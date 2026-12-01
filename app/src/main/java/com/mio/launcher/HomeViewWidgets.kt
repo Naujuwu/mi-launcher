@@ -442,6 +442,45 @@ internal class WidgetLayer(
     }
 
     private val previewRect = RectF()
+
+    // Arrastrar un widget hasta el borde cambia de página, como con los iconos
+    private var edgeDirW = 0
+
+    private val edgeRun = Runnable {
+        val home = w.home
+
+        if (dragging) {
+            if (edgeDirW > 0) {
+                if (home.currentPage == home.store.pages.size - 1) {
+                    home.store.pages.add(arrayOfNulls(home.perPage))
+                }
+
+                home.animateToPage(home.currentPage + 1)
+            } else if (edgeDirW < 0 && home.currentPage > 0) {
+                home.animateToPage(home.currentPage - 1)
+            }
+        }
+
+        edgeDirW = 0
+    }
+
+    private fun checkEdge(x: Float) {
+        val home = w.home
+
+        val dir = when {
+            x < home.dp(30f) -> -1
+            x > home.width - home.dp(30f) -> 1
+            else -> 0
+        }
+
+        if (dir != edgeDirW) {
+            removeCallbacks(edgeRun)
+
+            edgeDirW = dir
+
+            if (dir != 0) postDelayed(edgeRun, 600L)
+        }
+    }
     private val arcRect = RectF()
 
     // En modo de edición, las pilas tienen una placa de cristal azul detrás
@@ -675,6 +714,9 @@ internal class WidgetLayer(
     }
 
     private fun endGesture() {
+        removeCallbacks(edgeRun)
+        edgeDirW = 0
+
         downItem?.let {
             if (it.touching) {
                 it.touching = false
@@ -807,6 +849,8 @@ internal class WidgetLayer(
         if (dragging) {
             dragDx = dx
             dragDy = dy
+
+            checkEdge(ev.x)
             // El widget real se mueve como hijo de dragOverlay; la etiqueta
             // y el botón "−" se dibujan en dispatchDraw de esa misma capa.
             // Hay que invalidar ambas capas en cada fotograma.
@@ -1758,38 +1802,94 @@ internal class HomeWidgets(
             .roundToInt()
             .coerceIn(0, home.rows - item.ch)
 
-        return moveWidget(item, col, row)
+        // Se suelta en la página que se está viendo (puede ser otra distinta
+        // de la de origen si se arrastró hasta el borde)
+        return moveWidget(item, col, row, home.currentPage)
     }
 
-    private fun moveWidget(item: WidgetItem, col: Int, row: Int): Boolean {
+    // Coloca el widget en (col, fila) de la página indicada. Los otros
+    // widgets no se pueden pisar, pero los iconos se apartan: pasan al
+    // primer hueco libre (en esa página, en las siguientes o en una nueva)
+    private fun moveWidget(
+        item: WidgetItem,
+        col: Int,
+        row: Int,
+        page: Int
+    ): Boolean {
         val store = home.store
-        val cells = store.pages.getOrNull(item.page) ?: return false
-        val slot = store.widgetSlot(item.id)
+        val pages = store.pages
+        val target = pages.getOrNull(page) ?: return false
         val cols = home.cols
 
-        // Las casillas nuevas deben estar libres o ser del propio widget
-        for (r in 0 until item.ch) {
-            for (c in 0 until item.cw) {
-                val s = cells[(row + r) * cols + col + c]
+        if (col < 0 || row < 0) return false
+        if (col + item.cw > cols || row + item.ch > home.rows) return false
 
-                if (s != null && s != slot) return false
-            }
-        }
+        val slot = store.widgetSlot(item.id)
 
-        for (i in cells.indices) {
-            if (cells[i] == slot) cells[i] = null
-        }
+        val displaced = ArrayList<String>()
 
         for (r in 0 until item.ch) {
             for (c in 0 until item.cw) {
-                cells[(row + r) * cols + col + c] = slot
+                val s = target[(row + r) * cols + col + c]
+
+                if (s == null || s == slot) continue
+
+                if (store.isWidgetSlot(s)) return false
+
+                displaced.add(s)
             }
         }
+
+        // Casillas antiguas del widget (en cualquier página)
+        for (cells in pages) {
+            for (i in cells.indices) {
+                if (cells[i] == slot) cells[i] = null
+            }
+        }
+
+        for (r in 0 until item.ch) {
+            for (c in 0 until item.cw) {
+                target[(row + r) * cols + col + c] = slot
+            }
+        }
+
+        for (icon in displaced) relocateIcon(icon, page)
+
+        home.currentPage = store.trimEmptyPages(home.currentPage)
 
         store.save()
+
+        layer.invalidate()
         home.invalidate()
 
         return true
+    }
+
+    // Busca sitio para un icono desplazado por un widget
+    private fun relocateIcon(slot: String, from: Int) {
+        val pages = home.store.pages
+
+        val order = ArrayList<Int>()
+
+        for (p in from until pages.size) order.add(p)
+        for (p in 0 until from) order.add(p)
+
+        for (p in order) {
+            val cells = pages.getOrNull(p) ?: continue
+
+            for (i in cells.indices) {
+                if (cells[i] == null) {
+                    cells[i] = slot
+                    return
+                }
+            }
+        }
+
+        val fresh = arrayOfNulls<String>(home.perPage)
+
+        fresh[0] = slot
+
+        pages.add(fresh)
     }
 
     // ── Menú contextual ──
@@ -2274,7 +2374,7 @@ internal class HomeWidgets(
 
         for (o in items.values) {
             if (o === item || o.stackLeader >= 0) continue
-            if (o.page != item.page) continue
+            if (o.page != home.currentPage) continue
             if (o.cw != item.cw || o.ch != item.ch) continue
             if (!baseRect(o, tmp2)) continue
 
@@ -2308,6 +2408,8 @@ internal class HomeWidgets(
         item.stackLeader = t.id
         item.stack.clear()
         item.scroll = 0f
+
+        home.currentPage = store.trimEmptyPages(home.currentPage)
 
         store.save()
         saveMeta()
@@ -2670,8 +2772,18 @@ internal class HomeWidgets(
     }
 
     // Cuánto se ha movido su página respecto a la pantalla
-    internal fun pageShift(item: WidgetItem): Float =
-        (item.page - home.currentPage) * home.width.toFloat() + home.pageOffset
+    internal fun pageShift(item: WidgetItem): Float {
+        val lead = if (item.stackLeader >= 0) {
+            items[item.stackLeader] ?: item
+        } else {
+            item
+        }
+
+        // El widget que se arrastra sigue al dedo aunque cambie la página
+        if (lead === layer.dragItem && layer.dragging) return 0f
+
+        return (item.page - home.currentPage) * home.width.toFloat() + home.pageOffset
+    }
 
     // Los widgets solo reciben toques cuando no hay nada encima
     internal fun interactive(): Boolean =
