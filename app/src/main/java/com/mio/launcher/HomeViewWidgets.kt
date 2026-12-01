@@ -649,6 +649,12 @@ internal class WidgetLayer(
                         // El dedo se deslizó antes de mantener pulsado:
                         // cancelar el arrastre para no mover el widget.
                         removeCallbacks(editDragLongPress)
+
+                        // Un deslizamiento horizontal cambia de página,
+                        // igual que sobre el espacio vacío
+                        if (abs(dx) > slop && abs(dx) > abs(dy)) {
+                            handOff(ev)
+                        }
                     }
                 } else if (longFired) {
                     editMove(ev)
@@ -2912,7 +2918,13 @@ internal class HomeWidgets(
 
         val slack = if (home.editMode) home.iconSize * BADGE_R else 0f
 
-        return itemAt(x, y, slack) != null
+        val item = itemAt(x, y, slack) ?: return false
+
+        if (!home.editMode) return true
+
+        // En edición el margen extra solo sirve para alcanzar el "−";
+        // el resto del espacio vacío es de HomeView (salir de edición, etc.)
+        return itemAt(x, y, 0f) != null || badgeHit(item, x, y)
     }
 
     internal fun badgeHit(item: WidgetItem, x: Float, y: Float): Boolean {
