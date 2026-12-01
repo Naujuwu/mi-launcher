@@ -201,7 +201,14 @@ internal fun HomeView.drawDragged(c: Canvas) {
             iconSize
         )
     } else {
-        val app = apps[slot] ?: return
+        val app = apps[slot]
+
+        if (app == null) {
+            // Sin esto el canvas se quedaba escalado y los "−" de edición
+            // (dibujados después) salían agrandados y desplazados
+            c.restore()
+            return
+        }
 
         iconPaint.alpha = 225
 
