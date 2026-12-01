@@ -1075,13 +1075,20 @@ internal class WidgetLayer(
         val cx = right - corner
         val cy = bottom - corner
         val rho = corner + home.dp(1f)
-        val thick = home.dp(21f)
+        val thick = home.dp(25f)
 
-        // Arco de 60 grados centrado en la diagonal (de la derecha hacia abajo)
+        // Línea central: sube un tramo por el borde derecho, rodea toda la
+        // curva de la esquina y sigue un tramo por el borde inferior, así la
+        // cápsula abraza la esquina como la de iOS
+        val ext = corner * 0.42f
+
         arcRect.set(cx - rho, cy - rho, cx + rho, cy + rho)
 
         handleLine.reset()
-        handleLine.addArc(arcRect, 15f, 60f)
+        handleLine.moveTo(cx + rho, cy - ext)
+        handleLine.lineTo(cx + rho, cy)
+        handleLine.arcTo(arcRect, 0f, 90f)
+        handleLine.lineTo(cx - ext, cy + rho)
 
         // Contorno de la cápsula: el trazo grueso con extremos redondos
         handleStroke.strokeWidth = thick
@@ -2280,7 +2287,7 @@ internal class HomeWidgets(
         val cx = tmp.right + pageShift(item) - off
         val cy = tmp.bottom - off
 
-        return hypot(x - cx, y - cy) <= home.dp(30f)
+        return hypot(x - cx, y - cy) <= home.dp(40f)
     }
 
     // Tamaño (2x2, 4x2 o 4x4) cuya esquina inferior derecha está más cerca
