@@ -27,6 +27,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -252,6 +253,10 @@ internal class WidgetItem(
     // Escala actual del widget mientras su menú está abierto (se anima)
     var pop = 1f
 
+    // Puntos de la pila: se ven mientras se toca, se edita o se desliza
+    var touching = false
+    var dotsUntil = 0L
+
     // Última geometría aplicada a la vista
     var lastL = -1
     var lastT = -1
@@ -394,7 +399,92 @@ internal class WidgetLayer(
     private val w: HomeWidgets
 ) : FrameLayout(ctx) {
 
+    init {
+        setWillNotDraw(false)
+    }
+
     private val slop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
+
+    // Tirador de la esquina inferior derecha (cambiar de tamaño)
+    private var resizing = false
+    internal var rzCw = 0
+    internal var rzCh = 0
+
+    private val plateFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0x555B8FE8
+    }
+
+    private val plateRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = 0x99FFFFFF.toInt()
+    }
+
+    private val handleFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0x80FFFFFF.toInt()
+    }
+
+    private val handleRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = 0xCCFFFFFF.toInt()
+    }
+
+    private val handleArc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        color = 0xFFFFFFFF.toInt()
+    }
+
+    private val previewRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = 0xE6FFFFFF.toInt()
+    }
+
+    private val previewRect = RectF()
+    private val arcRect = RectF()
+
+    // En modo de edición, las pilas tienen una placa de cristal azul detrás
+    override fun onDraw(c: Canvas) {
+        super.onDraw(c)
+
+        val home = w.home
+
+        if (!home.editMode) return
+
+        for (item in w.items.values) {
+            if (item.stackLeader >= 0 || item.stack.size < 2) continue
+            if (item.view == null || !w.baseRect(item, dr)) continue
+
+            val shift = w.pageShift(item)
+
+            if (abs(shift) >= home.width) continue
+
+            val isDragged = item === dragItem && dragging
+            val dx = if (isDragged) dragDx else 0f
+            val dy = if (isDragged) dragDy else 0f
+
+            val inf = home.dp(5f)
+
+            val left = dr.left + shift + dx - inf
+            val top = dr.top + dy - inf
+            val width = dr.width() + inf * 2f
+            val height = dr.height() + inf * 2f
+
+            val path = widgetShape(
+                width,
+                height,
+                home.iconSize * WIDGET_RADIUS + inf
+            )
+
+            path.offset(left, top)
+
+            plateRim.strokeWidth = home.dp(1.2f)
+
+            c.drawPath(path, plateFill)
+            c.drawPath(path, plateRim)
+        }
+    }
 
     private var downX = 0f
     private var downY = 0f
@@ -484,6 +574,8 @@ internal class WidgetLayer(
                 } else if (stackDrag) {
                     trackVelocity(ev)
                     downItem?.let { w.stackDragTo(it, ev.y - downY) }
+                } else if (resizing) {
+                    resizeMove(ev)
                 } else if (menuGesture) {
                     menuMove(ev)
                 } else if (home.editMode || longFired) {
@@ -503,6 +595,8 @@ internal class WidgetLayer(
                     toHome = false
                 } else if (stackDrag) {
                     downItem?.let { w.stackRelease(it, velY) }
+                } else if (resizing) {
+                    resizeUp()
                 } else if (home.editMode) {
                     editUp(ev)
                 }
@@ -549,7 +643,23 @@ internal class WidgetLayer(
         lastMoveY = ev.y
         lastMoveT = ev.eventTime
 
-        dragItem = if (home.editMode) downItem else null
+        val di = downItem
+
+        // Los puntos de la pila se ven mientras se toca
+        if (di != null && di.stack.size > 1) {
+            di.touching = true
+            di.dotsUntil = SystemClock.uptimeMillis() + 1500L
+        }
+
+        resizing = false
+
+        if (home.editMode && di != null && w.handleHit(di, ev.x, ev.y)) {
+            resizing = true
+            rzCw = di.cw
+            rzCh = di.ch
+        }
+
+        dragItem = if (home.editMode && !resizing) downItem else null
         dragging = false
         dragDx = 0f
         dragDy = 0f
@@ -565,6 +675,15 @@ internal class WidgetLayer(
     }
 
     private fun endGesture() {
+        downItem?.let {
+            if (it.touching) {
+                it.touching = false
+                it.dotsUntil = SystemClock.uptimeMillis() + 1200L
+            }
+        }
+
+        resizing = false
+
         dragItem?.let { w.root.restoreDraggedView(w.activeOf(it)) }
         stackDrag = false
         menuGesture = false
@@ -776,8 +895,73 @@ internal class WidgetLayer(
                 drawStackDots(c, item, right, top, bottom)
             }
 
-            if (home.editMode && !menuOpen) drawBadge(c, left, top)
+            if (home.editMode && !menuOpen) {
+                drawBadge(c, left, top)
+
+                if (!isDragged) drawHandle(c, right, bottom)
+
+                // Contorno del tamaño que se elegirá al soltar el tirador
+                if (resizing && item === downItem &&
+                    w.sizeRect(item, rzCw, rzCh, previewRect)
+                ) {
+                    previewRim.strokeWidth = home.dp(1.6f)
+
+                    val pp = widgetShape(
+                        previewRect.width(),
+                        previewRect.height(),
+                        home.iconSize * WIDGET_RADIUS
+                    )
+
+                    pp.offset(previewRect.left, previewRect.top)
+
+                    c.drawPath(pp, previewRim)
+                }
+            }
         }
+    }
+
+    // Arrastrar el tirador: elige el tamaño más cercano al dedo
+    private fun resizeMove(ev: MotionEvent) {
+        val item = downItem ?: return
+
+        val size = w.sizeForDrag(item, ev.x, ev.y)
+
+        if (size[0] != rzCw || size[1] != rzCh) {
+            rzCw = size[0]
+            rzCh = size[1]
+
+            w.home.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+
+        w.root.dragOverlay.invalidate()
+    }
+
+    private fun resizeUp() {
+        val item = downItem ?: return
+
+        if (rzCw != item.cw || rzCh != item.ch) {
+            w.resizeWidget(item, rzCw, rzCh)
+        }
+    }
+
+    private fun drawHandle(c: Canvas, right: Float, bottom: Float) {
+        val home = w.home
+
+        val cx = right - home.dp(6f)
+        val cy = bottom - home.dp(6f)
+        val r = home.dp(17f)
+
+        handleRim.strokeWidth = home.dp(1.2f)
+        handleArc.strokeWidth = home.dp(2.2f)
+
+        c.drawCircle(cx, cy, r, handleFill)
+        c.drawCircle(cx, cy, r, handleRim)
+
+        val a = home.dp(6.5f)
+
+        arcRect.set(cx - a, cy - a, cx + a, cy + a)
+
+        c.drawArc(arcRect, 5f, 80f, false, handleArc)
     }
 
     // Si el dedo se mueve con el menú recién abierto, se cierra y el widget
@@ -934,7 +1118,14 @@ internal class WidgetLayer(
 
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    // Puntos verticales de una pila, a la derecha, como en iOS
+    private fun fade(color: Int, f: Float): Int {
+        val a = (Color.alpha(color) * f).toInt().coerceIn(0, 255)
+
+        return (color and 0x00FFFFFF) or (a shl 24)
+    }
+
+    // Puntos verticales de una pila: van por fuera del widget, a la derecha,
+    // y solo se ven al tocar la pila, deslizarla o editar el inicio
     private fun drawStackDots(
         c: Canvas,
         item: WidgetItem,
@@ -943,31 +1134,46 @@ internal class WidgetLayer(
         bottom: Float
     ) {
         val home = w.home
+
+        val now = SystemClock.uptimeMillis()
+        val rem = item.dotsUntil - now
+
+        val show = home.editMode || item.touching || item.anim != null
+
+        val alpha = if (show) {
+            1f
+        } else {
+            (rem / 300f).coerceIn(0f, 1f)
+        }
+
+        // Seguir dibujando mientras se apagan
+        if (!show && rem > 0L) {
+            if (rem > 300L) {
+                w.root.dragOverlay.postInvalidateDelayed(rem - 300L)
+            } else {
+                w.root.dragOverlay.postInvalidateOnAnimation()
+            }
+        }
+
+        if (alpha <= 0f) return
+
         val n = item.stack.size
         val h = (bottom - top).coerceAtLeast(1f)
 
         val cur = (item.active - item.scroll / h).roundToInt().coerceIn(0, n - 1)
 
-        val r = home.dp(2f)
-        val step = home.dp(7f)
-        val cx = right - home.dp(10f)
+        val r = home.dp(2.2f)
+        val step = home.dp(8f)
+
+        val cx = min(right + home.dp(11f), home.width - home.dp(8f))
         val startY = (top + bottom) / 2f - (n - 1) * step / 2f
-        val pad = home.dp(4f)
-
-        dotPaint.color = 0x33000000
-
-        c.drawRoundRect(
-            cx - r - pad,
-            startY - r - pad,
-            cx + r + pad,
-            startY + (n - 1) * step + r + pad,
-            r + pad,
-            r + pad,
-            dotPaint
-        )
 
         for (i in 0 until n) {
-            dotPaint.color = if (i == cur) 0xF2FFFFFF.toInt() else 0x66FFFFFF
+            dotPaint.color = fade(
+                if (i == cur) 0xF2FFFFFF.toInt() else 0x80FFFFFF.toInt(),
+                alpha
+            )
+
             c.drawCircle(cx, startY + i * step, r, dotPaint)
         }
     }
@@ -1825,7 +2031,64 @@ internal class HomeWidgets(
     }
 
     // Cambia el tamaño (2x2, 4x2 o 4x4) de un widget o de toda su pila
-    private fun resizeWidget(leader: WidgetItem, ncw: Int, nch: Int) {
+    // Rectángulo que ocuparía el widget con otro tamaño (para el tirador)
+    internal fun sizeRect(item: WidgetItem, cw: Int, ch: Int, out: RectF): Boolean {
+        if (!baseRect(item, tmp2)) return false
+
+        val small = home.cellH + home.iconSize
+        val gap = small * 0.1235f
+        val fullW = 2f * small + gap
+
+        val shift = pageShift(item)
+
+        val width = if (cw >= 4) fullW else small
+        val height = (ch - 1) * home.cellH + home.iconSize
+
+        val left = if (cw >= 4) {
+            (home.width - fullW) / 2f + shift
+        } else {
+            tmp2.left + shift
+        }
+
+        out.set(left, tmp2.top, left + width, tmp2.top + height)
+
+        return true
+    }
+
+    // ¿El dedo toca el tirador de la esquina inferior derecha?
+    internal fun handleHit(item: WidgetItem, x: Float, y: Float): Boolean {
+        if (!baseRect(item, tmp)) return false
+
+        val cx = tmp.right + pageShift(item) - home.dp(6f)
+        val cy = tmp.bottom - home.dp(6f)
+
+        return hypot(x - cx, y - cy) <= home.dp(26f)
+    }
+
+    // Tamaño (2x2, 4x2 o 4x4) cuya esquina inferior derecha está más cerca
+    internal fun sizeForDrag(item: WidgetItem, x: Float, y: Float): IntArray {
+        val cands = arrayOf(intArrayOf(2, 2), intArrayOf(4, 2), intArrayOf(4, 4))
+        val r = RectF()
+
+        var best = cands[0]
+        var bestD = Float.MAX_VALUE
+
+        for (cand in cands) {
+            if (item.row + cand[1] > home.rows) continue
+            if (!sizeRect(item, cand[0], cand[1], r)) continue
+
+            val d = hypot(x - r.right, y - r.bottom)
+
+            if (d < bestD) {
+                bestD = d
+                best = cand
+            }
+        }
+
+        return best
+    }
+
+    internal fun resizeWidget(leader: WidgetItem, ncw: Int, nch: Int) {
         if (leader.cw == ncw && leader.ch == nch) return
 
         val store = home.store
@@ -1932,6 +2195,7 @@ internal class HomeWidgets(
         if (s > 0f && item.active <= 0) s *= 0.25f
 
         item.scroll = s.coerceIn(-h, h)
+        item.dotsUntil = SystemClock.uptimeMillis() + 1500L
 
         syncAnimationFrame()
     }
@@ -1987,6 +2251,7 @@ internal class HomeWidgets(
                 }
 
                 item.scroll = 0f
+                item.dotsUntil = SystemClock.uptimeMillis() + 1200L
 
                 syncAnimationFrame()
                 home.invalidate()
@@ -2669,6 +2934,8 @@ internal class HomeWidgets(
 
         // Redibujar la capa superior solo cuando cambie la geometría. Durante
         // un swipe syncAnimationFrame() también la invalida en cada fotograma.
+        if (home.editMode && (overlayChanged || editChanged)) layer.invalidate()
+
         if (overlayChanged || editChanged || overlayStateChanged) {
             root.dragOverlay.invalidate()
         }
