@@ -1,5 +1,8 @@
 package com.mio.launcher
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.appwidget.AppWidgetHost
@@ -17,10 +20,12 @@ import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -30,6 +35,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -54,7 +60,9 @@ import kotlin.math.roundToInt
  *    Así las apps nuevas y el arrastre ya saben que esa casilla está ocupada.
  *    Posición y página se leen de esas casillas, no se guardan aparte.
  *  - Aquí solo se guarda el id, el ancho y el alto de cada widget
- *    (SharedPreferences "layout", clave "widgets").
+ *    (SharedPreferences "layout", clave "widgets"). Las pilas se guardan en
+ *    la misma clave: el líder ocupa las casillas y guarda la lista de ids;
+ *    los demás miembros apuntan a él y no ocupan casillas.
  *  - Los toques sobre un widget se reparten en HomeRoot: lo que cae sobre un
  *    widget va a la capa; lo demás, a HomeView.
  *
@@ -71,7 +79,10 @@ private const val REQ_WIDGET_CONFIG = 7002
 private const val WIDGET_RADIUS = 0.515f
 
 // Borde de cristal: grosor en dp
-private const val WIDGET_RIM_DP = 1.0f
+private const val WIDGET_RIM_DP = 0.8f
+
+// Sombra muy suave bajo los widgets: elevación en dp y opacidad
+private const val WIDGET_SHADOW_DP = 6f
 
 // Forma de un widget: rectángulo con esquinas "squircle" de iOS (superelipse
 // n=3: esquinas más redondas que las de los iconos, medidas sobre un iPhone real). Sirve igual para 2x2, 4x2 y 4x4, y el
@@ -124,14 +135,19 @@ private class WidgetRimDrawable(
     private val strokeW: Float
 ) : Drawable() {
 
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val paintA = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = strokeW
+    }
+
+    private val paintB = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = strokeW
     }
 
     private val path = Path()
 
-    override fun onBoundsChange(b: android.graphics.Rect) {
+    override fun onBoundsChange(b: Rect) {
         val inset = strokeW / 2f
         val w = b.width() - strokeW
         val h = b.height() - strokeW
@@ -143,27 +159,43 @@ private class WidgetRimDrawable(
             path.offset(b.left + inset, b.top + inset)
         }
 
-        paint.shader = LinearGradient(
-            0f,
-            b.top.toFloat(),
-            0f,
-            b.bottom.toFloat(),
-            intArrayOf(0x3DFFFFFF, 0x1FFFFFFF, 0x14FFFFFF),
-            floatArrayOf(0f, 0.55f, 1f),
+        val l = b.left.toFloat()
+        val t = b.top.toFloat()
+        val r = b.right.toFloat()
+        val bt = b.bottom.toFloat()
+
+        // La luz solo entra por las esquinas: la línea es visible cerca de
+        // ellas y desaparece a lo largo de los lados rectos.
+        paintA.shader = LinearGradient(
+            l, t, r, bt,
+            intArrayOf(0x66FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x33FFFFFF),
+            floatArrayOf(0f, 0.28f, 0.72f, 1f),
+            Shader.TileMode.CLAMP
+        )
+
+        paintB.shader = LinearGradient(
+            r, t, l, bt,
+            intArrayOf(0x33FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x1FFFFFFF),
+            floatArrayOf(0f, 0.28f, 0.72f, 1f),
             Shader.TileMode.CLAMP
         )
     }
 
     override fun draw(canvas: Canvas) {
-        if (!path.isEmpty) canvas.drawPath(path, paint)
+        if (path.isEmpty) return
+
+        canvas.drawPath(path, paintA)
+        canvas.drawPath(path, paintB)
     }
 
     override fun setAlpha(alpha: Int) {
-        paint.alpha = alpha
+        paintA.alpha = alpha
+        paintB.alpha = alpha
     }
 
     override fun setColorFilter(cf: ColorFilter?) {
-        paint.colorFilter = cf
+        paintA.colorFilter = cf
+        paintB.colorFilter = cf
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
@@ -198,6 +230,16 @@ internal class WidgetItem(
     var page = -1
     var col = 0
     var row = 0
+
+    // Pilas: el líder guarda la lista de ids (él incluido) y es quien ocupa
+    // las casillas; los demás miembros apuntan a él con stackLeader
+    var stackLeader = -1
+    val stack = ArrayList<Int>()
+    var active = 0
+
+    // Desplazamiento vertical en píxeles mientras se desliza la pila
+    var scroll = 0f
+    var anim: ValueAnimator? = null
 
     // Última geometría aplicada a la vista
     var lastL = -1
@@ -349,6 +391,12 @@ internal class WidgetLayer(
     // Mantener pulsado ya activó el modo de edición
     private var longFired = false
 
+    // Deslizar en vertical sobre una pila cambia de widget
+    private var stackDrag = false
+    private var lastMoveY = 0f
+    private var lastMoveT = 0L
+    private var velY = 0f
+
     // Widget que se arrastra en modo de edición
     internal var dragItem: WidgetItem? = null
     internal var dragging = false
@@ -403,6 +451,9 @@ internal class WidgetLayer(
             MotionEvent.ACTION_MOVE -> {
                 if (toHome) {
                     home.onTouchEvent(ev)
+                } else if (stackDrag) {
+                    trackVelocity(ev)
+                    downItem?.let { w.stackDragTo(it, ev.y - downY) }
                 } else if (home.editMode || longFired) {
                     editMove(ev)
                 } else {
@@ -418,6 +469,8 @@ internal class WidgetLayer(
                 if (toHome) {
                     home.onTouchEvent(ev)
                     toHome = false
+                } else if (stackDrag) {
+                    downItem?.let { w.stackRelease(it, velY) }
                 } else if (home.editMode) {
                     editUp(ev)
                 }
@@ -433,6 +486,8 @@ internal class WidgetLayer(
                     home.onTouchEvent(ev)
                     toHome = false
                 }
+
+                if (stackDrag) downItem?.let { w.stackRelease(it, 0f) }
 
                 endGesture()
                 return true
@@ -457,6 +512,11 @@ internal class WidgetLayer(
         toHome = false
         longFired = false
 
+        stackDrag = false
+        velY = 0f
+        lastMoveY = ev.y
+        lastMoveT = ev.eventTime
+
         dragItem = if (home.editMode) downItem else null
         dragging = false
         dragDx = 0f
@@ -473,7 +533,8 @@ internal class WidgetLayer(
     }
 
     private fun endGesture() {
-        dragItem?.let { w.root.restoreDraggedView(it) }
+        dragItem?.let { w.root.restoreDraggedView(w.activeOf(it)) }
+        stackDrag = false
         dragging = false
         dragDx = 0f
         dragDy = 0f
@@ -490,7 +551,7 @@ internal class WidgetLayer(
     // Fuera del modo de edición: si el dedo va de lado, el gesto es de
     // HomeView (cambiar de página); si se queda quieto, es un toque largo
     private fun trackMove(ev: MotionEvent): Boolean {
-        if (toHome || longFired) return true
+        if (toHome || longFired || stackDrag) return true
 
         val dx = ev.x - downX
         val dy = ev.y - downY
@@ -508,7 +569,37 @@ internal class WidgetLayer(
             return true
         }
 
+        trackVelocity(ev)
+
+        val st = downItem
+
+        if (
+            !w.home.editMode &&
+            st != null &&
+            st.stack.size > 1 &&
+            !w.stackBusy(st) &&
+            abs(dy) > slop &&
+            abs(dy) > abs(dx)
+        ) {
+            stackDrag = true
+            removeCallbacks(longPress)
+            w.stackDragTo(st, dy)
+            return true
+        }
+
         return false
+    }
+
+    private fun trackVelocity(ev: MotionEvent) {
+        val dt = ev.eventTime - lastMoveT
+
+        if (dt > 0L) {
+            val v = (ev.y - lastMoveY) / dt * 1000f
+            velY = velY * 0.5f + v * 0.5f
+        }
+
+        lastMoveY = ev.y
+        lastMoveT = ev.eventTime
     }
 
     // Se le entrega a HomeView el gesto como si hubiera empezado en él
@@ -561,7 +652,7 @@ internal class WidgetLayer(
 
         if (!dragging && (abs(dx) > slop || abs(dy) > slop)) {
             dragging = true
-            w.root.promoteDraggedView(item)
+            w.root.promoteDraggedView(w.activeOf(item))
         }
 
         if (dragging) {
@@ -609,6 +700,7 @@ internal class WidgetLayer(
         val menuOpen = home.menu.open
 
         for (item in w.items.values) {
+            if (item.stackLeader >= 0) continue
             if (item.view == null || !w.baseRect(item, dr)) continue
 
             val shift = w.pageShift(item)
@@ -630,7 +722,9 @@ internal class WidgetLayer(
                 bottom + home.dp(26f)
             )
 
-            if (item.label.isNotEmpty() && !covered) {
+            val labelText = w.activeOf(item).label
+
+            if (labelText.isNotEmpty() && !covered) {
                 val prevFilter = home.labelPaint.colorFilter
 
                 if (menuOpen) {
@@ -639,7 +733,7 @@ internal class WidgetLayer(
                 }
 
                 c.drawText(
-                    home.fit(item.label, (right - left) - home.dp(6f)),
+                    home.fit(labelText, (right - left) - home.dp(6f)),
                     (left + right) / 2f,
                     bottom + home.dp(17f),
                     home.labelPaint
@@ -648,7 +742,51 @@ internal class WidgetLayer(
                 home.labelPaint.colorFilter = prevFilter
             }
 
+            if (item.stack.size > 1) {
+                drawStackDots(c, item, right, top, bottom)
+            }
+
             if (home.editMode && !menuOpen) drawBadge(c, left, top)
+        }
+    }
+
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    // Puntos verticales de una pila, a la derecha, como en iOS
+    private fun drawStackDots(
+        c: Canvas,
+        item: WidgetItem,
+        right: Float,
+        top: Float,
+        bottom: Float
+    ) {
+        val home = w.home
+        val n = item.stack.size
+        val h = (bottom - top).coerceAtLeast(1f)
+
+        val cur = (item.active - item.scroll / h).roundToInt().coerceIn(0, n - 1)
+
+        val r = home.dp(2f)
+        val step = home.dp(7f)
+        val cx = right - home.dp(10f)
+        val startY = (top + bottom) / 2f - (n - 1) * step / 2f
+        val pad = home.dp(4f)
+
+        dotPaint.color = 0x33000000
+
+        c.drawRoundRect(
+            cx - r - pad,
+            startY - r - pad,
+            cx + r + pad,
+            startY + (n - 1) * step + r + pad,
+            r + pad,
+            r + pad,
+            dotPaint
+        )
+
+        for (i in 0 until n) {
+            dotPaint.color = if (i == cur) 0xF2FFFFFF.toInt() else 0x66FFFFFF
+            c.drawCircle(cx, startY + i * step, r, dotPaint)
         }
     }
 
@@ -769,6 +907,7 @@ internal class HomeWidgets(
     private var lastOverlayBlocked = false
 
     private val tmp = RectF()
+    private val tmp2 = RectF()
 
     private val preDraw = ViewTreeObserver.OnPreDrawListener {
         sync()
@@ -859,6 +998,13 @@ internal class HomeWidgets(
         val broken = ArrayList<WidgetItem>()
 
         for (item in items.values) {
+            // Los miembros de una pila no ocupan casillas: solo hace falta
+            // que su líder exista
+            if (item.stackLeader >= 0) {
+                if (!items.containsKey(item.stackLeader)) broken.add(item)
+                continue
+            }
+
             if (item.page < 0 || countCells(item) != item.cw * item.ch) {
                 broken.add(item)
             }
@@ -902,6 +1048,8 @@ internal class HomeWidgets(
         try {
             val arr = JSONArray(raw)
 
+            val objs = ArrayList<JSONObject>()
+
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
 
@@ -914,6 +1062,34 @@ internal class HomeWidgets(
                     o.optInt("cw", 2).coerceIn(1, 4),
                     o.optInt("ch", 2).coerceIn(1, 4)
                 )
+
+                objs.add(o)
+            }
+
+            // Pilas: primero los líderes con su lista, luego sus miembros
+            for (o in objs) {
+                val leader = items[o.optInt("id", -1)] ?: continue
+                val list = o.optJSONArray("stack") ?: continue
+
+                for (k in 0 until list.length()) {
+                    val m = list.optInt(k, -1)
+
+                    if (items.containsKey(m) && !leader.stack.contains(m)) {
+                        leader.stack.add(m)
+                    }
+                }
+
+                if (leader.stack.size < 2 || !leader.stack.contains(leader.id)) {
+                    leader.stack.clear()
+                    continue
+                }
+
+                leader.active = o.optInt("active", 0)
+                    .coerceIn(0, leader.stack.size - 1)
+
+                for (m in leader.stack) {
+                    if (m != leader.id) items[m]?.stackLeader = leader.id
+                }
             }
         } catch (_: Exception) {
             // Datos dañados: se empieza sin widgets
@@ -924,12 +1100,19 @@ internal class HomeWidgets(
         val arr = JSONArray()
 
         for (item in items.values) {
-            arr.put(
-                JSONObject()
-                    .put("id", item.id)
-                    .put("cw", item.cw)
-                    .put("ch", item.ch)
-            )
+            val o = JSONObject()
+                .put("id", item.id)
+                .put("cw", item.cw)
+                .put("ch", item.ch)
+
+            if (item.stackLeader >= 0) o.put("sl", item.stackLeader)
+
+            if (item.stack.size > 1) {
+                o.put("stack", JSONArray(item.stack))
+                o.put("active", item.active)
+            }
+
+            arr.put(o)
         }
 
         prefs.edit().putString("widgets", arr.toString()).apply()
@@ -1158,6 +1341,8 @@ internal class HomeWidgets(
     // Suelta un widget arrastrado: se coloca en la casilla más cercana
     // de su misma página si está libre; si no, vuelve a su sitio
     fun dropWidget(item: WidgetItem, dx: Float, dy: Float): Boolean {
+        if (tryStack(item, dx, dy)) return true
+
         if (!baseRect(item, tmp)) return false
 
         val padX = (home.cellW - home.iconSize) / 2f
@@ -1205,7 +1390,208 @@ internal class HomeWidgets(
         return true
     }
 
+    // ── Pilas ──
+
+    // Widget que se está viendo ahora (el propio item si no es una pila)
+    internal fun activeOf(item: WidgetItem): WidgetItem {
+        if (item.stack.size < 2) return item
+
+        val id = item.stack.getOrNull(item.active) ?: return item
+
+        return items[id] ?: item
+    }
+
+    internal fun stackBusy(item: WidgetItem): Boolean = item.anim != null
+
+    // El dedo arrastra la pila: en los extremos hay un poco de resistencia
+    internal fun stackDragTo(item: WidgetItem, dy: Float) {
+        val h = item.lastH.toFloat().coerceAtLeast(1f)
+
+        var s = dy
+
+        if (s < 0f && item.active >= item.stack.size - 1) s *= 0.25f
+        if (s > 0f && item.active <= 0) s *= 0.25f
+
+        item.scroll = s.coerceIn(-h, h)
+
+        syncAnimationFrame()
+    }
+
+    // Al soltar: cambia de widget si se arrastró lo bastante o con un lanzamiento
+    internal fun stackRelease(item: WidgetItem, vel: Float) {
+        val h = item.lastH.toFloat().coerceAtLeast(1f)
+        val s = item.scroll
+
+        var dir = 0
+
+        if (
+            s < 0f &&
+            item.active < item.stack.size - 1 &&
+            (s < -h * 0.25f || vel < -900f)
+        ) {
+            dir = 1
+        } else if (
+            s > 0f &&
+            item.active > 0 &&
+            (s > h * 0.25f || vel > 900f)
+        ) {
+            dir = -1
+        }
+
+        val to = when (dir) {
+            1 -> -h
+            -1 -> h
+            else -> 0f
+        }
+
+        item.anim?.cancel()
+
+        val anim = ValueAnimator.ofFloat(s, to)
+
+        anim.duration = if (dir == 0) 180L else 240L
+        anim.interpolator = DecelerateInterpolator()
+
+        anim.addUpdateListener {
+            item.scroll = it.animatedValue as Float
+            syncAnimationFrame()
+        }
+
+        anim.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(a: Animator) {
+                item.anim = null
+
+                if (dir != 0) {
+                    item.active = (item.active + dir)
+                        .coerceIn(0, item.stack.size - 1)
+
+                    saveMeta()
+                }
+
+                item.scroll = 0f
+
+                syncAnimationFrame()
+                home.invalidate()
+            }
+        })
+
+        item.anim = anim
+        anim.start()
+    }
+
+    // Soltar un widget sobre otro del mismo tamaño los junta en una pila
+    private fun tryStack(item: WidgetItem, dx: Float, dy: Float): Boolean {
+        if (item.stack.size > 1 || item.stackLeader >= 0) return false
+        if (!baseRect(item, tmp)) return false
+
+        val cx = (tmp.left + tmp.right) / 2f + dx
+        val cy = (tmp.top + tmp.bottom) / 2f + dy
+
+        var target: WidgetItem? = null
+
+        for (o in items.values) {
+            if (o === item || o.stackLeader >= 0) continue
+            if (o.page != item.page) continue
+            if (o.cw != item.cw || o.ch != item.ch) continue
+            if (!baseRect(o, tmp2)) continue
+
+            if (
+                cx >= tmp2.left && cx <= tmp2.right &&
+                cy >= tmp2.top && cy <= tmp2.bottom
+            ) {
+                target = o
+                break
+            }
+        }
+
+        val t = target ?: return false
+
+        val store = home.store
+        val slot = store.widgetSlot(item.id)
+
+        // El widget que llega deja sus casillas: ahora vive en la pila
+        for (cells in store.pages) {
+            for (i in cells.indices) {
+                if (cells[i] == slot) cells[i] = null
+            }
+        }
+
+        if (t.stack.isEmpty()) t.stack.add(t.id)
+
+        t.stack.add(item.id)
+        t.active = t.stack.size - 1
+        t.scroll = 0f
+
+        item.stackLeader = t.id
+        item.stack.clear()
+        item.scroll = 0f
+
+        store.save()
+        saveMeta()
+
+        refreshPlacements()
+
+        layer.invalidate()
+        home.invalidate()
+
+        return true
+    }
+
+    // Deshace la pila: cada widget vuelve a ocupar un hueco libre
+    private fun unstack(leader: WidgetItem) {
+        val store = home.store
+        val ids = ArrayList<Int>(leader.stack)
+
+        leader.stack.clear()
+        leader.active = 0
+        leader.scroll = 0f
+
+        for (id in ids) {
+            if (id == leader.id) continue
+
+            val m = items[id] ?: continue
+
+            m.stackLeader = -1
+            m.scroll = 0f
+
+            val spot = findSpot(m.cw, m.ch)
+            val slot = store.widgetSlot(m.id)
+            val cells = store.pages[spot[0]]
+
+            for (r in 0 until m.ch) {
+                for (c in 0 until m.cw) {
+                    cells[(spot[2] + r) * home.cols + spot[1] + c] = slot
+                }
+            }
+        }
+
+        store.save()
+        saveMeta()
+
+        refreshPlacements()
+
+        layer.invalidate()
+        home.invalidate()
+    }
+
     fun confirmRemove(item: WidgetItem) {
+        if (item.stack.size > 1) {
+            AlertDialog.Builder(act)
+                .setTitle("Pila de widgets")
+                .setItems(
+                    arrayOf("Quitar este widget", "Deshacer la pila")
+                ) { _, which ->
+                    if (which == 0) {
+                        removeWidget(activeOf(item))
+                    } else {
+                        unstack(item)
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+
+            return
+        }
+
         AlertDialog.Builder(act)
             .setTitle("Remove Widget")
             .setMessage("¿Quitar este widget del inicio?")
@@ -1238,6 +1624,54 @@ internal class HomeWidgets(
     private fun dropItem(item: WidgetItem) {
         val store = home.store
         val slot = store.widgetSlot(item.id)
+
+        item.anim?.cancel()
+
+        if (item.stack.size > 1) {
+            // El líder se va: otro miembro hereda las casillas y la pila
+            val rest = ArrayList<Int>(item.stack)
+            rest.remove(item.id)
+
+            val nl = items[rest.firstOrNull() ?: -1]
+
+            if (nl != null) {
+                val newSlot = store.widgetSlot(nl.id)
+
+                for (cells in store.pages) {
+                    for (i in cells.indices) {
+                        if (cells[i] == slot) cells[i] = newSlot
+                    }
+                }
+
+                nl.stackLeader = -1
+                nl.stack.clear()
+                nl.scroll = 0f
+                nl.active = 0
+
+                if (rest.size > 1) {
+                    nl.stack.addAll(rest)
+
+                    for (m in rest) {
+                        if (m != nl.id) items[m]?.stackLeader = nl.id
+                    }
+                }
+            }
+        } else if (item.stackLeader >= 0) {
+            val l = items[item.stackLeader]
+
+            if (l != null) {
+                l.stack.remove(item.id)
+
+                if (l.stack.size < 2) {
+                    l.stack.clear()
+                    l.active = 0
+                } else if (l.active >= l.stack.size) {
+                    l.active = l.stack.size - 1
+                }
+
+                l.scroll = 0f
+            }
+        }
 
         for (cells in store.pages) {
             for (i in cells.indices) {
@@ -1315,6 +1749,14 @@ internal class HomeWidgets(
             home.dp(WIDGET_RIM_DP)
         )
 
+        // Sombra muy suave para dar algo de profundidad por fuera
+        view.elevation = home.dp(WIDGET_SHADOW_DP)
+
+        if (Build.VERSION.SDK_INT >= 28) {
+            view.outlineAmbientShadowColor = 0x1F000000
+            view.outlineSpotShadowColor = 0x33000000
+        }
+
         item.view = view
 
         item.lastL = -1
@@ -1387,6 +1829,17 @@ internal class HomeWidgets(
                 }
             }
         }
+
+        // Los miembros de una pila se colocan donde está su líder
+        for (item in items.values) {
+            if (item.stackLeader < 0) continue
+
+            val l = items[item.stackLeader] ?: continue
+
+            item.page = l.page
+            item.col = l.col
+            item.row = l.row
+        }
     }
 
     private fun countCells(item: WidgetItem): Int {
@@ -1455,6 +1908,7 @@ internal class HomeWidgets(
         var found: WidgetItem? = null
 
         for (item in items.values) {
+            if (item.stackLeader >= 0) continue
             if (item.view == null || !baseRect(item, tmp)) continue
 
             val s = pageShift(item)
@@ -1590,10 +2044,45 @@ internal class HomeWidgets(
 
             val shift = pageShift(item)
 
-            val vis = if (abs(shift) >= home.width) {
+            val lead = if (item.stackLeader >= 0) {
+                items[item.stackLeader] ?: item
+            } else {
+                item
+            }
+
+            // Pila: cada widget va desplazado según su posición respecto al
+            // activo y solo se ve la parte que cae dentro del hueco
+            val inStack = lead.stack.size > 1
+            var stackY = 0f
+
+            if (inStack) {
+                val rel = lead.stack.indexOf(item.id) - lead.active
+                stackY = rel * hPx + lead.scroll
+            }
+
+            val hiddenInStack = inStack && abs(stackY) >= hPx
+
+            val vis = if (abs(shift) >= home.width || hiddenInStack) {
                 View.INVISIBLE
             } else {
                 View.VISIBLE
+            }
+
+            if (inStack && stackY != 0f) {
+                val ct = maxOf(0f, -stackY).roundToInt()
+                val cb = minOf(hPx.toFloat(), hPx - stackY).roundToInt()
+                val cur = v.clipBounds
+
+                if (
+                    cur == null ||
+                    cur.top != ct ||
+                    cur.bottom != cb ||
+                    cur.right != wPx
+                ) {
+                    v.clipBounds = Rect(0, ct, wPx, cb)
+                }
+            } else if (v.clipBounds != null) {
+                v.clipBounds = null
             }
 
             if (v.visibility != vis) {
@@ -1602,10 +2091,10 @@ internal class HomeWidgets(
             }
 
             var tx = shift
-            var ty = 0f
+            var ty = stackY
             var scale = 1f
 
-            if (item === layer.dragItem && layer.dragging) {
+            if (lead === layer.dragItem && layer.dragging) {
                 tx += layer.dragDx
                 ty += layer.dragDy
                 // Mantener escala 1:1 para que el widget, su etiqueta y el
