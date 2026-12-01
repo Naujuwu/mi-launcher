@@ -215,6 +215,9 @@ private class WidgetRimDrawable(
 private const val BADGE_R = 0.19f
 private const val BADGE_OFF = 0.04f
 
+// Separación entre widgets de una pila mientras se desliza
+private const val STACK_GAP_DP = 14f
+
 // ───────────── Datos ─────────────
 
 internal class WidgetItem(
@@ -496,11 +499,20 @@ internal class WidgetLayer(
 
         val home = w.home
 
-        if (!home.editMode) return
-
         for (item in w.items.values) {
             if (item.stackLeader >= 0 || item.stack.size < 2) continue
             if (item.view == null || !w.baseRect(item, dr)) continue
+
+            // Fuera de edición la placa solo se ve mientras la pila se desliza
+            val sliding = item.scroll != 0f
+
+            if (!home.editMode && !sliding) continue
+
+            val plateA = if (home.editMode) {
+                1f
+            } else {
+                (abs(item.scroll) / home.dp(STACK_GAP_DP)).coerceIn(0f, 1f)
+            }
 
             val shift = w.pageShift(item)
 
@@ -527,8 +539,20 @@ internal class WidgetLayer(
 
             plateRim.strokeWidth = home.dp(1.2f)
 
+            val fillColor = plateFill.color
+            val rimA = plateRim.alpha
+
+            // Fuera de edición la placa es de cristal neutro, no azul
+            if (!home.editMode) plateFill.color = 0x40FFFFFF
+
+            plateFill.alpha = (plateFill.alpha * plateA).toInt()
+            plateRim.alpha = (rimA * plateA).toInt()
+
             c.drawPath(path, plateFill)
             c.drawPath(path, plateRim)
+
+            plateFill.color = fillColor
+            plateRim.alpha = rimA
         }
     }
 
@@ -1289,7 +1313,7 @@ internal class WidgetLayer(
         if (alpha <= 0f) return
 
         val n = item.stack.size
-        val h = (bottom - top).coerceAtLeast(1f)
+        val h = (bottom - top).coerceAtLeast(1f) + home.dp(STACK_GAP_DP)
 
         val cur = (item.active - item.scroll / h).roundToInt().coerceIn(0, n - 1)
 
@@ -2378,7 +2402,7 @@ internal class HomeWidgets(
 
     // El dedo arrastra la pila: en los extremos hay un poco de resistencia
     internal fun stackDragTo(item: WidgetItem, dy: Float) {
-        val h = item.lastH.toFloat().coerceAtLeast(1f)
+        val h = item.lastH.toFloat().coerceAtLeast(1f) + home.dp(STACK_GAP_DP)
 
         var s = dy
 
@@ -2389,11 +2413,12 @@ internal class HomeWidgets(
         item.dotsUntil = SystemClock.uptimeMillis() + 1500L
 
         syncAnimationFrame()
+        layer.invalidate()
     }
 
     // Al soltar: cambia de widget si se arrastró lo bastante o con un lanzamiento
     internal fun stackRelease(item: WidgetItem, vel: Float) {
-        val h = item.lastH.toFloat().coerceAtLeast(1f)
+        val h = item.lastH.toFloat().coerceAtLeast(1f) + home.dp(STACK_GAP_DP)
         val s = item.scroll
 
         var dir = 0
@@ -2428,6 +2453,7 @@ internal class HomeWidgets(
         anim.addUpdateListener {
             item.scroll = it.animatedValue as Float
             syncAnimationFrame()
+            layer.invalidate()
         }
 
         anim.addListener(object : AnimatorListenerAdapter() {
@@ -2445,6 +2471,7 @@ internal class HomeWidgets(
                 item.dotsUntil = SystemClock.uptimeMillis() + 1200L
 
                 syncAnimationFrame()
+                layer.invalidate()
                 home.invalidate()
             }
         })
@@ -3081,7 +3108,7 @@ internal class HomeWidgets(
 
             if (inStack) {
                 val rel = lead.stack.indexOf(item.id) - lead.active
-                stackY = rel * hPx + lead.scroll
+                stackY = rel * (hPx + home.dp(STACK_GAP_DP)) + lead.scroll
             }
 
             val hiddenInStack = inStack && abs(stackY) >= hPx
