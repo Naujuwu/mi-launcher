@@ -45,6 +45,7 @@ import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /*
@@ -74,6 +75,13 @@ import kotlin.math.roundToInt
 private const val WIDGET_HOST_ID = 1024
 private const val REQ_WIDGET_BIND = 7001
 private const val REQ_WIDGET_CONFIG = 7002
+private const val REQ_WIDGET_EDIT = 7003
+
+// Opciones del menú que sale al mantener pulsado un widget
+private const val WM_CONFIG = 1
+private const val WM_STACK = 2
+private const val WM_EDIT_HOME = 3
+private const val WM_REMOVE = 4
 
 // Tamaño de las esquinas de un widget: proporcional al icono, como en iOS
 private const val WIDGET_RADIUS = 0.515f
@@ -210,8 +218,8 @@ private const val BADGE_OFF = 0.04f
 
 internal class WidgetItem(
     val id: Int,
-    val cw: Int,
-    val ch: Int
+    var cw: Int,
+    var ch: Int
 ) {
     var view: View? = null
 
@@ -240,6 +248,9 @@ internal class WidgetItem(
     // Desplazamiento vertical en píxeles mientras se desliza la pila
     var scroll = 0f
     var anim: ValueAnimator? = null
+
+    // Escala actual del widget mientras su menú está abierto (se anima)
+    var pop = 1f
 
     // Última geometría aplicada a la vista
     var lastL = -1
@@ -291,6 +302,7 @@ internal class HomeRoot(
         override fun dispatchDraw(canvas: Canvas) {
             super.dispatchDraw(canvas)
             w.layer.drawOverlayDecorations(canvas)
+            w.layer.drawWidgetMenu(canvas)
         }
     }
 
@@ -353,7 +365,11 @@ internal class HomeRoot(
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-            target = if (w.wantsTouch(ev.x, ev.y)) w.layer else w.home
+            target = if (w.menuLeader != null || w.wantsTouch(ev.x, ev.y)) {
+                w.layer
+            } else {
+                w.home
+            }
         }
 
         val t = target ?: return false
@@ -393,6 +409,9 @@ internal class WidgetLayer(
 
     // Deslizar en vertical sobre una pila cambia de widget
     private var stackDrag = false
+
+    // El dedo que abrió el menú del widget sigue pulsado
+    private var menuGesture = false
     private var lastMoveY = 0f
     private var lastMoveT = 0L
     private var velY = 0f
@@ -422,6 +441,9 @@ internal class WidgetLayer(
     // ── Reparto de toques ──
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        // Con el menú abierto la capa se queda con todos los toques
+        if (w.menuLeader != null && !menuGesture) return true
+
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 beginGesture(ev)
@@ -445,6 +467,14 @@ internal class WidgetLayer(
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         val home = w.home
 
+        if (w.menuLeader != null && !menuGesture) {
+            if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                w.menuTap(ev.x, ev.y)
+            }
+
+            return true
+        }
+
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> return true
 
@@ -454,6 +484,8 @@ internal class WidgetLayer(
                 } else if (stackDrag) {
                     trackVelocity(ev)
                     downItem?.let { w.stackDragTo(it, ev.y - downY) }
+                } else if (menuGesture) {
+                    menuMove(ev)
                 } else if (home.editMode || longFired) {
                     editMove(ev)
                 } else {
@@ -535,6 +567,7 @@ internal class WidgetLayer(
     private fun endGesture() {
         dragItem?.let { w.root.restoreDraggedView(w.activeOf(it)) }
         stackDrag = false
+        menuGesture = false
         dragging = false
         dragDx = 0f
         dragDy = 0f
@@ -629,16 +662,13 @@ internal class WidgetLayer(
         if (!w.interactive()) return
 
         longFired = true
-
-        home.editMode = true
-        home.editJustEntered = true
+        menuGesture = true
 
         home.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
 
-        // Se puede arrastrar sin soltar el dedo
-        dragItem = item
+        // El widget crece un poco y sale el menú contextual
+        w.openMenu(item)
 
-        home.invalidate()
         invalidate()
     }
 
@@ -722,7 +752,7 @@ internal class WidgetLayer(
                 bottom + home.dp(26f)
             )
 
-            val labelText = w.activeOf(item).label
+            val labelText = if (w.menuLeader === item) "" else w.activeOf(item).label
 
             if (labelText.isNotEmpty() && !covered) {
                 val prevFilter = home.labelPaint.colorFilter
@@ -748,6 +778,158 @@ internal class WidgetLayer(
 
             if (home.editMode && !menuOpen) drawBadge(c, left, top)
         }
+    }
+
+    // Si el dedo se mueve con el menú recién abierto, se cierra y el widget
+    // pasa a arrastrarse en modo de edición
+    private fun menuMove(ev: MotionEvent) {
+        val home = w.home
+
+        val dx = ev.x - downX
+        val dy = ev.y - downY
+
+        if (abs(dx) <= slop * 2f && abs(dy) <= slop * 2f) return
+
+        w.closeMenu()
+        menuGesture = false
+
+        home.editMode = true
+        home.editJustEntered = true
+
+        dragItem = downItem
+
+        home.invalidate()
+
+        editMove(ev)
+    }
+
+    private val glyphFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF111111.toInt()
+        style = Paint.Style.FILL
+    }
+
+    private val glyphThin = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF111111.toInt()
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    private val glyphRect = RectF()
+
+    private fun fitMenuText(text: String, p: Paint, maxW: Float): String {
+        if (p.measureText(text) <= maxW) return text
+
+        var t = text
+
+        while (t.isNotEmpty() && p.measureText(t + "…") > maxW) {
+            t = t.dropLast(1)
+        }
+
+        return t + "…"
+    }
+
+    // Icono de tamaño: 0 pequeño, 1 mediano, 2 grande
+    private fun drawSizeGlyph(c: Canvas, cx: Float, cy: Float, i: Int) {
+        val home = w.home
+
+        val gw = home.dp(if (i == 0) 19f else if (i == 1) 31f else 26f)
+        val gh = home.dp(if (i == 0) 19f else if (i == 1) 18f else 29f)
+
+        glyphRect.set(cx - gw / 2f, cy - gh / 2f, cx + gw / 2f, cy + gh / 2f)
+
+        glyphThin.strokeWidth = home.dp(1.8f)
+
+        c.drawRoundRect(glyphRect, home.dp(4.5f), home.dp(4.5f), glyphThin)
+
+        c.drawCircle(
+            glyphRect.left + home.dp(5.5f),
+            glyphRect.top + home.dp(5.5f),
+            home.dp(1.9f),
+            glyphFill
+        )
+
+        val lines = if (i == 0) 0 else if (i == 1) 1 else 3
+
+        glyphThin.strokeWidth = home.dp(1.4f)
+
+        for (k in 0 until lines) {
+            val y = glyphRect.bottom - home.dp(4.5f) - k * home.dp(3.6f)
+
+            c.drawLine(
+                glyphRect.left + home.dp(4.5f),
+                y,
+                glyphRect.right - home.dp(4.5f),
+                y,
+                glyphThin
+            )
+        }
+    }
+
+    // Menú de cristal que sale al mantener pulsado un widget o una pila:
+    // fila de tamaños y las opciones (Edit, Edit Stack, Edit Home Screen, Remove)
+    internal fun drawWidgetMenu(c: Canvas) {
+        val leader = w.menuLeader ?: return
+        val home = w.home
+
+        val p = w.mPanel
+        val rad = home.dp(28f)
+        val t = w.menuT
+        val sc = 0.9f + 0.1f * t
+
+        c.save()
+        c.scale(sc, sc, w.mPivotX, w.mPivotY)
+
+        c.drawRoundRect(p, rad, rad, w.mGlass)
+        c.drawRoundRect(p, rad, rad, home.menu.panelBorder)
+
+        // Fila de tamaños
+        val sizes = arrayOf(intArrayOf(2, 2), intArrayOf(4, 2), intArrayOf(4, 4))
+
+        for (i in 0 until 3) {
+            val b = w.mSizeBtns[i]
+            val selected = leader.cw == sizes[i][0] && leader.ch == sizes[i][1]
+
+            if (selected) {
+                val r = home.dp(14f)
+
+                glyphFill.color = 0x594F8FE8
+                c.drawRoundRect(b, r, r, glyphFill)
+                glyphFill.color = 0xFF111111.toInt()
+            }
+
+            drawSizeGlyph(c, b.centerX(), b.centerY(), i)
+        }
+
+        // Opciones
+        for (i in w.mRows.indices) {
+            val row = w.mRows[i]
+            val kind = w.mKinds[i]
+
+            val red = kind == WM_REMOVE
+            val tp = if (red) home.menu.textRed else home.menu.text
+            val color = if (red) 0xFFE53935.toInt() else 0xFF111111.toInt()
+
+            val cy = row.centerY()
+            val ix = row.left + home.dp(36f)
+
+            when (kind) {
+                WM_CONFIG -> SfSymbols.draw(c, "info.circle", ix, cy, home.dp(21f), color)
+                WM_STACK -> SfSymbols.draw(c, "square.stack", ix, cy, home.dp(21f), color)
+                WM_EDIT_HOME -> SfSymbols.draw(c, "square.grid.2x2.fill", ix, cy, home.dp(20f), color)
+                WM_REMOVE -> SfSymbols.draw(c, "minus.circle", ix, cy, home.dp(22f), color)
+            }
+
+            val fm = tp.fontMetrics
+
+            c.drawText(
+                fitMenuText(w.mLabels[i], tp, row.width() - home.dp(78f)),
+                row.left + home.dp(62f),
+                cy - (fm.ascent + fm.descent) / 2f,
+                tp
+            )
+        }
+
+        c.restore()
     }
 
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -908,6 +1090,20 @@ internal class HomeWidgets(
 
     private val tmp = RectF()
     private val tmp2 = RectF()
+
+    // ── Menú contextual de un widget o pila ──
+    internal var menuLeader: WidgetItem? = null
+    internal var menuT = 0f
+    internal val mPanel = RectF()
+    internal val mSizeBtns = Array(3) { RectF() }
+    internal val mRows = ArrayList<RectF>()
+    internal val mKinds = ArrayList<Int>()
+    internal val mLabels = ArrayList<String>()
+    internal var mPivotX = 0f
+    internal var mPivotY = 0f
+    private var mPop = 1f
+
+    internal val mGlass = Paint(Paint.ANTI_ALIAS_FLAG)
 
     private val preDraw = ViewTreeObserver.OnPreDrawListener {
         sync()
@@ -1388,6 +1584,329 @@ internal class HomeWidgets(
         home.invalidate()
 
         return true
+    }
+
+    // ── Menú contextual ──
+
+    // Abre el menú bajo el widget (o encima si no cabe). El widget crece solo
+    // lo que cabe en el hueco entre widgets para no chocar con nada
+    internal fun openMenu(item: WidgetItem) {
+        refreshPlacements()
+
+        if (!baseRect(item, tmp)) return
+
+        val gap = (home.cellH + home.iconSize) * 0.1235f
+        val pop = (1f + 0.8f * gap / tmp.width()).coerceAtMost(1.12f)
+
+        val shift = pageShift(item)
+        val cx = (tmp.left + tmp.right) / 2f + shift
+        val cy = (tmp.top + tmp.bottom) / 2f
+        val hw = tmp.width() * pop / 2f
+        val hh = tmp.height() * pop / 2f
+
+        val r = RectF(cx - hw, cy - hh, cx + hw, cy + hh)
+
+        val stack = item.stack.size > 1
+        val shown = activeOf(item)
+
+        mKinds.clear()
+        mLabels.clear()
+
+        mKinds.add(WM_CONFIG)
+        mLabels.add("Edit \u201c" + shown.label.ifEmpty { "Widget" } + "\u201d")
+
+        if (stack) {
+            mKinds.add(WM_STACK)
+            mLabels.add("Edit Stack")
+        }
+
+        mKinds.add(WM_EDIT_HOME)
+        mLabels.add("Edit Home Screen")
+
+        mKinds.add(WM_REMOVE)
+        mLabels.add(if (stack) "Remove Stack" else "Remove Widget")
+
+        val rowH = home.dp(43f)
+        val sizeH = home.dp(62f)
+        val padV = home.dp(9.5f)
+        val margin = home.dp(16f)
+        val panelW = min(home.width * 0.62f, home.dp(280f))
+        val panelH = padV * 2f + sizeH + rowH * mKinds.size
+
+        var top = r.bottom + home.dp(12f)
+        var below = true
+
+        if (top + panelH > home.height - home.bottomInset - margin) {
+            top = r.top - home.dp(12f) - panelH
+            below = false
+        }
+
+        if (top < home.topInset + home.dp(8f)) {
+            top = home.topInset + home.dp(8f)
+        }
+
+        val leftSide = r.centerX() < home.width * 0.45f
+
+        var left = if (leftSide) r.left else r.right - panelW
+
+        left = left.coerceIn(margin, home.width - margin - panelW)
+
+        mPanel.set(left, top, left + panelW, top + panelH)
+
+        mPivotX = if (leftSide) left else left + panelW
+        mPivotY = if (below) top else top + panelH
+
+        val inner = panelW - home.dp(24f)
+        val each = inner / 3f
+
+        for (i in 0 until 3) {
+            val l = left + home.dp(12f) + i * each
+
+            mSizeBtns[i].set(
+                l + home.dp(8f),
+                top + padV + home.dp(4f),
+                l + each - home.dp(8f),
+                top + padV + sizeH - home.dp(4f)
+            )
+        }
+
+        mRows.clear()
+
+        for (i in mKinds.indices) {
+            val y = top + padV + sizeH + i * rowH
+
+            mRows.add(RectF(left, y, left + panelW, y + rowH))
+        }
+
+        mGlass.shader = LinearGradient(
+            left,
+            top,
+            left + panelW,
+            top + panelH,
+            0xF4EEF3FF.toInt(),
+            0xF2E3F3F2.toInt(),
+            Shader.TileMode.CLAMP
+        )
+
+        mPop = pop
+        menuT = 0f
+        menuLeader = item
+
+        home.invalidate()
+        root.dragOverlay.invalidate()
+    }
+
+    internal fun closeMenu() {
+        if (menuLeader == null) return
+
+        menuLeader = null
+        menuT = 0f
+
+        home.invalidate()
+        layer.invalidate()
+        root.dragOverlay.invalidate()
+    }
+
+    internal fun menuTap(x: Float, y: Float) {
+        val leader = menuLeader ?: return
+
+        if (!mPanel.contains(x, y)) {
+            closeMenu()
+            return
+        }
+
+        val sizes = arrayOf(intArrayOf(2, 2), intArrayOf(4, 2), intArrayOf(4, 4))
+
+        for (i in 0 until 3) {
+            if (mSizeBtns[i].contains(x, y)) {
+                closeMenu()
+                resizeWidget(leader, sizes[i][0], sizes[i][1])
+                return
+            }
+        }
+
+        for (i in mRows.indices) {
+            if (!mRows[i].contains(x, y)) continue
+
+            val kind = mKinds[i]
+
+            closeMenu()
+
+            when (kind) {
+                WM_CONFIG -> editWidgetConfig(leader)
+
+                WM_STACK -> editStack(leader)
+
+                WM_EDIT_HOME -> {
+                    home.editMode = true
+                    home.editJustEntered = true
+                    home.invalidate()
+                }
+
+                WM_REMOVE -> {
+                    if (leader.stack.size > 1) {
+                        confirmRemoveStack(leader)
+                    } else {
+                        confirmRemove(leader)
+                    }
+                }
+            }
+
+            return
+        }
+    }
+
+    // Ajustes del widget que se está viendo (su pantalla de configuración)
+    private fun editWidgetConfig(item: WidgetItem) {
+        val a = activeOf(item)
+        val info = providerInfo(a.id)
+
+        if (info == null || info.configure == null) {
+            toast("Este widget no tiene ajustes")
+            return
+        }
+
+        try {
+            host.startAppWidgetConfigureActivityForResult(
+                act,
+                a.id,
+                0,
+                REQ_WIDGET_EDIT,
+                null
+            )
+        } catch (e: Throwable) {
+            toast("No se pudo abrir los ajustes")
+        }
+    }
+
+    // Lista los widgets de la pila para quitar alguno
+    private fun editStack(leader: WidgetItem) {
+        val ids = ArrayList<Int>(leader.stack)
+
+        val names = ArrayList<String>()
+
+        for (i in ids.indices) {
+            val label = items[ids[i]]?.label ?: ""
+
+            names.add("${i + 1}. " + label.ifEmpty { "Widget" })
+        }
+
+        AlertDialog.Builder(act)
+            .setTitle("Edit Stack")
+            .setItems(names.toTypedArray()) { _, which ->
+                val target = items[ids[which]] ?: return@setItems
+
+                AlertDialog.Builder(act)
+                    .setTitle("Remove Widget")
+                    .setMessage("¿Quitar este widget de la pila?")
+                    .setPositiveButton("Remove") { _, _ ->
+                        removeWidget(target)
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+            .setNegativeButton("Done", null)
+            .show()
+    }
+
+    private fun confirmRemoveStack(leader: WidgetItem) {
+        AlertDialog.Builder(act)
+            .setTitle("Remove Stack")
+            .setMessage("¿Quitar esta pila del inicio?")
+            .setPositiveButton("Remove") { _, _ ->
+                val ids = ArrayList<Int>(leader.stack)
+
+                for (id in ids.reversed()) {
+                    items[id]?.let { removeWidget(it) }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // Cambia el tamaño (2x2, 4x2 o 4x4) de un widget o de toda su pila
+    private fun resizeWidget(leader: WidgetItem, ncw: Int, nch: Int) {
+        if (leader.cw == ncw && leader.ch == nch) return
+
+        val store = home.store
+        val cols = home.cols
+        val rows = home.rows
+        val slot = store.widgetSlot(leader.id)
+
+        val oldPage = leader.page
+        val cells = store.pages.getOrNull(oldPage) ?: return
+
+        for (i in cells.indices) {
+            if (cells[i] == slot) cells[i] = null
+        }
+
+        fun fits(cs: Array<String?>, col: Int, row: Int): Boolean {
+            if (col < 0 || row < 0) return false
+            if (col + ncw > cols || row + nch > rows) return false
+
+            for (r in 0 until nch) {
+                for (c in 0 until ncw) {
+                    if (cs[(row + r) * cols + col + c] != null) return false
+                }
+            }
+
+            return true
+        }
+
+        var page = oldPage
+        var col = leader.col.coerceIn(0, cols - ncw)
+        var row = leader.row.coerceIn(0, rows - nch)
+
+        if (!fits(cells, col, row)) {
+            var found = false
+
+            loop@ for (r in 0..(rows - nch)) {
+                for (c in 0..(cols - ncw)) {
+                    if (fits(cells, c, r)) {
+                        col = c
+                        row = r
+                        found = true
+                        break@loop
+                    }
+                }
+            }
+
+            if (!found) {
+                val spot = findSpot(ncw, nch)
+
+                page = spot[0]
+                col = spot[1]
+                row = spot[2]
+            }
+        }
+
+        val target = store.pages[page]
+
+        for (r in 0 until nch) {
+            for (c in 0 until ncw) {
+                target[(row + r) * cols + col + c] = slot
+            }
+        }
+
+        leader.cw = ncw
+        leader.ch = nch
+
+        for (id in leader.stack) {
+            items[id]?.let {
+                it.cw = ncw
+                it.ch = nch
+            }
+        }
+
+        store.save()
+        saveMeta()
+
+        refreshPlacements()
+
+        if (page != home.currentPage) home.animateToPage(page)
+
+        layer.invalidate()
+        home.invalidate()
     }
 
     // ── Pilas ──
@@ -1959,6 +2478,23 @@ internal class HomeWidgets(
 
         refreshPlacements()
 
+        // El menú se cierra si algo más toma el control del inicio
+        if (
+            menuLeader != null &&
+            (home.editMode || home.openFolderId != null || home.menu.open)
+        ) {
+            closeMenu()
+        }
+
+        if (menuLeader != null && menuT < 1f) {
+            menuT += (1f - menuT) * 0.4f
+
+            if (1f - menuT < 0.02f) menuT = 1f
+
+            home.invalidate()
+            root.dragOverlay.invalidate()
+        }
+
         // Con una carpeta abierta el fondo se desenfoca y los widgets,
         // que están detrás, se desvanecen
         val target = if (home.openFolderId != null) 0f else 1f
@@ -2050,6 +2586,20 @@ internal class HomeWidgets(
                 item
             }
 
+            // Crecimiento animado mientras su menú está abierto
+            if (item === lead) {
+                val popTarget = if (menuLeader === lead) mPop else 1f
+
+                if (lead.pop != popTarget) {
+                    lead.pop += (popTarget - lead.pop) * 0.35f
+
+                    if (abs(popTarget - lead.pop) < 0.002f) lead.pop = popTarget
+
+                    home.invalidate()
+                    overlayChanged = true
+                }
+            }
+
             // Pila: cada widget va desplazado según su posición respecto al
             // activo y solo se ve la parte que cae dentro del hueco
             val inStack = lead.stack.size > 1
@@ -2092,7 +2642,7 @@ internal class HomeWidgets(
 
             var tx = shift
             var ty = stackY
-            var scale = 1f
+            var scale = lead.pop
 
             if (lead === layer.dragItem && layer.dragging) {
                 tx += layer.dragDx
