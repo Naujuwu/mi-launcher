@@ -430,6 +430,7 @@ internal class WidgetLayer(
     private val handleStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
     }
 
     private val handleFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1074,21 +1075,26 @@ internal class WidgetLayer(
         // Centro de la esquina del widget y radio de la línea central
         val cx = right - corner
         val cy = bottom - corner
-        val rho = corner + home.dp(1f)
-        val thick = home.dp(25f)
+        val rho = corner + home.dp(1.5f)
+        val thick = home.dp(13f)
 
-        // Línea central: sube un tramo por el borde derecho, rodea toda la
-        // curva de la esquina y sigue un tramo por el borde inferior, así la
-        // cápsula abraza la esquina como la de iOS
-        val ext = corner * 0.42f
-
-        arcRect.set(cx - rho, cy - rho, cx + rho, cy + rho)
-
+        // Línea central: sigue exactamente la esquina del widget (la misma
+        // superelipse con la que se recorta), de la derecha hacia abajo.
+        // Es corta y delgada, como el tirador real de iOS.
         handleLine.reset()
-        handleLine.moveTo(cx + rho, cy - ext)
-        handleLine.lineTo(cx + rho, cy)
-        handleLine.arcTo(arcRect, 0f, 90f)
-        handleLine.lineTo(cx - ext, cy + rho)
+
+        val steps = 24
+
+        for (i in 0..steps) {
+            val t = (Math.PI / 2) * i / steps
+            val x = Math.pow(Math.cos(t), 2.0 / 3.0)
+            val y = Math.pow(Math.sin(t), 2.0 / 3.0)
+
+            val px = (cx + x * rho).toFloat()
+            val py = (cy + y * rho).toFloat()
+
+            if (i == 0) handleLine.moveTo(px, py) else handleLine.lineTo(px, py)
+        }
 
         // Contorno de la cápsula: el trazo grueso con extremos redondos
         handleStroke.strokeWidth = thick
@@ -1103,7 +1109,7 @@ internal class WidgetLayer(
         val b = handleBounds.bottom
 
         // Resplandor suave por fuera
-        handleGlow.strokeWidth = home.dp(5f)
+        handleGlow.strokeWidth = home.dp(3f)
         c.drawPath(handleShape, handleGlow)
 
         // Cristal: más claro arriba a la izquierda, azul lavanda abajo
@@ -1124,7 +1130,7 @@ internal class WidgetLayer(
             Shader.TileMode.CLAMP
         )
 
-        handleRim.strokeWidth = home.dp(1.6f)
+        handleRim.strokeWidth = home.dp(1.3f)
 
         c.drawPath(handleShape, handleRim)
     }
@@ -2282,12 +2288,12 @@ internal class HomeWidgets(
 
         // Centro de la cápsula: sobre la diagonal de la esquina
         val corner = home.iconSize * WIDGET_RADIUS
-        val off = corner - 0.7071f * (corner + home.dp(1f))
+        val off = corner - 0.794f * (corner + home.dp(1.5f))
 
         val cx = tmp.right + pageShift(item) - off
         val cy = tmp.bottom - off
 
-        return hypot(x - cx, y - cy) <= home.dp(40f)
+        return hypot(x - cx, y - cy) <= home.dp(32f)
     }
 
     // Tamaño (2x2, 4x2 o 4x4) cuya esquina inferior derecha está más cerca
