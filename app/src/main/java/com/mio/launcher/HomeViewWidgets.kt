@@ -1045,7 +1045,7 @@ internal class WidgetLayer(
             }
 
             if (item.stack.size > 1) {
-                drawStackDots(c, item, right, top, bottom)
+                drawStackDots(c, item, right, top, bottom, shift + dx)
             }
 
             if (home.editMode && !menuOpen) {
@@ -1385,7 +1385,8 @@ internal class WidgetLayer(
         item: WidgetItem,
         right: Float,
         top: Float,
-        bottom: Float
+        bottom: Float,
+        offsetX: Float
     ) {
         val home = w.home
 
@@ -1419,7 +1420,12 @@ internal class WidgetLayer(
         val r = home.dp(2.2f)
         val step = home.dp(8f)
 
-        val cx = min(right + home.dp(11f), home.width - home.dp(8f))
+        // El límite de pantalla se mueve con el widget (cambio de página o
+        // arrastre), así los puntos no se quedan pegados al borde
+        val cx = min(
+            right + home.dp(11f),
+            home.width - home.dp(8f) + offsetX
+        )
         val startY = (top + bottom) / 2f - (n - 1) * step / 2f
 
         for (i in 0 until n) {
