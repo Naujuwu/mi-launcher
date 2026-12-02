@@ -80,51 +80,7 @@ private fun drawLiquidRefraction(
     c.drawRect(rect, p)
     p.shader = null
 
-    p.style = Paint.Style.STROKE
-    p.strokeCap = Paint.Cap.ROUND
-    p.strokeWidth = 1f
-
-    p.color = Color.argb(
-        (42 * strength).toInt(),
-        255, 255, 255
-    )
-
-    val curve = Path().apply {
-        moveTo(
-            rect.left - rect.width() * 0.1f,
-            rect.top + rect.height() * 0.32f
-        )
-        quadTo(
-            rect.centerX(),
-            rect.top - rect.height() * 0.08f,
-            rect.right + rect.width() * 0.1f,
-            rect.top + rect.height() * 0.28f
-        )
-    }
-
-    c.drawPath(curve, p)
-
-    p.strokeWidth = 0.7f
-
-    p.color = Color.argb(
-        (23 * strength).toInt(),
-        255, 255, 255
-    )
-
-    val lowerCurve = Path().apply {
-        moveTo(
-            rect.left,
-            rect.bottom - rect.height() * 0.18f
-        )
-        quadTo(
-            rect.centerX(),
-            rect.bottom + rect.height() * 0.08f,
-            rect.right,
-            rect.bottom - rect.height() * 0.22f
-        )
-    }
-
-    c.drawPath(lowerCurve, p)
+    // Sin líneas curvas de reflejo: solo quedan los degradados suaves
 
     c.restore()
 }
