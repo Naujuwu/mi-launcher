@@ -14,7 +14,6 @@ import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
-import android.graphics.LightingColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
@@ -984,9 +983,8 @@ internal class WidgetLayer(
             home.menu.alert
         ) return
 
-        // Con el menú contextual abierto la etiqueta se queda, pero
-        // oscurecida como el resto de etiquetas (el velo del menú se
-        // dibuja debajo de esta capa) y solo si el panel no la tapa
+        // Con el menú contextual abierto la etiqueta se queda igual (sin
+        // oscurecer) y solo se omite si el panel la tapa
         val menuOpen = home.menu.open
 
         for (item in w.items.values) {
@@ -1015,21 +1013,12 @@ internal class WidgetLayer(
             val labelText = if (w.menuLeader === item) "" else w.activeOf(item).label
 
             if (labelText.isNotEmpty() && !covered) {
-                val prevFilter = home.labelPaint.colorFilter
-
-                if (menuOpen) {
-                    home.labelPaint.colorFilter =
-                        LightingColorFilter(0xFFB3B3B3.toInt(), 0)
-                }
-
                 c.drawText(
                     home.fit(labelText, (right - left) - home.dp(6f)),
                     (left + right) / 2f,
                     bottom + home.dp(17f),
                     home.labelPaint
                 )
-
-                home.labelPaint.colorFilter = prevFilter
             }
 
             if (item.stack.size > 1) {
