@@ -494,19 +494,24 @@ class HomeView(internal val act: Activity) : View(act) {
     internal fun drawMenuScrim(c: Canvas) {
         val f = menuScrimFraction()
 
-        if (f <= 0f) return
+        // scrimStart == 0 significa que no hay ningún menú abierto
+        if (scrimStart == 0L) return
 
-        scrimPaint.color = (MENU_SCRIM_ALPHA * f).toInt() shl 24
+        if (f > 0f) {
+            scrimPaint.color = (MENU_SCRIM_ALPHA * f).toInt() shl 24
 
-        c.save()
+            c.save()
 
-        if (!menu.open && scrimHoleOn) {
-            c.clipOutPath(scrimHolePath)
+            if (!menu.open && scrimHoleOn) {
+                c.clipOutPath(scrimHolePath)
+            }
+
+            c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrimPaint)
+            c.restore()
         }
 
-        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrimPaint)
-        c.restore()
-
+        // Mantener el fundido en marcha aunque nada más invalide la vista
+        // (con el menú de una app no hay otra animación que lo haga)
         if (f < 1f) {
             postInvalidateOnAnimation()
 
