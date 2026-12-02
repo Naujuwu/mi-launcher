@@ -26,12 +26,19 @@ internal const val MENU_UNHIDE = 4
 internal const val MENU_RENAME = 5
 internal const val MENU_REMOVE_FOLDER = 6
 internal const val MENU_ADDHOME = 7
+internal const val MENU_LOCK = 8
 
 // Botones del diálogo de Remove App
 internal const val ALERT_DELETE = 0
 internal const val ALERT_OFFHOME = 1
 internal const val ALERT_CANCEL = 2
 internal const val ALERT_HIDE = 3
+internal const val ALERT_LOCK = 4
+internal const val ALERT_LOCK_HIDE = 5
+
+private val lockBluePill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFF0A84FF.toInt()
+}
 
 internal class AlertBtn(
     val label: String,
@@ -301,11 +308,11 @@ internal fun HomeView.openAppMenu(
                 list.add(MenuItem("Add to Home Screen", MENU_ADDHOME))
                 list.add(MenuItem("Unhide App", MENU_UNHIDE))
             } else {
-                list.add(MenuItem("Hide App", MENU_HIDE))
+                list.add(MenuItem(lockLabel(pkg), MENU_LOCK))
             }
         } else {
             list.add(MenuItem("Edit Home Screen", MENU_EDIT))
-            list.add(MenuItem("Hide App", MENU_HIDE))
+            list.add(MenuItem(lockLabel(pkg), MENU_LOCK))
         }
 
         list.add(MenuItem("Remove App", MENU_REMOVE))
@@ -479,6 +486,17 @@ private fun HomeView.menuTap(x: Float, y: Float) {
         return
     }
 
+    // Require Face ID abre su diálogo de confirmación, sin cerrar el menú
+    if (
+        item != null &&
+        pkg != null &&
+        item.kind == MENU_LOCK &&
+        !isAppLocked(pkg)
+    ) {
+        showLockAlert(pkg)
+        return
+    }
+
     closeAppMenu()
 
     if (item == null || pkg == null) return
@@ -512,6 +530,8 @@ private fun HomeView.menuTap(x: Float, y: Float) {
             if (openFolderId != null) closeFolder()
             libHide(pkg)
         }
+
+        MENU_LOCK -> toggleAppLock(pkg)
 
         MENU_UNHIDE -> libUnhide(pkg)
 
@@ -593,6 +613,10 @@ private fun HomeView.showRemoveAlert(pkg: String, withHide: Boolean = false) {
         menu.alertBtns.add(AlertBtn("Cancel", ALERT_CANCEL, blue, true))
     }
 
+    layoutAlert(message)
+}
+
+private fun HomeView.layoutAlert(message: String) {
     val panelW = min(width * 0.72f, dp(290f))
     val pad = dp(20f)
 
@@ -641,6 +665,38 @@ private fun HomeView.showRemoveAlert(pkg: String, withHide: Boolean = false) {
 
     menu.alert = true
     invalidate()
+}
+
+// Diálogo de Require Face ID (estilo iOS): Require / Hide and Require / Cancel
+private fun HomeView.showLockAlert(pkg: String) {
+    val label = apps[pkg]?.label ?: pkg
+    val blue = 0xFF0A84FF.toInt()
+
+    menu.alertBtns.clear()
+
+    menu.alertWide = false
+    menu.alertAction = null
+    menu.alertTitleText.textSize = 18f * dp(1f)
+    menu.alertBodyText.textSize = 14f * dp(1f)
+    menu.alertBodyText.color = 0xFF5F6670.toInt()
+    menu.alertBtnText.textSize = 16f * dp(1f)
+
+    // El nombre de la app se recorta para que el título quepa en una línea
+    val panelW = min(width * 0.72f, dp(290f))
+    val prefix = "Require Face ID for \u201c"
+    val suffix = "\u201d?"
+    val room = panelW - dp(40f) -
+        menu.alertTitleText.measureText(prefix + suffix)
+
+    menu.alertTitle = prefix + menuFit(label, menu.alertTitleText, room) + suffix
+
+    menu.alertBtns.add(AlertBtn("Require Face ID", ALERT_LOCK, blue, true))
+    menu.alertBtns.add(
+        AlertBtn("Hide and Require Face ID", ALERT_LOCK_HIDE, blue, false)
+    )
+    menu.alertBtns.add(AlertBtn("Cancel", ALERT_CANCEL, blue, true))
+
+    layoutAlert("This app will require Face ID or your passcode to open.")
 }
 
 // Diálogo de confirmación ancho (iOS 26): título, texto y dos píldoras
@@ -785,6 +841,14 @@ private fun HomeView.alertTap(x: Float, y: Float) {
             if (openFolderId != null) closeFolder()
             libHide(pkg)
         }
+
+        ALERT_LOCK -> setAppLocked(pkg, true)
+
+        ALERT_LOCK_HIDE -> {
+            setAppLocked(pkg, true)
+            if (openFolderId != null) closeFolder()
+            libHide(pkg)
+        }
     }
 }
 
@@ -867,14 +931,22 @@ private fun HomeView.drawRemoveAlert(c: Canvas) {
 
     for (b in menu.alertBtns) {
         val h = b.rect.height() / 2f
-        val fill = if (b.kind == ALERT_CANCEL) menu.alertPillCancel else menu.alertPillFill
+        val fill = when (b.kind) {
+            ALERT_LOCK -> lockBluePill
+            ALERT_CANCEL -> menu.alertPillCancel
+            else -> menu.alertPillFill
+        }
 
         c.drawRoundRect(b.rect, h, h, fill)
 
         val tp = menu.alertBtnText
 
-        // Texto negro, salvo la acción destructiva en rojo
-        tp.color = if (b.kind == ALERT_DELETE) 0xFFE53935.toInt() else 0xFF000000.toInt()
+        // Texto negro; rojo en la acción destructiva; blanco sobre el botón azul
+        tp.color = when (b.kind) {
+            ALERT_DELETE -> 0xFFE53935.toInt()
+            ALERT_LOCK -> 0xFFFFFFFF.toInt()
+            else -> 0xFF000000.toInt()
+        }
         tp.typeface = SfFont.medium()
 
         val fm = tp.fontMetrics
@@ -987,6 +1059,10 @@ internal fun HomeView.drawAppMenu(c: Canvas) {
 
             MENU_UNHIDE -> {
                 SfSymbols.draw(c, "eye.fill", ix, cy, dp(15f), glyphColor)
+            }
+
+            MENU_LOCK -> {
+                SfSymbols.draw(c, "faceid", ix, cy, dp(21f), glyphColor)
             }
         }
 
