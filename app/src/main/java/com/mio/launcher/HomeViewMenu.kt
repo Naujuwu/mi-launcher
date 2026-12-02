@@ -824,7 +824,7 @@ internal fun HomeView.drawEditDone(c: Canvas) {
     val w = dp(72f)
     val h = dp(32f)
 
-    val right = width - dp(20f)
+    val right = width - dp(EDIT_PILL_MARGIN_DP)
     val top = editPillTop()
 
     editDoneRect.set(right - w, top, right, top + h)
@@ -832,14 +832,15 @@ internal fun HomeView.drawEditDone(c: Canvas) {
     c.drawRoundRect(editDoneRect, h / 2f, h / 2f, menu.panelFill)
     c.drawRoundRect(editDoneRect, h / 2f, h / 2f, menu.panelBorder)
 
-    val label = "Done"
-    val fm = menu.text.fontMetrics
-
-    c.drawText(
-        label,
-        editDoneRect.centerX() - menu.text.measureText(label) / 2f,
-        editDoneRect.centerY() - (fm.ascent + fm.descent) / 2f,
-        menu.text
+    SfSymbols.draw(
+        c,
+        "checkmark",
+        editDoneRect.centerX(),
+        editDoneRect.centerY(),
+        dp(17f),
+        EDIT_PILL_GLYPH,
+        255,
+        0.09f
     )
 }
 
