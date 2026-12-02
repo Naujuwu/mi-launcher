@@ -1148,7 +1148,7 @@ internal class WidgetLayer(
         val cx = right - corner
         val cy = bottom - corner
         val rho = corner + outward
-        val hh = home.dp(14f) / 2f
+        val hh = home.dp(17f) / 2f
 
         val n = 36
         val px = FloatArray(n + 1)
@@ -2509,9 +2509,9 @@ internal class HomeWidgets(
     internal fun handleOutward(item: WidgetItem): Float {
         val plate = if (item.stack.size > 1) home.dp(5f) else 0f
 
-        // Centro del tirador sobre la línea: el borde del widget, o el
-        // centro del aro de la placa si es una pila
-        return plate * 0.55f
+        // Centro del tirador justo sobre la línea exterior de la placa si es
+        // una pila; en un widget suelto, un poco fuera de su borde
+        return if (plate > 0f) plate + home.dp(0.5f) else home.dp(2.5f)
     }
 
     // ¿El dedo toca el tirador de la esquina inferior derecha?
