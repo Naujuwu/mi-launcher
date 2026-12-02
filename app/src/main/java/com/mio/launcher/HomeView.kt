@@ -524,7 +524,9 @@ class HomeView(internal val act: Activity) : View(act) {
 
     // Sombra de las etiquetas según lo claro que sea el wallpaper
 
-    private var lightWallpaper = false
+    internal var lightWallpaper = false
+        private set
+
     private var wallpaperListener: Any? = null
 
     private fun watchWallpaper() {
