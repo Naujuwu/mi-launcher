@@ -35,6 +35,7 @@ internal const val ALERT_CANCEL = 2
 internal const val ALERT_HIDE = 3
 internal const val ALERT_LOCK = 4
 internal const val ALERT_LOCK_HIDE = 5
+internal const val ALERT_REMOVE_FOLDER = 6
 
 private val lockBluePill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = 0xFF0A84FF.toInt()
@@ -72,6 +73,7 @@ internal class MenuState(density: Float) {
     // Diálogo de Remove App (estilo iOS)
     var alert = false
     var alertTitle = ""
+    var alertTitleLines: List<String> = emptyList()
     var alertLines: List<String> = emptyList()
     val alertBtns = ArrayList<AlertBtn>()
     val alertPanel = RectF()
@@ -622,7 +624,14 @@ private fun HomeView.layoutAlert(message: String) {
 
     menu.alertLines = menuWrap(message, menu.alertBodyText, panelW - pad * 2f)
 
-    val titleH = dp(22f)
+    // El título baja a otra línea si no cabe, así el nombre sale completo
+    menu.alertTitleLines = menuWrap(
+        menu.alertTitle,
+        menu.alertTitleText,
+        panelW - pad * 2f
+    ).map { menuFit(it, menu.alertTitleText, panelW - pad * 2f) }
+
+    val titleH = menu.alertTitleLines.size * dp(22f)
     val lineH = dp(18f)
     val btnH = dp(44f)
     val gap = dp(8f)
@@ -667,6 +676,40 @@ private fun HomeView.layoutAlert(message: String) {
     invalidate()
 }
 
+// Diálogo al pulsar el "−" de una carpeta en el modo de edición
+internal fun HomeView.openFolderRemoveAlert(slot: String) {
+    val name = store.getFolderFromSlot(slot)?.name ?: "Folder"
+    val blue = 0xFF0A84FF.toInt()
+
+    menu.items = emptyList()
+    menu.rows.clear()
+    menu.pkg = slot
+    menu.inLibrary = false
+    menu.fromFolder = false
+    menu.gesture = false
+    menu.open = true
+
+    menu.alertBtns.clear()
+
+    menu.alertWide = false
+    menu.alertAction = null
+    menu.alertTitleText.textSize = 18f * dp(1f)
+    menu.alertBodyText.textSize = 14f * dp(1f)
+    menu.alertBodyText.color = 0xFF5F6670.toInt()
+    menu.alertBtnText.textSize = 16f * dp(1f)
+
+    menu.alertTitle = "Remove \u201c$name\u201d?"
+
+    menu.alertBtns.add(
+        AlertBtn("Remove from Home Screen", ALERT_REMOVE_FOLDER, blue, true)
+    )
+    menu.alertBtns.add(AlertBtn("Cancel", ALERT_CANCEL, blue, true))
+
+    layoutAlert(
+        "Removing from Home Screen will keep all apps from the folder in your App Library."
+    )
+}
+
 // Diálogo de Require Face ID (estilo iOS): Require / Hide and Require / Cancel
 private fun HomeView.showLockAlert(pkg: String) {
     val label = apps[pkg]?.label ?: pkg
@@ -681,14 +724,7 @@ private fun HomeView.showLockAlert(pkg: String) {
     menu.alertBodyText.color = 0xFF5F6670.toInt()
     menu.alertBtnText.textSize = 16f * dp(1f)
 
-    // El nombre de la app se recorta para que el título quepa en una línea
-    val panelW = min(width * 0.72f, dp(290f))
-    val prefix = "Require Face ID for \u201c"
-    val suffix = "\u201d?"
-    val room = panelW - dp(40f) -
-        menu.alertTitleText.measureText(prefix + suffix)
-
-    menu.alertTitle = prefix + menuFit(label, menu.alertTitleText, room) + suffix
+    menu.alertTitle = "Require Face ID for \u201c$label\u201d?"
 
     menu.alertBtns.add(AlertBtn("Require Face ID", ALERT_LOCK, blue, true))
     menu.alertBtns.add(
@@ -842,6 +878,8 @@ private fun HomeView.alertTap(x: Float, y: Float) {
             libHide(pkg)
         }
 
+        ALERT_REMOVE_FOLDER -> removeFolder(pkg)
+
         ALERT_LOCK -> setAppLocked(pkg, true)
 
         ALERT_LOCK_HIDE -> {
@@ -913,18 +951,22 @@ private fun HomeView.drawRemoveAlert(c: Canvas) {
     c.drawRoundRect(p, rad, rad, menu.alertGlass)
     c.drawRoundRect(p, rad, rad, menu.alertRim)
 
-    c.drawText(
-        menu.alertTitle,
-        p.left + pad,
-        p.top + pad + dp(17f),
-        menu.alertTitleText
-    )
+    for (i in menu.alertTitleLines.indices) {
+        c.drawText(
+            menu.alertTitleLines[i],
+            p.left + pad,
+            p.top + pad + dp(17f) + i * dp(22f),
+            menu.alertTitleText
+        )
+    }
+
+    val titleH = menu.alertTitleLines.size * dp(22f)
 
     for (i in menu.alertLines.indices) {
         c.drawText(
             menu.alertLines[i],
             p.left + pad,
-            p.top + pad + dp(22f) + dp(6f) + dp(13f) + i * dp(18f),
+            p.top + pad + titleH + dp(6f) + dp(13f) + i * dp(18f),
             menu.alertBodyText
         )
     }
@@ -932,7 +974,7 @@ private fun HomeView.drawRemoveAlert(c: Canvas) {
     for (b in menu.alertBtns) {
         val h = b.rect.height() / 2f
         val fill = when (b.kind) {
-            ALERT_LOCK -> lockBluePill
+            ALERT_LOCK, ALERT_REMOVE_FOLDER -> lockBluePill
             ALERT_CANCEL -> menu.alertPillCancel
             else -> menu.alertPillFill
         }
@@ -944,7 +986,7 @@ private fun HomeView.drawRemoveAlert(c: Canvas) {
         // Texto negro; rojo en la acción destructiva; blanco sobre el botón azul
         tp.color = when (b.kind) {
             ALERT_DELETE -> 0xFFE53935.toInt()
-            ALERT_LOCK -> 0xFFFFFFFF.toInt()
+            ALERT_LOCK, ALERT_REMOVE_FOLDER -> 0xFFFFFFFF.toInt()
             else -> 0xFF000000.toInt()
         }
         tp.typeface = SfFont.medium()
