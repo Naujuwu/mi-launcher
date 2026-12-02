@@ -26,6 +26,9 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // Fuente SF Pro desde assets/fonts (antes de crear las vistas)
+        SfFont.init(this)
+
         // Mostrar el wallpaper detrás del launcher.
         window.addFlags(
             WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER
