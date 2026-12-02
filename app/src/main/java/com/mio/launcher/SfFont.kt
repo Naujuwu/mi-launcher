@@ -285,3 +285,63 @@ internal object SfSymbols {
         return true
     }
 }
+
+/**
+ * Fuente SF Pro como texto por defecto del launcher.
+ *
+ * Usa assets/fonts/SFProRegular.ttf y assets/fonts/SF Pro - Semibold.ttf.
+ * Si algún archivo falta o falla, cae a la fuente del sistema.
+ *
+ * Uso:  SfFont.init(context)  (una vez, en MainActivity)
+ *       paint.typeface = SfFont.regular() / medium() / bold()
+ */
+internal object SfFont {
+
+    private const val REGULAR_ASSET = "fonts/SFProRegular.ttf"
+    private const val SEMIBOLD_ASSET = "fonts/SF Pro - Semibold.ttf"
+
+    @Volatile
+    private var regularTf: Typeface? = null
+
+    @Volatile
+    private var semiboldTf: Typeface? = null
+
+    @Volatile
+    private var mediumTf: Typeface? = null
+
+    fun init(context: Context) {
+        val assets = context.applicationContext.assets
+
+        if (regularTf == null) {
+            regularTf = try {
+                Typeface.createFromAsset(assets, REGULAR_ASSET)
+            } catch (e: Exception) {
+                null
+            }
+        }
+
+        if (semiboldTf == null) {
+            semiboldTf = try {
+                Typeface.createFromAsset(assets, SEMIBOLD_ASSET)
+            } catch (e: Exception) {
+                null
+            }
+        }
+
+        if (mediumTf == null) {
+            val base = regularTf
+
+            mediumTf = if (base != null && android.os.Build.VERSION.SDK_INT >= 28) {
+                Typeface.create(base, 500, false)
+            } else {
+                base
+            }
+        }
+    }
+
+    fun regular(): Typeface = regularTf ?: Typeface.DEFAULT
+
+    fun medium(): Typeface = mediumTf ?: regularTf ?: Typeface.DEFAULT
+
+    fun bold(): Typeface = semiboldTf ?: Typeface.DEFAULT_BOLD
+}
