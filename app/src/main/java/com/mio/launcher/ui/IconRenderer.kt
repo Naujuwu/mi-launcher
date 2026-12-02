@@ -1,6 +1,7 @@
 package com.mio.launcher.ui
 
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
@@ -372,6 +373,93 @@ object IconRenderer {
         c.restore()
     }
 
+    // ───────────── Profundidad 3D ─────────────
+
+    private val depthPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+
+    private val shadowBlurPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private val shadowDrawPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x52000000
+    }
+
+    /**
+     * Sombra suave del dibujo sobre el fondo: el símbolo parece flotar
+     * por encima de la base del icono.
+     */
+    private fun dropShadow(c: Canvas, src: Bitmap, s: Int) {
+        shadowBlurPaint.maskFilter = BlurMaskFilter(
+            s * 0.035f,
+            BlurMaskFilter.Blur.NORMAL
+        )
+
+        val off = IntArray(2)
+        val alpha = src.extractAlpha(shadowBlurPaint, off)
+
+        c.drawBitmap(
+            alpha,
+            off[0].toFloat(),
+            off[1].toFloat() + s * 0.028f,
+            shadowDrawPaint
+        )
+
+        alpha.recycle()
+    }
+
+    /**
+     * Volumen de la base: más luz arriba, más sombra abajo y un borde
+     * oscuro fino que da grosor. La luz de las esquinas se dibuja después
+     * y queda por encima.
+     */
+    private fun depthShading(c: Canvas, path: Path, size: Float) {
+        c.save()
+        c.clipPath(path)
+
+        depthPaint.shader = LinearGradient(
+            0f,
+            0f,
+            0f,
+            size,
+            intArrayOf(
+                0x1CFFFFFF,
+                0x00FFFFFF,
+                0x00000000,
+                0x14000000,
+                0x38000000
+            ),
+            floatArrayOf(0f, 0.32f, 0.55f, 0.78f, 1f),
+            Shader.TileMode.CLAMP
+        )
+
+        c.drawRect(0f, 0f, size, size, depthPaint)
+
+        // Sombra interior en el borde inferior, para que la base se vea gruesa
+        depthPaint.shader = RadialGradient(
+            size * 0.5f,
+            size * 1.08f,
+            size * 0.62f,
+            intArrayOf(0x00000000, 0x00000000, 0x2A000000),
+            floatArrayOf(0f, 0.72f, 1f),
+            Shader.TileMode.CLAMP
+        )
+
+        c.drawRect(0f, 0f, size, size, depthPaint)
+
+        depthPaint.shader = null
+
+        // Borde oscuro fino: contacto con la superficie
+        edgePaint.strokeWidth = size * 0.022f
+        edgePaint.color = 0x2E000000
+
+        c.drawPath(path, edgePaint)
+
+        c.restore()
+    }
+
     fun roundedIcon(d: Drawable, iconPx: Int, squircle: Path): Bitmap {
         val s = iconPx
 
@@ -398,7 +486,15 @@ object IconRenderer {
             }
             d.foreground?.let {
                 it.setBounds(-pad, -pad, s + pad, s + pad)
-                it.draw(rc)
+
+                // El primer plano flota sobre el fondo con su propia sombra
+                val layer = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+                it.draw(Canvas(layer))
+
+                dropShadow(rc, layer, s)
+                rc.drawBitmap(layer, 0f, 0f, null)
+
+                layer.recycle()
             }
         } else {
             // Se respeta la proporción del dibujo: nunca se estira
@@ -465,7 +561,13 @@ object IconRenderer {
 
         val composed = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
         val cc = Canvas(composed)
-        if (back != null) cc.drawColor(back)
+        if (back != null) {
+            cc.drawColor(back)
+
+            // Iconos sin capas: el símbolo también flota sobre la base
+            if (d !is AdaptiveIconDrawable) dropShadow(cc, source, s)
+        }
+
         cc.drawBitmap(source, 0f, 0f, null)
 
         if (source !== raw) source.recycle()
@@ -478,7 +580,10 @@ object IconRenderer {
         val oc = Canvas(out)
         oc.drawPath(sq, p)
 
-        // Luz en las esquinas, como en iOS 26
+        // Volumen 3D de la base
+        depthShading(oc, sq, s.toFloat())
+
+        // Luz en las esquinas, como en iOS 26 (queda por encima del volumen)
         cornerLight(oc, sq, 0f, 0f, s.toFloat())
 
         composed.recycle()
