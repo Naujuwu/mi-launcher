@@ -149,14 +149,14 @@ internal class LibraryState(density: Float) {
     val rowText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textSize = 16f * density
-        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        typeface = SfFont.regular()
         setShadowLayer(2f * density, 0f, 0.5f * density, 0x73000000)
     }
 
     val sectionText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textSize = 22f * density
-        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        typeface = SfFont.bold()
         setShadowLayer(2f * density, 0f, 0.5f * density, 0x73000000)
     }
 
@@ -164,7 +164,7 @@ internal class LibraryState(density: Float) {
         color = 0xE6FFFFFF.toInt()
         textSize = 9.5f * density
         textAlign = Paint.Align.CENTER
-        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        typeface = SfFont.bold()
     }
 
     val hidden = HashSet<String>()
@@ -218,7 +218,7 @@ internal class LibraryState(density: Float) {
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
         textSize = 14.5f * density
-        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        typeface = SfFont.regular()
         setShadowLayer(2f * density, 0f, 0.5f * density, 0x73000000)
     }
 
@@ -238,13 +238,13 @@ internal class LibraryState(density: Float) {
     val hint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xE6FFFFFF.toInt()
         textSize = 17f * density
-        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        typeface = SfFont.regular()
     }
 
     val title = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textSize = 34f * density
-        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        typeface = SfFont.bold()
         setShadowLayer(2f * density, 0f, 0.5f * density, 0x73000000)
     }
 }
@@ -1113,7 +1113,7 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
             color = Color.WHITE
             textSize = dp(16f)
             textAlign = Paint.Align.CENTER
-            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            typeface = SfFont.regular()
             setShadowLayer(dp(2f), 0f, dp(0.5f), 0x73000000)
         }
 
@@ -1510,13 +1510,13 @@ private val libClearStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 private val libNoTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = 0xD0E3E6F2.toInt()
     textAlign = Paint.Align.CENTER
-    typeface = Typeface.create("sans-serif", Typeface.BOLD)
+    typeface = SfFont.bold()
 }
 
 private val libNoSub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = 0xA0E3E6F2.toInt()
     textAlign = Paint.Align.CENTER
-    typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    typeface = SfFont.regular()
 }
 
 private val libWordSplit = Regex("[^\\p{L}\\p{N}]+")
@@ -1624,7 +1624,7 @@ internal fun HomeView.libStartSearchInput() {
         background = null
         setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(17f))
         setTextColor(Color.WHITE)
-        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        typeface = SfFont.regular()
         gravity = Gravity.CENTER_VERTICAL or Gravity.START
         setSingleLine(true)
         includeFontPadding = false
