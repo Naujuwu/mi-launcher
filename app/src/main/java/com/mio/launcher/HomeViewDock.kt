@@ -11,6 +11,9 @@ import android.graphics.RectF
 import android.graphics.Shader
 import kotlin.math.max
 
+// Puntos de página de la barra Search: sin sombra oscura para que se vean claros
+private val pageDotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
 private fun drawLiquidRefraction(
     c: Canvas,
     rect: RectF,
@@ -80,7 +83,51 @@ private fun drawLiquidRefraction(
     c.drawRect(rect, p)
     p.shader = null
 
-    // Sin líneas curvas de reflejo: solo quedan los degradados suaves
+    p.style = Paint.Style.STROKE
+    p.strokeCap = Paint.Cap.ROUND
+    p.strokeWidth = 1f
+
+    p.color = Color.argb(
+        (42 * strength).toInt(),
+        255, 255, 255
+    )
+
+    val curve = Path().apply {
+        moveTo(
+            rect.left - rect.width() * 0.1f,
+            rect.top + rect.height() * 0.32f
+        )
+        quadTo(
+            rect.centerX(),
+            rect.top - rect.height() * 0.08f,
+            rect.right + rect.width() * 0.1f,
+            rect.top + rect.height() * 0.28f
+        )
+    }
+
+    c.drawPath(curve, p)
+
+    p.strokeWidth = 0.7f
+
+    p.color = Color.argb(
+        (23 * strength).toInt(),
+        255, 255, 255
+    )
+
+    val lowerCurve = Path().apply {
+        moveTo(
+            rect.left,
+            rect.bottom - rect.height() * 0.18f
+        )
+        quadTo(
+            rect.centerX(),
+            rect.bottom + rect.height() * 0.08f,
+            rect.right,
+            rect.bottom - rect.height() * 0.22f
+        )
+    }
+
+    c.drawPath(lowerCurve, p)
 
     c.restore()
 }
@@ -192,9 +239,9 @@ internal fun HomeView.drawPill(c: Canvas) {
         )
 
         for (i in 0 until n) {
-            val baseA = if (i == active) 255 else 110
+            val baseA = if (i == active) 255 else 185
 
-            dotPaint.color = Color.argb(
+            pageDotPaint.color = Color.argb(
                 (baseA * dotsMix).toInt(),
                 255, 255, 255
             )
@@ -203,7 +250,7 @@ internal fun HomeView.drawPill(c: Canvas) {
                 x0 + i * dotGap,
                 cy,
                 dr,
-                dotPaint
+                pageDotPaint
             )
         }
     }
