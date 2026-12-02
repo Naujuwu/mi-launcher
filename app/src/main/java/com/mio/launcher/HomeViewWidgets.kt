@@ -391,6 +391,10 @@ internal class HomeRoot(
             ev.actionMasked == MotionEvent.ACTION_UP ||
             ev.actionMasked == MotionEvent.ACTION_CANCEL
         ) {
+            // Si el propio widget consumió el toque, la capa no llega a
+            // cerrar su gesto y los puntos de la pila se quedaban encendidos
+            w.layer.clearTouching()
+
             target = null
         }
 
@@ -418,7 +422,7 @@ internal class WidgetLayer(
 
     private val plateFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = 0x555B8FE8
+        color = 0x38FFFFFF
     }
 
     private val plateRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -438,16 +442,19 @@ internal class WidgetLayer(
     }
 
     private val handleGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        color = 0x3300D8FF
+        style = Paint.Style.FILL
+        color = 0x2600D8FF
     }
 
     private val handleRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
+        style = Paint.Style.FILL
     }
 
     private val handleLine = Path()
     private val handleShape = Path()
+    private val handleGlowShape = Path()
+    private val handleInner = Path()
+    private val handleRingShape = Path()
     private val handleBounds = RectF()
 
     private val previewRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -545,9 +552,6 @@ internal class WidgetLayer(
 
             val fillColor = plateFill.color
             val rimA = plateRim.alpha
-
-            // Fuera de edición la placa es de cristal neutro, no azul
-            if (!home.editMode) plateFill.color = 0x40FFFFFF
 
             plateFill.alpha = (plateFill.alpha * plateA).toInt()
             plateRim.alpha = (rimA * plateA).toInt()
@@ -785,6 +789,22 @@ internal class WidgetLayer(
         }
     }
 
+    // Apaga el estado "tocando" de todas las pilas y deja que sus puntos se
+    // desvanezcan solos
+    internal fun clearTouching() {
+        var any = false
+
+        for (item in w.items.values) {
+            if (item.touching) {
+                item.touching = false
+                item.dotsUntil = SystemClock.uptimeMillis() + 1200L
+                any = true
+            }
+        }
+
+        if (any) w.root.dragOverlay.invalidate()
+    }
+
     private fun endGesture() {
         removeCallbacks(edgeRun)
         removeCallbacks(longPress)
@@ -1019,7 +1039,12 @@ internal class WidgetLayer(
             if (home.editMode && !menuOpen) {
                 drawBadge(c, left, top)
 
-                if (!isDragged) drawHandle(c, right, bottom)
+                if (!isDragged) drawHandle(
+                        c,
+                        right,
+                        bottom,
+                        w.handleOutward(item)
+                    )
 
                 // Contorno del tamaño que se elegirá al soltar el tirador
                 if (resizing && item === downItem &&
@@ -1067,39 +1092,87 @@ internal class WidgetLayer(
 
     // Tirador de iOS: una cápsula curva y translúcida que sigue la curva de la
     // esquina inferior derecha del widget, con un filo de luz cian y blanco
-    private fun drawHandle(c: Canvas, right: Float, bottom: Float) {
+    private fun drawHandle(c: Canvas, right: Float, bottom: Float, outward: Float) {
         val home = w.home
 
         val corner = home.iconSize * WIDGET_RADIUS
 
-        // Centro de la esquina del widget y radio de la línea central
+        // Centro de la esquina del widget; la línea central de la cápsula
+        // sigue su misma superelipse, desplazada hacia afuera "outward"
         val cx = right - corner
         val cy = bottom - corner
-        val rho = corner + home.dp(1.5f)
-        val thick = home.dp(13f)
+        val rho = corner + outward
+        val hh = home.dp(13f) / 2f
 
-        // Línea central: sigue exactamente la esquina del widget (la misma
-        // superelipse con la que se recorta), de la derecha hacia abajo.
-        // Es corta y delgada, como el tirador real de iOS.
-        handleLine.reset()
+        val n = 36
+        val px = FloatArray(n + 1)
+        val py = FloatArray(n + 1)
+        val nx = FloatArray(n + 1)
+        val ny = FloatArray(n + 1)
 
-        val steps = 24
+        for (i in 0..n) {
+            val t = (Math.PI / 2) * i / n
 
-        for (i in 0..steps) {
-            val t = (Math.PI / 2) * i / steps
-            val x = Math.pow(Math.cos(t), 2.0 / 3.0)
-            val y = Math.pow(Math.sin(t), 2.0 / 3.0)
-
-            val px = (cx + x * rho).toFloat()
-            val py = (cy + y * rho).toFloat()
-
-            if (i == 0) handleLine.moveTo(px, py) else handleLine.lineTo(px, py)
+            px[i] = (cx + Math.pow(Math.cos(t), 2.0 / 3.0) * rho).toFloat()
+            py[i] = (cy + Math.pow(Math.sin(t), 2.0 / 3.0) * rho).toFloat()
         }
 
-        // Contorno de la cápsula: el trazo grueso con extremos redondos
-        handleStroke.strokeWidth = thick
-        handleShape.reset()
-        handleStroke.getFillPath(handleLine, handleShape)
+        // Normal hacia afuera en cada punto
+        for (i in 0..n) {
+            val a = maxOf(i - 1, 0)
+            val b = minOf(i + 1, n)
+
+            val tx = px[b] - px[a]
+            val ty = py[b] - py[a]
+            val len = hypot(tx, ty).coerceAtLeast(0.0001f)
+
+            nx[i] = ty / len
+            ny[i] = -tx / len
+        }
+
+        // Cada capa es el RELLENO de un único contorno cerrado. Los trazos
+        // translúcidos sobre una polilínea dejaban una costura en cada
+        // vértice, así que el filo y el brillo también son rellenos.
+        fun capsule(out: Path, half: Float) {
+            out.reset()
+
+            out.moveTo(px[0] + nx[0] * half, py[0] + ny[0] * half)
+
+            for (i in 1..n) {
+                out.lineTo(px[i] + nx[i] * half, py[i] + ny[i] * half)
+            }
+
+            val aEnd = Math.toDegrees(
+                Math.atan2(ny[n].toDouble(), nx[n].toDouble())
+            ).toFloat()
+
+            arcRect.set(px[n] - half, py[n] - half, px[n] + half, py[n] + half)
+            out.arcTo(arcRect, aEnd, 180f)
+
+            for (i in n - 1 downTo 0) {
+                out.lineTo(px[i] - nx[i] * half, py[i] - ny[i] * half)
+            }
+
+            val aStart = Math.toDegrees(
+                Math.atan2(-ny[0].toDouble(), -nx[0].toDouble())
+            ).toFloat()
+
+            arcRect.set(px[0] - half, py[0] - half, px[0] + half, py[0] + half)
+            out.arcTo(arcRect, aStart, 180f)
+
+            out.close()
+        }
+
+        val rimW = home.dp(1.3f)
+        val glowW = home.dp(1.5f)
+
+        capsule(handleGlowShape, hh + glowW)
+        capsule(handleShape, hh)
+        capsule(handleInner, hh - rimW)
+
+        // Filo = cápsula menos su interior
+        handleRingShape.reset()
+        handleRingShape.op(handleShape, handleInner, Path.Op.DIFFERENCE)
 
         handleShape.computeBounds(handleBounds, true)
 
@@ -1109,8 +1182,7 @@ internal class WidgetLayer(
         val b = handleBounds.bottom
 
         // Resplandor suave por fuera
-        handleGlow.strokeWidth = home.dp(3f)
-        c.drawPath(handleShape, handleGlow)
+        c.drawPath(handleGlowShape, handleGlow)
 
         // Cristal: más claro arriba a la izquierda, azul lavanda abajo
         handleFill.shader = LinearGradient(
@@ -1130,9 +1202,7 @@ internal class WidgetLayer(
             Shader.TileMode.CLAMP
         )
 
-        handleRim.strokeWidth = home.dp(1.3f)
-
-        c.drawPath(handleShape, handleRim)
+        c.drawPath(handleRingShape, handleRim)
     }
 
     // Si el dedo se mueve con el menú recién abierto, se cierra y el widget
@@ -2282,13 +2352,21 @@ internal class HomeWidgets(
         return true
     }
 
+    // Cuánto se separa el tirador del borde del widget: centrado sobre el
+    // contorno de la placa de la pila, o del propio widget si no es pila
+    internal fun handleOutward(item: WidgetItem): Float {
+        val plate = if (item.stack.size > 1) home.dp(5f) else 0f
+
+        return plate + home.dp(2.5f)
+    }
+
     // ¿El dedo toca el tirador de la esquina inferior derecha?
     internal fun handleHit(item: WidgetItem, x: Float, y: Float): Boolean {
         if (!baseRect(item, tmp)) return false
 
         // Centro de la cápsula: sobre la diagonal de la esquina
         val corner = home.iconSize * WIDGET_RADIUS
-        val off = corner - 0.794f * (corner + home.dp(1.5f))
+        val off = corner - 0.794f * (corner + handleOutward(item))
 
         val cx = tmp.right + pageShift(item) - off
         val cy = tmp.bottom - off
