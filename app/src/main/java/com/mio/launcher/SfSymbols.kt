@@ -44,7 +44,8 @@ internal object SfSymbols {
         "minus" to 60752,
         "lock" to 60706,
         "lock.fill" to 60695,
-        "faceid" to 60440
+        "faceid" to 60440,
+        "paintbrush.fill" to 60794
     )
 
     // En el .json hay dos símbolos con la etiqueta "magnifyingglass":
