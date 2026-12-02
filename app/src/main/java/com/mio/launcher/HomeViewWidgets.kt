@@ -989,22 +989,28 @@ internal class WidgetLayer(
             home.openFolderId != null ||
             home.widgetSheetOpen ||
             home.editMenuOpen ||
-            home.renameEdit != null ||
-            home.menu.alert
+            home.renameEdit != null
         ) return
 
-        // Con un menú abierto las etiquetas se oscurecen igual que el velo
-        // (el velo se dibuja debajo de esta capa) y solo se omiten si el
-        // panel las tapa
+        // Con un menú o un diálogo abierto las etiquetas se oscurecen igual
+        // que el velo (el velo se dibuja debajo de esta capa) y solo se
+        // omiten si el panel las tapa
         val menuOpen = home.menu.open
+        val alertOpen = home.menu.alert
 
         val dimF = home.menuScrimFraction()
-        val dimFilter = if (dimF > 0f) {
+        val dimFilter = if (alertOpen) {
+            // Mismo oscurecimiento que el fondo del diálogo (0x26 de alfa)
+            val v = (255 * (1f - 0x26 / 255f)).toInt()
+            LightingColorFilter(Color.rgb(v, v, v), 0)
+        } else if (dimF > 0f) {
             val v = (255 * (1f - MENU_SCRIM_ALPHA / 255f * dimF)).toInt()
             LightingColorFilter(Color.rgb(v, v, v), 0)
         } else {
             null
         }
+
+        val coverPanel = if (alertOpen) home.menu.alertPanel else home.menu.panel
 
         for (item in w.items.values) {
             if (item.stackLeader >= 0) continue
@@ -1022,16 +1028,27 @@ internal class WidgetLayer(
             val right = dr.right + shift + dx
             val bottom = dr.bottom + dy
 
-            val covered = menuOpen && home.menu.panel.intersects(
-                left,
-                bottom,
-                right,
-                bottom + home.dp(26f)
-            )
-
             val labelText = if (w.menuLeader === item) "" else w.activeOf(item).label
 
-            if (labelText.isNotEmpty() && !covered) {
+            val shown = if (labelText.isNotEmpty()) {
+                home.fit(labelText, (right - left) - home.dp(6f))
+            } else {
+                ""
+            }
+
+            // Solo se omite si el panel tapa el texto de la etiqueta, no todo
+            // el ancho del widget
+            val halfText = home.labelPaint.measureText(shown) / 2f + home.dp(4f)
+            val midX = (left + right) / 2f
+
+            val covered = menuOpen && coverPanel.intersects(
+                midX - halfText,
+                bottom + home.dp(3f),
+                midX + halfText,
+                bottom + home.dp(22f)
+            )
+
+            if (shown.isNotEmpty() && !covered) {
                 val prevFilter = home.labelPaint.colorFilter
 
                 if (dimFilter != null) {
@@ -1039,8 +1056,8 @@ internal class WidgetLayer(
                 }
 
                 c.drawText(
-                    home.fit(labelText, (right - left) - home.dp(6f)),
-                    (left + right) / 2f,
+                    shown,
+                    midX,
                     bottom + home.dp(17f),
                     home.labelPaint
                 )
