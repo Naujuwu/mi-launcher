@@ -3413,4 +3413,46 @@ internal class HomeWidgets(
                 }
             } else if (v.clipBounds != null) {
                 v.clipBounds = null
-     
+            }
+
+            if (v.visibility != vis) {
+                v.visibility = vis
+                overlayChanged = true
+            }
+
+            var tx = shift
+            var ty = stackY
+            var scale = lead.pop
+
+            if (lead === layer.dragItem && layer.dragging) {
+                tx += layer.dragDx
+                ty += layer.dragDy
+                // Mantener escala 1:1 para que el widget, su etiqueta y el
+                // botón de eliminar conserven exactamente la misma geometría.
+                scale = 1f
+            }
+
+            if (v.translationX != tx) {
+                v.translationX = tx
+                overlayChanged = true
+            }
+            if (v.translationY != ty) {
+                v.translationY = ty
+                overlayChanged = true
+            }
+            if (v.scaleX != scale) {
+                v.scaleX = scale
+                v.scaleY = scale
+                overlayChanged = true
+            }
+        }
+
+        // Redibujar la capa superior solo cuando cambie la geometría. Durante
+        // un swipe syncAnimationFrame() también la invalida en cada fotograma.
+        if (home.editMode && (overlayChanged || editChanged)) layer.invalidate()
+
+        if (overlayChanged || editChanged || overlayStateChanged) {
+            root.dragOverlay.invalidate()
+        }
+    }
+}
