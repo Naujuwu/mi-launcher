@@ -2404,18 +2404,17 @@ internal class HomeWidgets(
     }
 
     private fun confirmRemoveStack(leader: WidgetItem) {
-        AlertDialog.Builder(act)
-            .setTitle("Remove Stack")
-            .setMessage("¿Quitar esta pila del inicio?")
-            .setPositiveButton("Remove") { _, _ ->
-                val ids = ArrayList<Int>(leader.stack)
+        home.openConfirmAlert(
+            "Remove Stack?",
+            "Removing this widget stack will not delete any apps or data.",
+            "Remove"
+        ) {
+            val ids = ArrayList<Int>(leader.stack)
 
-                for (id in ids.reversed()) {
-                    items[id]?.let { removeWidget(it) }
-                }
+            for (id in ids.reversed()) {
+                items[id]?.let { removeWidget(it) }
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
     }
 
     // Cambia el tamaño (2x2, 4x2 o 4x4) de un widget o de toda su pila
@@ -2763,32 +2762,26 @@ internal class HomeWidgets(
     }
 
     fun confirmRemove(item: WidgetItem) {
+        // Una pila se quita entera: "Remove Stack?"
         if (item.stack.size > 1) {
-            AlertDialog.Builder(act)
-                .setTitle("Pila de widgets")
-                .setItems(
-                    arrayOf("Quitar este widget", "Deshacer la pila")
-                ) { _, which ->
-                    if (which == 0) {
-                        removeWidget(activeOf(item))
-                    } else {
-                        unstack(item)
-                    }
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
+            confirmRemoveStack(item)
 
             return
         }
 
-        AlertDialog.Builder(act)
-            .setTitle("Remove Widget")
-            .setMessage("¿Quitar este widget del inicio?")
-            .setPositiveButton("Remove") { _, _ ->
-                removeWidget(item)
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        val name = item.label
+
+        home.openConfirmAlert(
+            if (name.isEmpty()) {
+                "Remove Widget?"
+            } else {
+                "Remove \u201c$name\u201d Widget?"
+            },
+            "Removing this widget will not delete any apps or data.",
+            "Remove"
+        ) {
+            removeWidget(item)
+        }
     }
 
     private fun removeWidget(item: WidgetItem) {
