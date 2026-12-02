@@ -832,12 +832,12 @@ internal fun HomeView.drawEditDone(c: Canvas) {
     c.drawRoundRect(editDoneRect, h / 2f, h / 2f, menu.panelFill)
     c.drawRoundRect(editDoneRect, h / 2f, h / 2f, menu.panelBorder)
 
-    SfSymbols.draw(
+    SfSymbols.drawFit(
         c,
         "checkmark",
         editDoneRect.centerX(),
         editDoneRect.centerY(),
-        dp(17f),
+        dp(EDIT_PILL_CHECK_BOX),
         EDIT_PILL_GLYPH,
         255,
         0.09f
