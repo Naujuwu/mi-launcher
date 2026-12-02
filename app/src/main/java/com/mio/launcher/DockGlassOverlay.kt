@@ -103,6 +103,7 @@ internal class DockGlassOverlay(
         if (
             home.openFolderId != null ||
             home.menu.open ||
+            home.widgetMenuActive() ||
             home.editMode
         ) {
             hide()
