@@ -707,7 +707,7 @@ private val wsRect = RectF()
 
 private val wsText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = 0xFF8E8E93.toInt()
-    typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    typeface = SfFont.regular()
 }
 
 internal fun HomeView.widgetSheetTop(): Float = height * 0.14f
@@ -840,7 +840,7 @@ private fun wsLerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
 private val wsRowText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = 0xFF000000.toInt()
-    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    typeface = SfFont.medium()
 }
 
 private val wsXPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -967,7 +967,7 @@ internal fun HomeView.wsStartSearch() {
         setHintTextColor(0xFF8E8E93.toInt())
         setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(19f))
         setTextColor(0xFF111111.toInt())
-        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        typeface = SfFont.regular()
         gravity = Gravity.CENTER_VERTICAL or Gravity.START
         setSingleLine(true)
         includeFontPadding = false
@@ -1474,18 +1474,18 @@ private class WInfo(
 private val wsTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = 0xFF000000.toInt()
     textAlign = Paint.Align.CENTER
-    typeface = Typeface.create("sans-serif", Typeface.BOLD)
+    typeface = SfFont.bold()
 }
 
 private val wsDesc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = 0xFFAEAEB2.toInt()
     textAlign = Paint.Align.CENTER
-    typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    typeface = SfFont.regular()
 }
 
 private val wsName = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = 0xFF000000.toInt()
-    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    typeface = SfFont.medium()
 }
 
 private val wsStrip = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1503,7 +1503,7 @@ private val wsGreenEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 
 private val wsAddText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = 0xFFFFFFFF.toInt()
-    typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    typeface = SfFont.regular()
 }
 
 private val wsWhite = Paint(Paint.ANTI_ALIAS_FLAG).apply {
