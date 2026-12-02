@@ -125,7 +125,7 @@ internal fun HomeView.drawEditBadges(c: Canvas) {
         for (i in page.indices) {
             val pkg = page[i] ?: continue
 
-            if (store.isFolderSlot(pkg) || store.isWidgetSlot(pkg) || pkg == dragPkg) continue
+            if (store.isWidgetSlot(pkg) || pkg == dragPkg) continue
 
             val left = gridLeft + ((i % cols) + 0.5f) * cellW -
                 iconSize / 2f + offX
@@ -143,7 +143,7 @@ internal fun HomeView.drawEditBadges(c: Canvas) {
     for (i in store.dock.indices) {
         val pkg = store.dock[i] ?: continue
 
-        if (store.isFolderSlot(pkg) || pkg == dragPkg) continue
+        if (pkg == dragPkg) continue
 
         val left = dockLeft + (i + 0.5f) * dockPitch - dockIcon / 2f
         val top = dockRect.centerY() - dockIcon / 2f
@@ -164,7 +164,7 @@ internal fun HomeView.editBadgeTap(x: Float, y: Float): Boolean {
         for (i in page.indices) {
             val pkg = page[i] ?: continue
 
-            if (store.isFolderSlot(pkg) || store.isWidgetSlot(pkg)) continue
+            if (store.isWidgetSlot(pkg)) continue
 
             val left = gridLeft + ((i % cols) + 0.5f) * cellW - iconSize / 2f
 
@@ -177,7 +177,12 @@ internal fun HomeView.editBadgeTap(x: Float, y: Float): Boolean {
             )
 
             if (d <= badgeRadius(iconSize) + slack) {
-                openRemoveAlert(pkg, true)
+                if (store.isFolderSlot(pkg)) {
+                    openFolderRemoveAlert(pkg)
+                } else {
+                    openRemoveAlert(pkg, true)
+                }
+
                 return true
             }
         }
@@ -185,8 +190,6 @@ internal fun HomeView.editBadgeTap(x: Float, y: Float): Boolean {
 
     for (i in store.dock.indices) {
         val pkg = store.dock[i] ?: continue
-
-        if (store.isFolderSlot(pkg)) continue
 
         val left = dockLeft + (i + 0.5f) * dockPitch - dockIcon / 2f
         val top = dockRect.centerY() - dockIcon / 2f
@@ -197,7 +200,12 @@ internal fun HomeView.editBadgeTap(x: Float, y: Float): Boolean {
         )
 
         if (d <= badgeRadius(dockIcon) + slack) {
-            openRemoveAlert(pkg, true)
+            if (store.isFolderSlot(pkg)) {
+                openFolderRemoveAlert(pkg)
+            } else {
+                openRemoveAlert(pkg, true)
+            }
+
             return true
         }
     }
