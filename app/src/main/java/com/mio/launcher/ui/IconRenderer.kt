@@ -384,7 +384,7 @@ object IconRenderer {
     private val shadowBlurPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     private val shadowDrawPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x52000000
+        color = 0x2E000000
     }
 
     /**
@@ -393,7 +393,7 @@ object IconRenderer {
      */
     private fun dropShadow(c: Canvas, src: Bitmap, s: Int) {
         shadowBlurPaint.maskFilter = BlurMaskFilter(
-            s * 0.035f,
+            s * 0.04f,
             BlurMaskFilter.Blur.NORMAL
         )
 
@@ -411,9 +411,10 @@ object IconRenderer {
     }
 
     /**
-     * Volumen de la base: más luz arriba, más sombra abajo y un borde
-     * oscuro fino que da grosor. La luz de las esquinas se dibuja después
-     * y queda por encima.
+     * Volumen de cristal: solo aclara, nunca oscurece. Una luz suave desde
+     * arriba y un brillo interior difuminado en todo el contorno, para que
+     * el borde se vea grueso y suave. La luz de las esquinas se dibuja
+     * después y queda por encima.
      */
     private fun depthShading(c: Canvas, path: Path, size: Float) {
         c.save()
@@ -423,39 +424,26 @@ object IconRenderer {
             0f,
             0f,
             0f,
-            size,
-            intArrayOf(
-                0x1CFFFFFF,
-                0x00FFFFFF,
-                0x00000000,
-                0x14000000,
-                0x38000000
-            ),
-            floatArrayOf(0f, 0.32f, 0.55f, 0.78f, 1f),
+            size * 0.55f,
+            0x16FFFFFF,
+            0x00FFFFFF,
             Shader.TileMode.CLAMP
         )
 
-        c.drawRect(0f, 0f, size, size, depthPaint)
-
-        // Sombra interior en el borde inferior, para que la base se vea gruesa
-        depthPaint.shader = RadialGradient(
-            size * 0.5f,
-            size * 1.08f,
-            size * 0.62f,
-            intArrayOf(0x00000000, 0x00000000, 0x2A000000),
-            floatArrayOf(0f, 0.72f, 1f),
-            Shader.TileMode.CLAMP
-        )
-
-        c.drawRect(0f, 0f, size, size, depthPaint)
+        c.drawRect(0f, 0f, size, size * 0.55f, depthPaint)
 
         depthPaint.shader = null
 
-        // Borde oscuro fino: contacto con la superficie
-        edgePaint.strokeWidth = size * 0.022f
-        edgePaint.color = 0x2E000000
+        edgePaint.strokeWidth = size * 0.07f
+        edgePaint.color = 0x24FFFFFF
+        edgePaint.maskFilter = BlurMaskFilter(
+            size * 0.035f,
+            BlurMaskFilter.Blur.NORMAL
+        )
 
         c.drawPath(path, edgePaint)
+
+        edgePaint.maskFilter = null
 
         c.restore()
     }
