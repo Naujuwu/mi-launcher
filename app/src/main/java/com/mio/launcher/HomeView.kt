@@ -3,6 +3,8 @@ package com.mio.launcher
 
 import android.animation.ValueAnimator
 import android.app.Activity
+import android.app.WallpaperColors
+import android.app.WallpaperManager
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
@@ -21,6 +23,8 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
+import androidx.core.graphics.ColorUtils
 import com.mio.launcher.layout.LayoutStore
 import com.mio.launcher.models.AppItem
 import com.mio.launcher.ui.IconRenderer
@@ -433,11 +437,105 @@ class HomeView(internal val act: Activity) : View(act) {
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         NotifService.onChanged = { invalidate() }
+        watchWallpaper()
     }
 
     override fun onDetachedFromWindow() {
         NotifService.onChanged = null
+        unwatchWallpaper()
         super.onDetachedFromWindow()
+    }
+
+    // Sombra de las etiquetas según lo claro que sea el wallpaper
+
+    private var lightWallpaper = false
+    private var wallpaperListener: Any? = null
+
+    private fun watchWallpaper() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return
+
+        try {
+            val wm = WallpaperManager.getInstance(act)
+
+            setLightWallpaper(
+                isLightWallpaper(
+                    wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+                )
+            )
+
+            val listener = WallpaperManager.OnColorsChangedListener { colors, which ->
+                if ((which and WallpaperManager.FLAG_SYSTEM) != 0) {
+                    setLightWallpaper(isLightWallpaper(colors))
+                }
+            }
+
+            wallpaperListener = listener
+            wm.addOnColorsChangedListener(listener, ui)
+        } catch (_: Exception) {
+            // Sin información del wallpaper: se queda la sombra normal
+        }
+    }
+
+    private fun unwatchWallpaper() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return
+
+        val listener = wallpaperListener as?
+            WallpaperManager.OnColorsChangedListener ?: return
+
+        try {
+            WallpaperManager.getInstance(act)
+                .removeOnColorsChangedListener(listener)
+        } catch (_: Exception) {
+        }
+
+        wallpaperListener = null
+    }
+
+    private fun isLightWallpaper(colors: WallpaperColors?): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return false
+        if (colors == null) return false
+
+        val primary = ColorUtils.calculateLuminance(
+            colors.primaryColor.toArgb()
+        )
+
+        val secondary = colors.secondaryColor?.let {
+            ColorUtils.calculateLuminance(it.toArgb())
+        } ?: primary
+
+        // Muy claro: luminancia media alta entre los colores dominantes
+        return (primary * 0.7 + secondary * 0.3) > 0.6
+    }
+
+    private fun setLightWallpaper(light: Boolean) {
+        if (light == lightWallpaper) return
+
+        lightWallpaper = light
+
+        val radius = if (light) dp(3.5f) else dp(2f)
+        val dy = if (light) dp(1f) else dp(0.5f)
+        val color = if (light) 0xB3000000.toInt() else 0x73000000
+
+        labelPaint.setShadowLayer(radius, 0f, dy, color)
+        folderLabelPaint.setShadowLayer(radius, 0f, dy, color)
+
+        lib.rowText.setShadowLayer(radius, 0f, dy, color)
+        lib.sectionText.setShadowLayer(radius, 0f, dy, color)
+        lib.label.setShadowLayer(radius, 0f, dy, color)
+        lib.title.setShadowLayer(radius, 0f, dy, color)
+
+        // Las etiquetas de widgets se dibujan en otra capa: redibujar todo
+        invalidateTree(rootView)
+    }
+
+    private fun invalidateTree(v: View) {
+        v.invalidate()
+
+        if (v is ViewGroup) {
+            for (i in 0 until v.childCount) {
+                invalidateTree(v.getChildAt(i))
+            }
+        }
     }
 
     // API pública
