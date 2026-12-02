@@ -95,12 +95,15 @@ class HomeView(internal val act: Activity) : View(act) {
         color = 0x55FFFFFF
     }
 
-    internal val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    internal val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        setShadowLayer(dp(2f), 0f, dp(0.5f), 0x73000000)
+    }
 
     internal val searchText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textSize = dp(11f)
         typeface = SfFont.medium()
+        setShadowLayer(dp(2f), 0f, dp(0.5f), 0x73000000)
     }
 
     internal val magPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -527,6 +530,15 @@ class HomeView(internal val act: Activity) : View(act) {
     internal var lightWallpaper = false
         private set
 
+    // Sombra suave de textos e iconos sobre el wallpaper (se refuerza con
+    // wallpaper claro). La usa también el icono de la lupa de "Search"
+    internal var shadowRadius = dp(2f)
+        private set
+    internal var shadowDy = dp(0.5f)
+        private set
+    internal var shadowColor = 0x73000000
+        private set
+
     private var wallpaperListener: Any? = null
 
     private fun watchWallpaper() {
@@ -594,8 +606,15 @@ class HomeView(internal val act: Activity) : View(act) {
         val dy = if (light) dp(1f) else dp(0.5f)
         val color = if (light) 0xB3000000.toInt() else 0x73000000
 
+        shadowRadius = radius
+        shadowDy = dy
+        shadowColor = color
+
         labelPaint.setShadowLayer(radius, 0f, dy, color)
         folderLabelPaint.setShadowLayer(radius, 0f, dy, color)
+
+        searchText.setShadowLayer(radius, 0f, dy, color)
+        dotPaint.setShadowLayer(radius, 0f, dy, color)
 
         lib.rowText.setShadowLayer(radius, 0f, dy, color)
         lib.sectionText.setShadowLayer(radius, 0f, dy, color)
