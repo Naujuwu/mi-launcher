@@ -71,7 +71,7 @@ class HomeView(internal val act: Activity) : View(act) {
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
         textSize = iconSize * 0.19f
-        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        typeface = SfFont.regular()
         letterSpacing = 0.01f
         setShadowLayer(dp(2f), 0f, dp(0.5f), 0x73000000)
     }
@@ -89,7 +89,7 @@ class HomeView(internal val act: Activity) : View(act) {
     internal val searchText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textSize = dp(11f)
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        typeface = SfFont.medium()
     }
 
     internal val magPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -111,7 +111,7 @@ class HomeView(internal val act: Activity) : View(act) {
     internal val badgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
-        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        typeface = SfFont.bold()
         textSize = iconSize * 0.40f * 0.62f
     }
 
@@ -149,7 +149,7 @@ class HomeView(internal val act: Activity) : View(act) {
         color = Color.WHITE
         textSize = dp(30f)
         textAlign = Paint.Align.CENTER
-        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        typeface = SfFont.regular()
         setShadowLayer(dp(8f), 0f, dp(3f), 0x66000000)
     }
 
@@ -157,7 +157,7 @@ class HomeView(internal val act: Activity) : View(act) {
         color = Color.WHITE
         textSize = dp(11.5f)
         textAlign = Paint.Align.CENTER
-        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        typeface = SfFont.regular()
         letterSpacing = 0.01f
         setShadowLayer(dp(2f), 0f, dp(0.5f), 0x73000000)
     }
