@@ -69,6 +69,12 @@ internal class MenuState(density: Float) {
     val alertBtns = ArrayList<AlertBtn>()
     val alertPanel = RectF()
 
+    // Diálogo ancho de widgets/pilas (Cancel | Remove lado a lado).
+    // alertAction se ejecuta al pulsar el botón de confirmar
+    var alertAction: (() -> Unit)? = null
+    var alertWide = false
+    var alertScale = 1f
+
     val icon = RectF()
     val panel = RectF()
     val rows = ArrayList<RectF>()
@@ -128,6 +134,11 @@ internal class MenuState(density: Float) {
 
     val alertPillCancel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xB3FFFFFF.toInt()
+    }
+
+    // Botones del diálogo ancho: gris translúcido, iguales los dos
+    val alertPillWide = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x38000000
     }
 
     // Botón "−" del modo de edición (cristal gris con borde claro)
@@ -306,6 +317,8 @@ internal fun HomeView.openAppMenu(
     menu.showLabel = showLabel
     menu.fromFolder = fromFolder
     menu.alert = false
+    menu.alertWide = false
+    menu.alertAction = null
     menu.icon.set(icon)
 
     // Medidas del menú de iOS: filas de 43 dp, ~62 % del ancho
@@ -372,6 +385,8 @@ internal fun HomeView.closeAppMenu() {
     menu.open = false
     menu.gesture = false
     menu.alert = false
+    menu.alertWide = false
+    menu.alertAction = null
     menu.fromFolder = false
     menu.pkg = null
 
@@ -546,6 +561,14 @@ private fun HomeView.showRemoveAlert(pkg: String, withHide: Boolean = false) {
 
     menu.alertBtns.clear()
 
+    // Medidas del diálogo de apps (el de widgets las cambia)
+    menu.alertWide = false
+    menu.alertAction = null
+    menu.alertTitleText.textSize = 18f * dp(1f)
+    menu.alertBodyText.textSize = 14f * dp(1f)
+    menu.alertBodyText.color = 0xFF5F6670.toInt()
+    menu.alertBtnText.textSize = 16f * dp(1f)
+
     val message: String
 
     if (menu.inLibrary) {
@@ -620,7 +643,115 @@ private fun HomeView.showRemoveAlert(pkg: String, withHide: Boolean = false) {
     invalidate()
 }
 
+// Diálogo de confirmación ancho (iOS 26): título, texto y dos píldoras
+// Cancel | Remove. Se usa al quitar un widget o una pila de widgets
+internal fun HomeView.openConfirmAlert(
+    title: String,
+    message: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit
+) {
+    menu.items = emptyList()
+    menu.rows.clear()
+    menu.pkg = null
+    menu.inLibrary = false
+    menu.fromFolder = false
+    menu.gesture = false
+    menu.open = true
+
+    // Todas las medidas salen de la captura de referencia (1179 px de ancho)
+    val s = width / 1179f
+
+    menu.alertWide = true
+    menu.alertScale = s
+    menu.alertAction = onConfirm
+    menu.alertTitle = title
+
+    menu.alertTitleText.textSize = 50f * s
+    menu.alertBodyText.textSize = 42f * s
+    menu.alertBodyText.color = 0xFF776C68.toInt()
+    menu.alertBtnText.textSize = 48f * s
+
+    val panelW = 960f * s
+    val textPad = 92f * s
+    val btnPad = 48f * s
+    val btnGap = 24f * s
+    val btnW = (panelW - btnPad * 2f - btnGap) / 2f
+    val btnH = 142f * s
+
+    menu.alertLines = menuWrap(message, menu.alertBodyText, panelW - textPad * 2f)
+
+    val lastBase = 194f * s + (menu.alertLines.size - 1) * 60f * s
+    val btnTop = lastBase + 132f * s
+    val panelH = btnTop + btnH + 48f * s
+
+    val left = (width - panelW) / 2f
+    val top = height * 0.514f - panelH / 2f
+
+    menu.alertPanel.set(left, top, left + panelW, top + panelH)
+
+    menu.alertGlass.shader = LinearGradient(
+        left,
+        top,
+        left + panelW,
+        top + panelH,
+        0xCCEEE4DE.toInt(),
+        0xCCE4DAD4.toInt(),
+        Shader.TileMode.CLAMP
+    )
+
+    menu.alertRim.shader = LinearGradient(
+        left,
+        top,
+        left,
+        top + panelH,
+        0xF2FFFFFF.toInt(),
+        0x2EFFFFFF,
+        Shader.TileMode.CLAMP
+    )
+
+    val blue = 0xFF0A84FF.toInt()
+    val red = 0xFFE53935.toInt()
+
+    menu.alertBtns.clear()
+
+    val cancel = AlertBtn("Cancel", ALERT_CANCEL, blue, false)
+    val confirm = AlertBtn(confirmLabel, ALERT_DELETE, red, false)
+
+    cancel.rect.set(left + btnPad, top + btnTop, left + btnPad + btnW, top + btnTop + btnH)
+
+    confirm.rect.set(
+        left + panelW - btnPad - btnW,
+        top + btnTop,
+        left + panelW - btnPad,
+        top + btnTop + btnH
+    )
+
+    menu.alertBtns.add(cancel)
+    menu.alertBtns.add(confirm)
+
+    menu.alert = true
+    invalidate()
+}
+
 private fun HomeView.alertTap(x: Float, y: Float) {
+    // Diálogo de widgets: solo el botón de confirmar ejecuta la acción
+    val action = menu.alertAction
+
+    if (action != null) {
+        var confirmed = false
+
+        for (b in menu.alertBtns) {
+            if (b.kind == ALERT_DELETE && b.rect.contains(x, y)) confirmed = true
+        }
+
+        closeAppMenu()
+
+        if (confirmed) action()
+
+        return
+    }
+
     val pkg = menu.pkg
     val fromLibrary = menu.inLibrary
 
@@ -657,8 +788,59 @@ private fun HomeView.alertTap(x: Float, y: Float) {
     }
 }
 
+private fun HomeView.drawWideAlert(c: Canvas) {
+    val s = menu.alertScale
+    val p = menu.alertPanel
+    val rad = 110f * s
+
+    c.drawRoundRect(p, rad, rad, menu.alertGlass)
+    c.drawRoundRect(p, rad, rad, menu.alertRim)
+
+    c.drawText(
+        menu.alertTitle,
+        p.left + 92f * s,
+        p.top + 115f * s,
+        menu.alertTitleText
+    )
+
+    for (i in menu.alertLines.indices) {
+        c.drawText(
+            menu.alertLines[i],
+            p.left + 92f * s,
+            p.top + 194f * s + i * 60f * s,
+            menu.alertBodyText
+        )
+    }
+
+    val tp = menu.alertBtnText
+
+    tp.typeface = SfFont.medium()
+
+    val fm = tp.fontMetrics
+
+    for (b in menu.alertBtns) {
+        val h = b.rect.height() / 2f
+
+        c.drawRoundRect(b.rect, h, h, menu.alertPillWide)
+
+        tp.color = if (b.kind == ALERT_DELETE) 0xFFE53935.toInt() else 0xFF000000.toInt()
+
+        c.drawText(
+            b.label,
+            b.rect.centerX(),
+            b.rect.centerY() - (fm.ascent + fm.descent) / 2f,
+            tp
+        )
+    }
+}
+
 private fun HomeView.drawRemoveAlert(c: Canvas) {
     c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), menu.alertDim)
+
+    if (menu.alertWide) {
+        drawWideAlert(c)
+        return
+    }
 
     val rad = dp(32f)
     val p = menu.alertPanel
@@ -721,13 +903,13 @@ private fun menuFit(text: String, p: Paint, maxW: Float): String {
 }
 
 internal fun HomeView.drawAppMenu(c: Canvas) {
-    val pkg = menu.pkg ?: return
-
-    // Diálogo de Remove App: solo se ve el diálogo
+    // Diálogo de Remove (app, widget o pila): solo se ve el diálogo
     if (menu.alert) {
         drawRemoveAlert(c)
         return
     }
+
+    val pkg = menu.pkg ?: return
 
     // Sin desenfoque ni oscurecido: el icono pulsado crece un poco
     val r = menu.icon
