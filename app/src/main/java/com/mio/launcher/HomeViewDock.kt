@@ -161,14 +161,9 @@ internal fun HomeView.drawPill(c: Canvas) {
 
     val radius = pillH / 2f
 
-    // Con wallpaper muy claro la píldora lleva un velo oscuro suave y el
-    // contenido (lupa, texto y puntos) pasa de blanco a gris oscuro
-    val light = lightWallpaper
-    val glyph = if (light) 0xFF222226.toInt() else Color.WHITE
-
     glassPaint.style = Paint.Style.FILL
     glassPaint.shader = null
-    glassPaint.color = if (light) 0x1A000000 else 0x20FFFFFF
+    glassPaint.color = 0x20FFFFFF
 
     c.drawRoundRect(
         pillRect,
@@ -199,10 +194,6 @@ internal fun HomeView.drawPill(c: Canvas) {
     val sa = ((1f - dotsMix) * 255f).toInt()
 
     if (sa > 0) {
-        // El color se fija antes que el alfa (asignar color reinicia el alfa)
-        searchText.color = glyph
-        magPaint.color = glyph
-
         searchText.alpha = sa
         magPaint.alpha = sa
 
@@ -216,7 +207,10 @@ internal fun HomeView.drawPill(c: Canvas) {
             dp(12f),
             magPaint.color,
             255,
-            0.075f
+            0.075f,
+            shadowRadius,
+            shadowDy,
+            shadowColor
         )
 
         searchText.getTextBounds(
@@ -246,9 +240,7 @@ internal fun HomeView.drawPill(c: Canvas) {
 
             dotPaint.color = Color.argb(
                 (baseA * dotsMix).toInt(),
-                Color.red(glyph),
-                Color.green(glyph),
-                Color.blue(glyph)
+                255, 255, 255
             )
 
             c.drawCircle(
