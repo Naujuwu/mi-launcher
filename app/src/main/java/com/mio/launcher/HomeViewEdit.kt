@@ -291,6 +291,11 @@ internal const val EDIT_PILL_MARGIN_DP = 32f
 // Color de los iconos de las píldoras
 internal const val EDIT_PILL_GLYPH = 0xFF111111.toInt()
 
+// Tamaño (lado mayor, en dp) de cada icono de las píldoras. drawFit escala
+// cada símbolo a este lado, así el pincel y el check se ven del mismo tamaño
+internal const val EDIT_PILL_BRUSH_BOX = 16f
+internal const val EDIT_PILL_CHECK_BOX = 13f
+
 // Píldora "Edit" (pincel): misma medida y altura que "Done", a la izquierda
 internal fun HomeView.drawEditPill(c: Canvas) {
     val w = dp(72f)
@@ -307,12 +312,12 @@ internal fun HomeView.drawEditPill(c: Canvas) {
     c.drawRoundRect(editPillRect, h / 2f, h / 2f, menu.panelFill)
     c.drawRoundRect(editPillRect, h / 2f, h / 2f, menu.panelBorder)
 
-    SfSymbols.draw(
+    SfSymbols.drawFit(
         c,
         "paintbrush.fill",
         editPillRect.centerX(),
         editPillRect.centerY(),
-        dp(17f),
+        dp(EDIT_PILL_BRUSH_BOX),
         EDIT_PILL_GLYPH
     )
 }
@@ -408,12 +413,12 @@ internal fun HomeView.drawEditMenu(c: Canvas) {
     val labelAlpha = 1f - p * 3f
 
     if (labelAlpha > 0f) {
-        SfSymbols.draw(
+        SfSymbols.drawFit(
             c,
             "paintbrush.fill",
             pill.centerX(),
             pill.centerY(),
-            dp(17f),
+            dp(EDIT_PILL_BRUSH_BOX),
             EDIT_PILL_GLYPH,
             (255 * labelAlpha).toInt()
         )
