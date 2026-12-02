@@ -98,7 +98,16 @@ internal fun HomeView.startRename(folderId: String) {
     }
 
     clear.setOnClickListener {
-        edit.setText("")
+        if (edit.text.isNotEmpty()) {
+            // Con texto (o solo espacios): se borra todo con un toque
+            edit.setText("")
+            edit.requestFocus()
+        } else {
+            // Sin nada escrito: se oculta el teclado
+            val imm = act.getSystemService(Context.INPUT_METHOD_SERVICE)
+                as InputMethodManager
+            imm.hideSoftInputFromWindow(edit.windowToken, 0)
+        }
     }
 
     box.addView(

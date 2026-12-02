@@ -1024,6 +1024,8 @@ internal class WidgetLayer(
         }
 
         val coverPanel = if (alertOpen) home.menu.alertPanel else home.menu.panel
+        val panelRad = if (alertOpen) home.dp(32f) else home.dp(28f)
+        val labelClip = Path()
 
         for (item in w.items.values) {
             if (item.stackLeader >= 0) continue
@@ -1049,23 +1051,37 @@ internal class WidgetLayer(
                 ""
             }
 
-            // Solo se omite si el panel tapa el texto de la etiqueta, no todo
-            // el ancho del widget
+            // Ninguna etiqueta desaparece (salvo la del widget destacado):
+            // si el panel del menú pasa por encima del texto, solo se
+            // recorta la parte tapada, igual que en iOS.
             val halfText = home.labelPaint.measureText(shown) / 2f + home.dp(4f)
             val midX = (left + right) / 2f
 
-            val covered = menuOpen && coverPanel.intersects(
-                midX - halfText,
-                bottom + home.dp(3f),
-                midX + halfText,
-                bottom + home.dp(22f)
-            )
-
-            if (shown.isNotEmpty() && !covered) {
+            if (shown.isNotEmpty()) {
                 val prevFilter = home.labelPaint.colorFilter
 
                 if (dimFilter != null) {
                     home.labelPaint.colorFilter = dimFilter
+                }
+
+                val clipped = menuOpen && coverPanel.intersects(
+                    midX - halfText,
+                    bottom + home.dp(3f),
+                    midX + halfText,
+                    bottom + home.dp(22f)
+                )
+
+                val saved = if (clipped) c.save() else -1
+
+                if (clipped) {
+                    labelClip.reset()
+                    labelClip.addRoundRect(
+                        coverPanel,
+                        panelRad,
+                        panelRad,
+                        Path.Direction.CW
+                    )
+                    c.clipOutPath(labelClip)
                 }
 
                 c.drawText(
@@ -1074,6 +1090,8 @@ internal class WidgetLayer(
                     bottom + home.dp(17f),
                     home.labelPaint
                 )
+
+                if (saved >= 0) c.restoreToCount(saved)
 
                 home.labelPaint.colorFilter = prevFilter
             }

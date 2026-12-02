@@ -496,6 +496,13 @@ private fun HomeView.menuTap(x: Float, y: Float) {
         return
     }
 
+    // Remove Folder abre el mismo diálogo que el "−" del modo de edición,
+    // sin cerrar el menú
+    if (item != null && pkg != null && item.kind == MENU_REMOVE_FOLDER) {
+        openFolderRemoveAlert(pkg)
+        return
+    }
+
     // Require Face ID abre su diálogo de confirmación, sin cerrar el menú
     if (
         item != null &&
