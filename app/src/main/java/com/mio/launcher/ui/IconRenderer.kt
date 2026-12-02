@@ -549,14 +549,26 @@ object IconRenderer {
 
         val composed = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
         val cc = Canvas(composed)
-        if (back != null) {
-            cc.drawColor(back)
+        if (back != null) cc.drawColor(back)
 
-            // Iconos sin capas: el símbolo también flota sobre la base
-            if (d !is AdaptiveIconDrawable) dropShadow(cc, source, s)
-        }
+        // Ampliación ligera desde el centro: la imagen cubre toda la forma
+        // y no quedan bordes ni esquinas sin rellenar
+        val zoom = if (crop != null) 1.06f else 1.03f
 
-        cc.drawBitmap(source, 0f, 0f, null)
+        cc.save()
+        cc.scale(zoom, zoom, s / 2f, s / 2f)
+
+        // Iconos sin capas: el símbolo también flota sobre la base
+        if (back != null && d !is AdaptiveIconDrawable) dropShadow(cc, source, s)
+
+        cc.drawBitmap(
+            source,
+            0f,
+            0f,
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        )
+
+        cc.restore()
 
         if (source !== raw) source.recycle()
         raw.recycle()
