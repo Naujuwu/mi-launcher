@@ -95,14 +95,14 @@ internal class MenuState(density: Float) {
         color = 0xFF111111.toInt()
         textSize = 18f * density
         textAlign = Paint.Align.LEFT
-        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        typeface = SfFont.bold()
     }
 
     val alertBodyText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFF5F6670.toInt()
         textSize = 14f * density
         textAlign = Paint.Align.LEFT
-        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        typeface = SfFont.regular()
     }
 
     val alertBtnText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -156,7 +156,7 @@ internal class MenuState(density: Float) {
     val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFF111111.toInt()
         textSize = 17f * density
-        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        typeface = SfFont.regular()
     }
 
     val textRed = Paint(text).apply {
@@ -693,7 +693,7 @@ private fun HomeView.drawRemoveAlert(c: Canvas) {
 
         // Texto negro, salvo la acción destructiva en rojo
         tp.color = if (b.kind == ALERT_DELETE) 0xFFE53935.toInt() else 0xFF000000.toInt()
-        tp.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        tp.typeface = SfFont.medium()
 
         val fm = tp.fontMetrics
 
