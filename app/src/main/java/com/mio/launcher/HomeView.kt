@@ -19,6 +19,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -51,6 +52,12 @@ internal const val LIB_DRAG_MS = 650L
 
 // Arrastrando: tiempo sobre otra app para crear/unir una carpeta
 internal const val FOLDER_DWELL_MS = 250L
+
+// Velo del menú contextual: negro con esta opacidad (0-255). Más bajo = más suave
+internal const val MENU_SCRIM_ALPHA = 0x40
+
+// Duración del fundido del velo
+internal const val MENU_SCRIM_FADE_MS = 140f
 
 class HomeView(internal val act: Activity) : View(act) {
     internal val cols = 4
@@ -444,6 +451,70 @@ class HomeView(internal val act: Activity) : View(act) {
         NotifService.onChanged = null
         unwatchWallpaper()
         super.onDetachedFromWindow()
+    }
+
+    // Velo del menú contextual (apps y widgets)
+
+    private val scrimPaint = Paint()
+    private val scrimHolePath = Path()
+    private val scrimTmpPath = Path()
+    private var scrimStart = 0L
+    private var scrimHoleOn = false
+
+    // Lo rellena la capa de widgets con la silueta del widget sostenido.
+    // Devuelve false si no hay un menú de widget abierto.
+    internal var scrimHole: ((Path) -> Boolean)? = null
+
+    internal fun widgetMenuActive(): Boolean {
+        scrimTmpPath.reset()
+        return scrimHole?.invoke(scrimTmpPath) == true
+    }
+
+    // 0 = sin velo, 1 = velo completo (con fundido de entrada)
+    internal fun menuScrimFraction(): Float {
+        scrimHolePath.reset()
+        scrimHoleOn = scrimHole?.invoke(scrimHolePath) == true
+
+        val active = (menu.open && !menu.alert) || scrimHoleOn
+
+        if (!active) {
+            scrimStart = 0L
+            return 0f
+        }
+
+        val now = SystemClock.uptimeMillis()
+
+        if (scrimStart == 0L) scrimStart = now
+
+        return ((now - scrimStart) / MENU_SCRIM_FADE_MS).coerceIn(0f, 1f)
+    }
+
+    // Oscurece todo menos el widget sostenido (el icono sostenido se vuelve
+    // a dibujar encima, en drawAppMenu)
+    internal fun drawMenuScrim(c: Canvas) {
+        val f = menuScrimFraction()
+
+        if (f <= 0f) return
+
+        scrimPaint.color = (MENU_SCRIM_ALPHA * f).toInt() shl 24
+
+        c.save()
+
+        if (!menu.open && scrimHoleOn) {
+            c.clipOutPath(scrimHolePath)
+        }
+
+        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrimPaint)
+        c.restore()
+
+        if (f < 1f) {
+            postInvalidateOnAnimation()
+
+            HomeWidgetsRegistry.get(this)
+                ?.root
+                ?.dragOverlay
+                ?.postInvalidateOnAnimation()
+        }
     }
 
     // Sombra de las etiquetas según lo claro que sea el wallpaper
@@ -857,6 +928,8 @@ class HomeView(internal val act: Activity) : View(act) {
             editMenuProgress = 0f
             editControlsTop = Float.NaN
         }
+
+        drawMenuScrim(canvas)
 
         if (menu.open) {
             drawAppMenu(canvas)
