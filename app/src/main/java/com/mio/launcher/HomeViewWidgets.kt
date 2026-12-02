@@ -91,11 +91,11 @@ private const val WIDGET_RADIUS = 0.515f
 
 // Tirador: fracción de la curva de la esquina que se recorta por cada
 // extremo (0 = esquina entera, más alto = tirador más corto)
-private const val HANDLE_TRIM = 0.14
+private const val HANDLE_TRIM = 0.11
 
 // Largo extra del tirador: >1 lo hace sobresalir de la esquina a lo largo de
 // los dos bordes, como la cápsula de iOS
-private const val HANDLE_LONG = 1.22
+private const val HANDLE_LONG = 1.0
 
 // Curvatura del tirador respecto a la esquina del widget: 1 = el mismo radio
 // medio que la esquina; más alto = más recto, más bajo = más curvo
@@ -458,7 +458,7 @@ internal class WidgetLayer(
     // Sombra suave bajo el tirador
     private val handleGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = 0x3A000000
+        color = 0x2A000000
     }
 
     private val handleShine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1148,7 +1148,7 @@ internal class WidgetLayer(
         val cx = right - corner
         val cy = bottom - corner
         val rho = corner + outward
-        val hh = home.dp(19f) / 2f
+        val hh = home.dp(14f) / 2f
 
         val n = 36
         val px = FloatArray(n + 1)
@@ -1252,25 +1252,36 @@ internal class WidgetLayer(
         // Sombra suave debajo
         if (handleGlow.maskFilter == null) {
             handleGlow.maskFilter = BlurMaskFilter(
-                home.dp(4f),
+                home.dp(3f),
                 BlurMaskFilter.Blur.NORMAL
             )
         }
 
         capsule(handleGlowShape, hh)
-        handleGlowShape.offset(home.dp(0.5f), home.dp(3f))
+        handleGlowShape.offset(home.dp(0.4f), home.dp(2f))
 
         c.drawPath(handleGlowShape, handleGlow)
 
-        // Cristal esmerilado neutro: toma el color del fondo
+        // Cristal translúcido: deja ver el widget y el fondo, más claro hacia
+        // la esquina del widget
         handleFill.shader = LinearGradient(
             l, t, r, b,
-            intArrayOf(0xD6E9E5DF.toInt(), 0xCCB8B2AA.toInt(), 0xD6D3CDC5.toInt()),
-            floatArrayOf(0f, 0.55f, 1f),
+            intArrayOf(0xA6FFFFFF.toInt(), 0x80F4F1EC.toInt(), 0x66E2DCD4.toInt()),
+            floatArrayOf(0f, 0.5f, 1f),
             Shader.TileMode.CLAMP
         )
 
         c.drawPath(handleShape, handleFill)
+
+        // Sombreado suave hacia el borde exterior (abajo a la derecha)
+        handleShine.shader = LinearGradient(
+            l, t, r, b,
+            intArrayOf(0x00000000, 0x00000000, 0x2E2A2218),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+        )
+
+        c.drawPath(handleShape, handleShine)
 
         // Volumen de tubo: brillo suave desplazado hacia la luz (arriba izq.)
         c.save()
@@ -1281,7 +1292,7 @@ internal class WidgetLayer(
 
         handleShine.shader = LinearGradient(
             l, t, r, b,
-            intArrayOf(0x80FFFFFF.toInt(), 0x30FFFFFF, 0x00FFFFFF),
+            intArrayOf(0x66FFFFFF, 0x26FFFFFF, 0x00FFFFFF),
             floatArrayOf(0f, 0.6f, 1f),
             Shader.TileMode.CLAMP
         )
@@ -1296,8 +1307,12 @@ internal class WidgetLayer(
         handleEdgeRing.reset()
         handleEdgeRing.op(handleShape, handleEdgeInner, Path.Op.DIFFERENCE)
 
-        handleRim.shader = null
-        handleRim.color = 0x5C2A2218
+        handleRim.shader = LinearGradient(
+            l, t, r, b,
+            intArrayOf(0x302A2218, 0x552A2218, 0x8C2A2218.toInt()),
+            floatArrayOf(0f, 0.5f, 1f),
+            Shader.TileMode.CLAMP
+        )
 
         c.drawPath(handleEdgeRing, handleRim)
 
@@ -2518,7 +2533,7 @@ internal class HomeWidgets(
     internal fun handleOutward(item: WidgetItem): Float {
         val plate = if (item.stack.size > 1) home.dp(5f) else 0f
 
-        return plate + home.dp(2.5f)
+        return plate + home.dp(4f)
     }
 
     // ¿El dedo toca el tirador de la esquina inferior derecha?
