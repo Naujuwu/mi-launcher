@@ -92,6 +92,10 @@ private const val WIDGET_RADIUS = 0.515f
 // extremo (0 = esquina entera, más alto = tirador más corto)
 private const val HANDLE_TRIM = 0.22
 
+// Curvatura del tirador respecto a la esquina del widget: 1 = el mismo radio
+// medio que la esquina; más alto = más recto, más bajo = más curvo
+private const val HANDLE_CURVE = 1f
+
 // Borde de cristal: grosor en dp
 private const val WIDGET_RIM_DP = 0.8f
 
@@ -1122,12 +1126,39 @@ internal class WidgetLayer(
         val nx = FloatArray(n + 1)
         val ny = FloatArray(n + 1)
 
+        // Largo del tramo de la esquina que ocupa el tirador (define su largo)
+        var curveLen = 0.0
+        var prevX = 0.0
+        var prevY = 0.0
+
         for (i in 0..n) {
             val t = (Math.PI / 2) *
                 (HANDLE_TRIM + (1.0 - 2.0 * HANDLE_TRIM) * i / n)
 
-            px[i] = (cx + Math.pow(Math.cos(t), 2.0 / 3.0) * rho).toFloat()
-            py[i] = (cy + Math.pow(Math.sin(t), 2.0 / 3.0) * rho).toFloat()
+            val x = Math.pow(Math.cos(t), 2.0 / 3.0) * rho
+            val y = Math.pow(Math.sin(t), 2.0 / 3.0) * rho
+
+            if (i > 0) curveLen += hypot(x - prevX, y - prevY)
+
+            prevX = x
+            prevY = y
+        }
+
+        // El tirador es un arco circular de curvatura suave (como la media de
+        // la esquina del widget), centrado sobre la diagonal de la esquina
+        val arcR = rho.toDouble() * HANDLE_CURVE
+        val span = curveLen / (2.0 * arcR)
+        val diag = Math.pow(Math.cos(Math.PI / 4), 2.0 / 3.0) * rho
+        val k = Math.sqrt(0.5)
+
+        val arcCx = cx + diag - arcR * k
+        val arcCy = cy + diag - arcR * k
+
+        for (i in 0..n) {
+            val phi = Math.PI / 4 - span + 2.0 * span * i / n
+
+            px[i] = (arcCx + Math.cos(phi) * arcR).toFloat()
+            py[i] = (arcCy + Math.sin(phi) * arcR).toFloat()
         }
 
         // Normal hacia afuera en cada punto
