@@ -14,7 +14,9 @@ import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
+import android.graphics.LightingColorFilter
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
@@ -85,6 +87,10 @@ private const val WM_REMOVE = 4
 
 // Tamaño de las esquinas de un widget: proporcional al icono, como en iOS
 private const val WIDGET_RADIUS = 0.515f
+
+// Tirador: fracción de la curva de la esquina que se recorta por cada
+// extremo (0 = esquina entera, más alto = tirador más corto)
+private const val HANDLE_TRIM = 0.22
 
 // Borde de cristal: grosor en dp
 private const val WIDGET_RIM_DP = 0.8f
@@ -983,9 +989,18 @@ internal class WidgetLayer(
             home.menu.alert
         ) return
 
-        // Con el menú contextual abierto la etiqueta se queda igual (sin
-        // oscurecer) y solo se omite si el panel la tapa
+        // Con un menú abierto las etiquetas se oscurecen igual que el velo
+        // (el velo se dibuja debajo de esta capa) y solo se omiten si el
+        // panel las tapa
         val menuOpen = home.menu.open
+
+        val dimF = home.menuScrimFraction()
+        val dimFilter = if (dimF > 0f) {
+            val v = (255 * (1f - MENU_SCRIM_ALPHA / 255f * dimF)).toInt()
+            LightingColorFilter(Color.rgb(v, v, v), 0)
+        } else {
+            null
+        }
 
         for (item in w.items.values) {
             if (item.stackLeader >= 0) continue
@@ -1013,12 +1028,20 @@ internal class WidgetLayer(
             val labelText = if (w.menuLeader === item) "" else w.activeOf(item).label
 
             if (labelText.isNotEmpty() && !covered) {
+                val prevFilter = home.labelPaint.colorFilter
+
+                if (dimFilter != null) {
+                    home.labelPaint.colorFilter = dimFilter
+                }
+
                 c.drawText(
                     home.fit(labelText, (right - left) - home.dp(6f)),
                     (left + right) / 2f,
                     bottom + home.dp(17f),
                     home.labelPaint
                 )
+
+                home.labelPaint.colorFilter = prevFilter
             }
 
             if (item.stack.size > 1) {
@@ -1100,7 +1123,8 @@ internal class WidgetLayer(
         val ny = FloatArray(n + 1)
 
         for (i in 0..n) {
-            val t = (Math.PI / 2) * i / n
+            val t = (Math.PI / 2) *
+                (HANDLE_TRIM + (1.0 - 2.0 * HANDLE_TRIM) * i / n)
 
             px[i] = (cx + Math.pow(Math.cos(t), 2.0 / 3.0) * rho).toFloat()
             py[i] = (cy + Math.pow(Math.sin(t), 2.0 / 3.0) * rho).toFloat()
@@ -1554,7 +1578,47 @@ internal class HomeWidgets(
         attached = true
 
         HomeWidgetsRegistry.set(home, this)
+        home.scrimHole = { out -> menuHole(out) }
         home.viewTreeObserver.addOnPreDrawListener(preDraw)
+    }
+
+    private val holeRect = RectF()
+    private val holeMatrix = Matrix()
+
+    // Silueta (con su crecimiento) del widget o pila cuyo menú está abierto
+    internal fun menuHole(out: Path): Boolean {
+        val item = menuLeader ?: return false
+
+        val lead = if (item.stackLeader >= 0) {
+            items[item.stackLeader] ?: item
+        } else {
+            item
+        }
+
+        if (!baseRect(lead, holeRect)) return false
+
+        val plate = if (lead.stack.size > 1) home.dp(5f) else 0f
+
+        val shape = widgetShape(
+            holeRect.width() + plate * 2f,
+            holeRect.height() + plate * 2f,
+            home.iconSize * WIDGET_RADIUS + plate
+        )
+
+        holeMatrix.reset()
+        holeMatrix.postTranslate(holeRect.left - plate, holeRect.top - plate)
+        holeMatrix.postScale(
+            lead.pop,
+            lead.pop,
+            holeRect.centerX(),
+            holeRect.centerY()
+        )
+        holeMatrix.postTranslate(pageShift(lead), 0f)
+
+        shape.transform(holeMatrix)
+        out.set(shape)
+
+        return true
     }
 
     fun detach() {
@@ -1569,6 +1633,7 @@ internal class HomeWidgets(
         }
 
         HomeWidgetsRegistry.set(home, null)
+        home.scrimHole = null
 
         stop()
     }
