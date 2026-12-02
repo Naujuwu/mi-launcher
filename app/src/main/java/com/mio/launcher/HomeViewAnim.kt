@@ -4,7 +4,13 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.ActivityOptions
+import android.content.Context
 import android.graphics.RectF
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.os.Build
+import android.os.CancellationSignal
+import android.widget.Toast
 
 internal fun HomeView.showDots() {
     ui.removeCallbacks(hideDots)
@@ -57,6 +63,18 @@ internal fun HomeView.homeIconRect(inDock: Boolean, idx: Int): RectF {
 
 // Abre la app con un zoom que nace en el icono pulsado
 internal fun HomeView.launch(pkg: String, src: RectF? = null) {
+    // App con "Require Face ID": pide autenticación antes de abrirla
+    if (isAppLocked(pkg)) {
+        requireAuth("Face ID", "Desbloquea para abrir la app") {
+            launchNow(pkg, src)
+        }
+        return
+    }
+
+    launchNow(pkg, src)
+}
+
+private fun HomeView.launchNow(pkg: String, src: RectF?) {
     act.packageManager
         .getLaunchIntentForPackage(pkg)
         ?.let {
@@ -125,4 +143,104 @@ internal fun HomeView.animateToPage(target: Int) {
 
     pageAnimator = a
     a.start()
+}
+
+// ───────────── Require Face ID ─────────────
+
+private fun HomeView.lockPrefs() =
+    act.getSharedPreferences("applock", Context.MODE_PRIVATE)
+
+internal fun HomeView.isAppLocked(pkg: String): Boolean =
+    (lockPrefs().getStringSet("locked", emptySet()) ?: emptySet())
+        .contains(pkg)
+
+internal fun HomeView.lockLabel(pkg: String): String =
+    if (isAppLocked(pkg)) "Don\u2019t Require Face ID" else "Require Face ID"
+
+internal fun HomeView.setAppLocked(pkg: String, locked: Boolean) {
+    val set = HashSet(
+        lockPrefs().getStringSet("locked", emptySet()) ?: emptySet()
+    )
+
+    if (locked) set.add(pkg) else set.remove(pkg)
+
+    lockPrefs().edit().putStringSet("locked", set).apply()
+}
+
+// Activar es directo; quitar el bloqueo pide autenticarse primero
+internal fun HomeView.toggleAppLock(pkg: String) {
+    if (isAppLocked(pkg)) {
+        requireAuth("Face ID", "Autent\u00edcate para quitar el bloqueo") {
+            setAppLocked(pkg, false)
+            invalidate()
+        }
+    } else {
+        setAppLocked(pkg, true)
+        invalidate()
+    }
+}
+
+internal fun HomeView.requireAuth(
+    title: String,
+    subtitle: String,
+    onSuccess: () -> Unit
+) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+        Toast.makeText(
+            act,
+            "Face ID requiere Android 9 o superior",
+            Toast.LENGTH_SHORT
+        ).show()
+        return
+    }
+
+    val executor = act.mainExecutor
+
+    val builder = BiometricPrompt.Builder(act)
+        .setTitle(title)
+        .setSubtitle(subtitle)
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        builder.setAllowedAuthenticators(
+            BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        )
+    } else {
+        builder.setNegativeButton("Cancelar", executor) { _, _ -> }
+    }
+
+    val callback = object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(
+            result: BiometricPrompt.AuthenticationResult?
+        ) {
+            onSuccess()
+        }
+
+        override fun onAuthenticationError(
+            errorCode: Int,
+            errString: CharSequence?
+        ) {
+            if (errorCode != 5 && errorCode != 10 && errorCode != 13) {
+                Toast.makeText(
+                    act,
+                    errString ?: "No se pudo autenticar",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    try {
+        builder.build().authenticate(
+            CancellationSignal(),
+            executor,
+            callback
+        )
+    } catch (e: Exception) {
+        Toast.makeText(
+            act,
+            "Configura un bloqueo de pantalla para usar Face ID",
+            Toast.LENGTH_LONG
+        ).show()
+    }
 }
