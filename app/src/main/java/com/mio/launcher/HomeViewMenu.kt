@@ -388,6 +388,13 @@ internal fun HomeView.openAppMenu(
 
     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     invalidate()
+    refreshWidgetLabels()
+}
+
+// Las etiquetas de los widgets se dibujan en otra capa: hay que repintarla
+// cuando un menú o un diálogo cambia, o se queda con el fotograma anterior
+internal fun HomeView.refreshWidgetLabels() {
+    HomeWidgetsRegistry.get(this)?.root?.dragOverlay?.invalidate()
 }
 
 internal fun HomeView.closeAppMenu() {
@@ -400,6 +407,7 @@ internal fun HomeView.closeAppMenu() {
     menu.pkg = null
 
     invalidate()
+    refreshWidgetLabels()
 }
 
 // ───────────── Toques ─────────────
@@ -674,6 +682,7 @@ private fun HomeView.layoutAlert(message: String) {
 
     menu.alert = true
     invalidate()
+    refreshWidgetLabels()
 }
 
 // Diálogo al pulsar el "−" de una carpeta en el modo de edición
@@ -824,6 +833,7 @@ internal fun HomeView.openConfirmAlert(
 
     menu.alert = true
     invalidate()
+    refreshWidgetLabels()
 }
 
 private fun HomeView.alertTap(x: Float, y: Float) {
