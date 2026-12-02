@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import com.mio.launcher.SfFont
 
 object AppLibraryRenderer {
 
@@ -15,7 +16,7 @@ object AppLibraryRenderer {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.color = color
             textSize = dp(size, density)
-            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            typeface = SfFont.regular()
         }
 
     fun draw(canvas: Canvas, width: Float, height: Float, density: Float) {
@@ -24,10 +25,10 @@ object AppLibraryRenderer {
         val muted = 0xD9FFFFFF.toInt()
 
         val titlePaint = paint(white, 34f, density).apply {
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            typeface = SfFont.bold()
         }
         val sectionPaint = paint(white, 19f, density).apply {
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            typeface = SfFont.bold()
         }
         val labelPaint = paint(white, 12f, density)
         val smallPaint = paint(muted, 10f, density)
@@ -137,7 +138,7 @@ object AppLibraryRenderer {
 
             val inset = dp(13f, density)
             labelPaint.textAlign = Paint.Align.LEFT
-            labelPaint.typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            labelPaint.typeface = SfFont.bold()
             labelPaint.textSize = dp(13f, density)
             c.drawText(category.title, left + inset, y + dp(25f, density), labelPaint)
 
@@ -199,7 +200,7 @@ object AppLibraryRenderer {
             this.color = Color.WHITE
             textSize = radius * 1.05f
             textAlign = Paint.Align.CENTER
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = SfFont.medium()
         }
         val baseline = cy - (glyph.ascent() + glyph.descent()) / 2f
         c.drawText(symbol, cx, baseline, glyph)
