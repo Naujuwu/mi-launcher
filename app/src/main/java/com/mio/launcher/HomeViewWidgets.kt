@@ -15,6 +15,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.LightingColorFilter
+import android.graphics.BlurMaskFilter
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Outline
@@ -90,7 +91,11 @@ private const val WIDGET_RADIUS = 0.515f
 
 // Tirador: fracción de la curva de la esquina que se recorta por cada
 // extremo (0 = esquina entera, más alto = tirador más corto)
-private const val HANDLE_TRIM = 0.22
+private const val HANDLE_TRIM = 0.14
+
+// Largo extra del tirador: >1 lo hace sobresalir de la esquina a lo largo de
+// los dos bordes, como la cápsula de iOS
+private const val HANDLE_LONG = 1.22
 
 // Curvatura del tirador respecto a la esquina del widget: 1 = el mismo radio
 // medio que la esquina; más alto = más recto, más bajo = más curvo
@@ -450,9 +455,14 @@ internal class WidgetLayer(
         style = Paint.Style.FILL
     }
 
+    // Sombra suave bajo el tirador
     private val handleGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = 0x2600D8FF
+        color = 0x3A000000
+    }
+
+    private val handleShine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
     }
 
     private val handleRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -463,6 +473,9 @@ internal class WidgetLayer(
     private val handleShape = Path()
     private val handleGlowShape = Path()
     private val handleInner = Path()
+    private val handleEdgeInner = Path()
+    private val handleEdgeRing = Path()
+    private val handleShineShape = Path()
     private val handleRingShape = Path()
     private val handleBounds = RectF()
 
@@ -1135,7 +1148,7 @@ internal class WidgetLayer(
         val cx = right - corner
         val cy = bottom - corner
         val rho = corner + outward
-        val hh = home.dp(13f) / 2f
+        val hh = home.dp(19f) / 2f
 
         val n = 36
         val px = FloatArray(n + 1)
@@ -1164,7 +1177,7 @@ internal class WidgetLayer(
         // El tirador es un arco circular de curvatura suave (como la media de
         // la esquina del widget), centrado sobre la diagonal de la esquina
         val arcR = rho.toDouble() * HANDLE_CURVE
-        val span = curveLen / (2.0 * arcR)
+        val span = curveLen / (2.0 * arcR) * HANDLE_LONG
         val diag = Math.pow(Math.cos(Math.PI / 4), 2.0 / 3.0) * rho
         val k = Math.sqrt(0.5)
 
@@ -1224,16 +1237,10 @@ internal class WidgetLayer(
             out.close()
         }
 
-        val rimW = home.dp(1.3f)
-        val glowW = home.dp(1.5f)
+        val edgeW = home.dp(0.9f)
+        val rimW = home.dp(1.4f)
 
-        capsule(handleGlowShape, hh + glowW)
         capsule(handleShape, hh)
-        capsule(handleInner, hh - rimW)
-
-        // Filo = cápsula menos su interior
-        handleRingShape.reset()
-        handleRingShape.op(handleShape, handleInner, Path.Op.DIFFERENCE)
 
         handleShape.computeBounds(handleBounds, true)
 
@@ -1242,28 +1249,75 @@ internal class WidgetLayer(
         val r = handleBounds.right
         val b = handleBounds.bottom
 
-        // Resplandor suave por fuera
+        // Sombra suave debajo
+        if (handleGlow.maskFilter == null) {
+            handleGlow.maskFilter = BlurMaskFilter(
+                home.dp(4f),
+                BlurMaskFilter.Blur.NORMAL
+            )
+        }
+
+        capsule(handleGlowShape, hh)
+        handleGlowShape.offset(home.dp(0.5f), home.dp(3f))
+
         c.drawPath(handleGlowShape, handleGlow)
 
-        // Cristal: más claro arriba a la izquierda, azul lavanda abajo
+        // Cristal esmerilado neutro: toma el color del fondo
         handleFill.shader = LinearGradient(
             l, t, r, b,
-            intArrayOf(0xB8E4F4FF.toInt(), 0x99B5C8F6.toInt(), 0x8097A8EE.toInt()),
+            intArrayOf(0xD6E9E5DF.toInt(), 0xCCB8B2AA.toInt(), 0xD6D3CDC5.toInt()),
             floatArrayOf(0f, 0.55f, 1f),
             Shader.TileMode.CLAMP
         )
 
         c.drawPath(handleShape, handleFill)
 
-        // Filo de luz: cian brillante arriba a la izquierda, se apaga abajo
-        handleRim.shader = LinearGradient(
+        // Volumen de tubo: brillo suave desplazado hacia la luz (arriba izq.)
+        c.save()
+        c.clipPath(handleShape)
+
+        capsule(handleShineShape, hh * 0.52f)
+        handleShineShape.offset(-hh * 0.34f, -hh * 0.34f)
+
+        handleShine.shader = LinearGradient(
             l, t, r, b,
-            intArrayOf(0xF2BFF6FF.toInt(), 0xB3FFFFFF.toInt(), 0x59FFFFFF),
-            floatArrayOf(0f, 0.5f, 1f),
+            intArrayOf(0x80FFFFFF.toInt(), 0x30FFFFFF, 0x00FFFFFF),
+            floatArrayOf(0f, 0.6f, 1f),
+            Shader.TileMode.CLAMP
+        )
+
+        c.drawPath(handleShineShape, handleShine)
+
+        c.restore()
+
+        // Contorno oscuro fino
+        capsule(handleEdgeInner, hh - edgeW)
+
+        handleEdgeRing.reset()
+        handleEdgeRing.op(handleShape, handleEdgeInner, Path.Op.DIFFERENCE)
+
+        handleRim.shader = null
+        handleRim.color = 0x5C2A2218
+
+        c.drawPath(handleEdgeRing, handleRim)
+
+        // Filo de luz justo dentro del contorno: fuerte abajo a la izquierda,
+        // se apaga en el medio y vuelve un poco arriba a la derecha
+        capsule(handleInner, hh - edgeW - rimW)
+
+        handleRingShape.reset()
+        handleRingShape.op(handleEdgeInner, handleInner, Path.Op.DIFFERENCE)
+
+        handleRim.shader = LinearGradient(
+            l, b, r, t,
+            intArrayOf(0xF2FFF6E8.toInt(), 0x66FFFFFF, 0x00FFFFFF, 0x59FFFFFF),
+            floatArrayOf(0f, 0.34f, 0.62f, 1f),
             Shader.TileMode.CLAMP
         )
 
         c.drawPath(handleRingShape, handleRim)
+
+        handleRim.shader = null
     }
 
     // Si el dedo se mueve con el menú recién abierto, se cierra y el widget
@@ -3359,46 +3413,4 @@ internal class HomeWidgets(
                 }
             } else if (v.clipBounds != null) {
                 v.clipBounds = null
-            }
-
-            if (v.visibility != vis) {
-                v.visibility = vis
-                overlayChanged = true
-            }
-
-            var tx = shift
-            var ty = stackY
-            var scale = lead.pop
-
-            if (lead === layer.dragItem && layer.dragging) {
-                tx += layer.dragDx
-                ty += layer.dragDy
-                // Mantener escala 1:1 para que el widget, su etiqueta y el
-                // botón de eliminar conserven exactamente la misma geometría.
-                scale = 1f
-            }
-
-            if (v.translationX != tx) {
-                v.translationX = tx
-                overlayChanged = true
-            }
-            if (v.translationY != ty) {
-                v.translationY = ty
-                overlayChanged = true
-            }
-            if (v.scaleX != scale) {
-                v.scaleX = scale
-                v.scaleY = scale
-                overlayChanged = true
-            }
-        }
-
-        // Redibujar la capa superior solo cuando cambie la geometría. Durante
-        // un swipe syncAnimationFrame() también la invalida en cada fotograma.
-        if (home.editMode && (overlayChanged || editChanged)) layer.invalidate()
-
-        if (overlayChanged || editChanged || overlayStateChanged) {
-            root.dragOverlay.invalidate()
-        }
-    }
-}
+     
