@@ -1,1251 +1,1123 @@
-
 package com.mio.launcher
 
-import android.animation.ValueAnimator
-import android.app.Activity
-import android.app.WallpaperColors
-import android.app.WallpaperManager
+import android.content.Context
 import android.content.Intent
+import android.content.pm.LauncherApps
+import android.content.pm.ShortcutInfo
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.RenderEffect
-import android.graphics.RenderNode
-import android.os.Build
 import android.graphics.Shader
 import android.graphics.Typeface
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
+import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.os.Process
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
-import android.view.View
-import android.view.ViewConfiguration
-import android.view.ViewGroup
-import androidx.core.graphics.ColorUtils
-import com.mio.launcher.layout.LayoutStore
-import com.mio.launcher.models.AppItem
-import com.mio.launcher.ui.IconRenderer
 import kotlin.math.abs
-import kotlin.math.max
-import android.widget.EditText
-import android.widget.FrameLayout
+import kotlin.math.min
 
-internal const val MODE_NONE = 0
-internal const val MODE_PRESS = 1
-internal const val MODE_SWIPE = 2
-internal const val MODE_DRAG = 3
-internal const val MODE_FOLDER = 4
-internal const val MODE_LIBSCROLL = 5
+internal const val MENU_SHORTCUT = 0
+internal const val MENU_EDIT = 1
+internal const val MENU_REMOVE = 2
+internal const val MENU_HIDE = 3
+internal const val MENU_UNHIDE = 4
+internal const val MENU_RENAME = 5
+internal const val MENU_REMOVE_FOLDER = 6
+internal const val MENU_ADDHOME = 7
+internal const val MENU_LOCK = 8
 
-// Tiempo para activar el modo de edición
-internal const val EDIT_HOLD_MS = 1600L
+// Botones del diálogo de Remove App
+internal const val ALERT_DELETE = 0
+internal const val ALERT_OFFHOME = 1
+internal const val ALERT_CANCEL = 2
+internal const val ALERT_HIDE = 3
+internal const val ALERT_LOCK = 4
+internal const val ALERT_LOCK_HIDE = 5
 
-// Espacio vacío: entra al modo de edición casi de inmediato, como en iOS
-internal const val EDIT_EMPTY_MS = 600L
+private val lockBluePill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFF0A84FF.toInt()
+}
 
-// Biblioteca: tiempo (desde que tocas) para empezar a arrastrar una app
-internal const val LIB_DRAG_MS = 650L
+internal class AlertBtn(
+    val label: String,
+    val kind: Int,
+    val color: Int,
+    val bold: Boolean
+) {
+    val rect = RectF()
+}
 
-// Arrastrando: tiempo sobre otra app para crear/unir una carpeta
-internal const val FOLDER_DWELL_MS = 250L
+internal class MenuItem(
+    val label: String,
+    val kind: Int,
+    val shortcut: ShortcutInfo? = null,
+    val icon: Drawable? = null
+)
 
-// Velo del menú contextual: negro con esta opacidad (0-255). Más bajo = más suave
-internal const val MENU_SCRIM_ALPHA = 0x40
+internal class MenuState(density: Float) {
+    var open = false
 
-// Duración del fundido del velo
-internal const val MENU_SCRIM_FADE_MS = 140f
+    // El dedo que abrió el menú sigue pulsado
+    var gesture = false
 
-class HomeView(internal val act: Activity) : View(act) {
-    internal val cols = 4
-    internal val rows = 6
-    internal val perPage = cols * rows
+    var pkg: String? = null
+    var inLibrary = false
+    var showLabel = true
 
-    internal val store = LayoutStore(act, cols, rows)
-    internal val ui = Handler(Looper.getMainLooper())
-    internal val apps = LinkedHashMap<String, AppItem>()
+    // La app del menú está dentro de una carpeta abierta
+    var fromFolder = false
 
-    internal var loaded = false
+    // Diálogo de Remove App (estilo iOS)
+    var alert = false
+    var alertTitle = ""
+    var alertLines: List<String> = emptyList()
+    val alertBtns = ArrayList<AlertBtn>()
+    val alertPanel = RectF()
 
-    internal fun dp(v: Float) = v * resources.displayMetrics.density
+    // Diálogo ancho de widgets/pilas (Cancel | Remove lado a lado).
+    // alertAction se ejecuta al pulsar el botón de confirmar
+    var alertAction: (() -> Unit)? = null
+    var alertWide = false
+    var alertScale = 1f
 
-    internal val iconPx = (resources.displayMetrics.widthPixels * 0.16f).toInt()
-    internal val iconSize = iconPx.toFloat()
-    internal val dockIcon = iconSize * 1.06f
+    val icon = RectF()
+    val panel = RectF()
+    val rows = ArrayList<RectF>()
+    var items: List<MenuItem> = emptyList()
 
-    internal val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    val dim = Paint().apply {
+        color = 0x4D000000
+    }
 
-    internal val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textAlign = Paint.Align.CENTER
-        textSize = iconSize * 0.19f
+    val panelFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xEBF3F6FA.toInt()
+    }
+
+    // Cristal del menú (con degradado, se ajusta al abrir)
+    val panelGlass = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    val panelBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xB3FFFFFF.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 1.2f * density
+    }
+
+    val alertTitleText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF111111.toInt()
+        textSize = 18f * density
+        textAlign = Paint.Align.LEFT
+        typeface = SfFont.bold()
+    }
+
+    val alertBodyText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF5F6670.toInt()
+        textSize = 14f * density
+        textAlign = Paint.Align.LEFT
         typeface = SfFont.regular()
-        letterSpacing = 0.01f
-        setShadowLayer(dp(2f), 0f, dp(0.5f), 0x73000000)
     }
 
-    internal val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val alertBtnText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 16f * density
+        textAlign = Paint.Align.CENTER
+    }
 
-    internal val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    // iOS 26: cristal del diálogo, borde de brillo y botones tipo píldora
+    val alertDim = Paint().apply {
+        color = 0x26000000
+    }
+
+    val alertGlass = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    val alertRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = dp(1f)
-        color = 0x55FFFFFF
+        strokeWidth = 1.2f * density
     }
 
-    internal val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        setShadowLayer(dp(2f), 0f, dp(0.5f), 0x73000000)
+    val alertPillFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x8CFFFFFF.toInt()
     }
 
-    internal val searchText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = dp(11f)
-        typeface = SfFont.medium()
-        setShadowLayer(dp(2f), 0f, dp(0.5f), 0x73000000)
+    val alertPillCancel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xB3FFFFFF.toInt()
     }
 
-    internal val magPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
+    // Botones del diálogo ancho: gris translúcido, iguales los dos
+    val alertPillWide = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x38000000
+    }
+
+    // Botón "−" del modo de edición (cristal gris con borde claro)
+    val badgeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x8CA9B1BC.toInt()
+    }
+
+    val badgeRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xCCFFFFFF.toInt()
         style = Paint.Style.STROKE
-        strokeWidth = dp(1.6f)
+        strokeWidth = 1.3f * density
+    }
+
+    val badgeMinus = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 2.4f * density
         strokeCap = Paint.Cap.ROUND
     }
 
-    internal val pillBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = dp(0.7f)
+    val alertDivider = Paint().apply {
+        color = 0x26000000
+        strokeWidth = density
     }
 
-    internal val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFF383C.toInt()
-    }
-
-    internal val badgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textAlign = Paint.Align.CENTER
-        typeface = SfFont.bold()
-        textSize = iconSize * 0.40f * 0.62f
-    }
-
-    internal val badgeRect = RectF()
-
-    // Geometría principal
-
-    internal var topInset = dp(32f)
-    internal var bottomInset = dp(16f)
-
-    internal var gridTop = 0f
-    internal var gridLeft = 0f
-    internal var cellW = 0f
-    internal var cellH = 0f
-
-    internal var dockLeft = 0f
-    internal var dockPitch = 0f
-
-    internal var pillTop = 0f
-    internal var pillH = 0f
-
-    internal val dockRect = RectF()
-    internal val pillRect = RectF()
-
-    internal var dockShader: Shader? = null
-
-    // Carpetas
-
-    internal var openFolderId: String? = null
-    internal var folderPage = 0
-
-    internal val folderPanel = RectF()
-
-    internal val folderTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = dp(30f)
-        textAlign = Paint.Align.CENTER
+    val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF111111.toInt()
+        textSize = 17f * density
         typeface = SfFont.regular()
-        setShadowLayer(dp(8f), 0f, dp(3f), 0x66000000)
     }
 
-    internal val folderLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = dp(11.5f)
-        textAlign = Paint.Align.CENTER
-        typeface = SfFont.regular()
-        letterSpacing = 0.01f
-        setShadowLayer(dp(2f), 0f, dp(0.5f), 0x73000000)
+    val textRed = Paint(text).apply {
+        color = 0xFFE53935.toInt()
     }
 
-    internal val folderPanelPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    internal val folderPanelBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x59FFFFFF
+    val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF111111.toInt()
         style = Paint.Style.STROKE
-        strokeWidth = dp(1f)
+        strokeWidth = 1.8f * density
+        strokeCap = Paint.Cap.ROUND
     }
 
-    internal val folderIconBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    internal val folderIconBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x66FFFFFF
-        style = Paint.Style.STROKE
-        strokeWidth = dp(1f)
+    val glyphRed = Paint(glyph).apply {
+        color = 0xFFE53935.toInt()
     }
 
-    internal val folderOverlayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x66000000
+    val glyphBold = Paint(glyph).apply {
+        strokeWidth = 3.2f * density
     }
+}
 
-    internal val folderDotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+// ───────────── Abrir / cerrar ─────────────
 
-    internal val folderIconPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+private fun HomeView.menuShortcuts(pkg: String): List<MenuItem> {
+    val la = act.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+        ?: return emptyList()
 
-    internal val folderHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x14FFFFFF
-    }
+    return try {
+        if (!la.hasShortcutHostPermission()) return emptyList()
 
-    internal var renameBox: FrameLayout? = null
-    internal var renameEdit: EditText? = null
-    internal var renamingFolderId: String? = null
-    internal var folderDragPkg: String? = null
+        val query = LauncherApps.ShortcutQuery()
+            .setPackage(pkg)
+            .setQueryFlags(
+                LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+                    LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
+            )
 
-    internal var folderEdgeDir = 0
-    internal val folderEdgeRunnable = Runnable { folderEdgeStep() }
+        val dpi = resources.displayMetrics.densityDpi
 
-    internal var dragFromFolderId: String? = null
-    internal var dragFromLibrary = false
-
-    internal val folderLongPress = Runnable {
-        val id = openFolderId ?: return@Runnable
-        val folder = store.folders[id] ?: return@Runnable
-
-        if (mode != MODE_FOLDER || folderPageOffset != 0f) return@Runnable
-
-        val idx = folderCellAt(folderDownX, folderDownY)
-        val pkg = folder.apps.getOrNull(idx) ?: return@Runnable
-
-        openFolderAppMenu(pkg, idx)
-    }
-
-    internal var folderDownX = 0f
-    internal var folderDownY = 0f
-    internal var folderPageOffset = 0f
-    internal var folderPageAnimator: ValueAnimator? = null
-
-    // Animación de apertura/cierre de carpetas (de icono a panel)
-    internal var folderProgress = 1f
-    internal var folderAnim: ValueAnimator? = null
-    internal val folderSrc = RectF()
-    internal var folderClosing = false
-
-    // Puntos de página
-
-    internal var dotsMix = 0f
-    internal var dotsTarget = 0f
-    internal var dotsAnimator: ValueAnimator? = null
-
-    internal val hideDots = Runnable {
-        animateDots(0f)
-    }
-
-    // Estado
-
-    internal var currentPage = 0
-    internal var pageOffset = 0f
-    internal var pageAnimator: ValueAnimator? = null
-
-    internal val touchSlop =
-        ViewConfiguration.get(act).scaledTouchSlop.toFloat()
-
-    internal var mode = MODE_NONE
-
-    internal var downX = 0f
-    internal var downY = 0f
-    internal var lastX = 0f
-    internal var lastY = 0f
-
-    internal var pressInDock = false
-    internal var pressIndex = -1
-
-    internal var dragPkg: String? = null
-    internal var dragX = 0f
-    internal var dragY = 0f
-
-    internal var srcInDock = false
-    internal var srcPage = 0
-    internal var srcIndex = -1
-
-    internal var edgeDir = 0
-
-    // Menú y modo de edición
-
-    internal val menu = MenuState(resources.displayMetrics.density)
-
-    init {
-        SfSymbols.init(act.applicationContext) { postInvalidate() }
-    }
-
-    internal var editMode = false
-
-    // Evita que al soltar el dedo justo tras entrar a edición se toque un "−"
-    internal var editJustEntered = false
-    internal val editDoneRect = RectF()
-    // Altura congelada durante toda la sesión de edición para que las
-    // píldoras Edit/Done no salten si cambia la geometría de la cuadrícula.
-    internal var editControlsTop = Float.NaN
-
-    // Píldora "Edit" y su menú contextual
-    internal val editPillRect = RectF()
-    internal val editMenuRect = RectF()
-    internal val editMenuRows = ArrayList<RectF>()
-    internal var editMenuOpen = false
-    internal var editMenuProgress = 0f
-
-    // Hoja "Search Widgets" que sube desde abajo
-    internal var widgetSheetOpen = false
-
-    // Barra de estado oculta mientras se edita el inicio
-    internal var statusHidden = false
-
-    // La ventana siempre llega hasta el borde superior (también sobre la
-    // cámara), así el oscurecido de la hoja de widgets cubre toda la pantalla
-    // y el diseño no se mueve al ocultar la barra de estado
-    @Suppress("unused")
-    private val cutoutFix: Unit = run {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            try {
-                val lp = act.window.attributes
-
-                lp.layoutInDisplayCutoutMode =
-                    android.view.WindowManager.LayoutParams
-                        .LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-
-                act.window.attributes = lp
-            } catch (e: Exception) {
-                // Se deja el modo por defecto
+        (la.getShortcuts(query, Process.myUserHandle()) ?: emptyList())
+            .filter { it.isEnabled && it.shortLabel != null }
+            .sortedBy { it.rank }
+            .take(4)
+            .map {
+                MenuItem(
+                    it.shortLabel.toString(),
+                    MENU_SHORTCUT,
+                    it,
+                    la.getShortcutIconDrawable(it, dpi)
+                )
             }
-        }
+    } catch (e: Exception) {
+        emptyList()
     }
-    internal var widgetSheetClosing = false
-    internal var widgetSheetY = 1e9f
-    internal var widgetSheetAnim: ValueAnimator? = null
-    internal var wsDownY = 0f
-    internal var wsStartOffset = 0f
-    internal var wsDragging = false
-    internal var editMenuAnim: ValueAnimator? = null
+}
 
-    // Biblioteca de aplicaciones
+// Menú de una app de las páginas de inicio o del dock
+internal fun HomeView.openHomeMenu(pkg: String) {
+    val r = RectF()
 
-    internal val lib = LibraryState(resources.displayMetrics.density)
+    if (pressInDock) {
+        val cx = dockLeft + (pressIndex + 0.5f) * dockPitch
+        val top = dockRect.centerY() - dockIcon / 2f
 
-    // Carpetas y arrastre
+        r.set(cx - dockIcon / 2f, top, cx + dockIcon / 2f, top + dockIcon)
+    } else {
+        val col = pressIndex % cols
+        val row = pressIndex / cols
 
-    internal var hoverKey = -1
-    internal var folderReady = false
+        val cx = gridLeft + (col + 0.5f) * cellW
 
-    internal val folderDwell = Runnable {
-        folderReady = true
-        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        invalidate()
-    }
+        val top = gridTop +
+            row * cellH +
+            (cellH - iconSize - dp(18f)) / 2f
 
-    internal val targetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(70, 255, 255, 255)
+        r.set(cx - iconSize / 2f, top, cx + iconSize / 2f, top + iconSize)
     }
 
-    internal val targetRect = RectF()
+    openAppMenu(pkg, r, false, !pressInDock)
+}
 
-    internal val squircle: Path by lazy {
-        IconRenderer.buildSquircle(iconSize, 5.0)
-    }
+// Menú de una app dentro de una carpeta abierta
+internal fun HomeView.openFolderAppMenu(pkg: String, index: Int) {
+    folderPanelGeometry()
 
-    internal val longPress = Runnable {
-        if (mode != MODE_PRESS) return@Runnable
+    val i = index - folderPage * 9
+    val col = i % 3
+    val row = i / 3
 
-        if (libOnPage()) {
-            libLongPress()
-            return@Runnable
-        }
+    val size = folderIconSize()
 
-        val pkg = pkgAt(
-            pressInDock,
-            pressIndex,
-            currentPage
-        ) ?: return@Runnable
+    val cx = folderPanel.left +
+        folderPanel.width() * 0.20f +
+        col * folderPanel.width() * 0.30f
 
-        if (editMode) {
-            startDrag(pkg)
-        } else {
-            openHomeMenu(pkg)
-        }
-    }
+    val top = folderGridTop() + row * folderCellH()
 
-    // Activación del modo de edición después de mantener pulsado
+    openAppMenu(
+        pkg,
+        RectF(cx - size / 2f, top, cx + size / 2f, top + size),
+        false,
+        false,
+        true
+    )
+}
 
-    internal val editHold = Runnable {
-        if (editMode || openFolderId != null || renameEdit != null) {
-            return@Runnable
-        }
+internal fun HomeView.openAppMenu(
+    pkg: String,
+    icon: RectF,
+    inLibrary: Boolean,
+    showLabel: Boolean,
+    fromFolder: Boolean = false
+) {
+    val list = ArrayList<MenuItem>()
 
-        // Mantener pulsada una aplicación
-        if (menu.open && menu.gesture && !menu.fromFolder) {
-            val pkg = menu.pkg ?: return@Runnable
+    if (store.isFolderSlot(pkg)) {
+        // Carpeta: Rename, Edit Home Screen y Remove Folder
+        list.add(MenuItem("Rename", MENU_RENAME))
+        list.add(MenuItem("Edit Home Screen", MENU_EDIT))
+        list.add(MenuItem("Remove Folder", MENU_REMOVE_FOLDER))
+    } else {
+        list.addAll(menuShortcuts(pkg))
 
-            if (menu.inLibrary) {
-                libStartDrag(pkg)
+        if (inLibrary) {
+            val hidden = libHidden().contains(pkg)
+
+            // "Add to Home Screen" solo para las apps ocultas; el resto se
+            // arrastra al inicio manteniendo pulsado 1.6 s
+            if (hidden) {
+                list.add(MenuItem("Add to Home Screen", MENU_ADDHOME))
+                list.add(MenuItem("Unhide App", MENU_UNHIDE))
             } else {
-                closeAppMenu()
-                editMode = true
-                editJustEntered = true
-
-                performHapticFeedback(
-                    HapticFeedbackConstants.LONG_PRESS
-                )
-
-                invalidate()
-            }
-
-            return@Runnable
-        }
-
-        // Mantener pulsado un espacio vacío del inicio
-        if (
-            !menu.open &&
-            mode == MODE_PRESS &&
-            !libOnPage() &&
-            pkgAt(pressInDock, pressIndex, currentPage) == null
-        ) {
-            editMode = true
-            editJustEntered = true
-
-            performHapticFeedback(
-                HapticFeedbackConstants.LONG_PRESS
-            )
-
-            invalidate()
-        }
-    }
-
-    internal val edgeRunnable = Runnable {
-        if (mode != MODE_DRAG) return@Runnable
-
-        if (edgeDir > 0) {
-            if (currentPage == store.pages.size - 1) {
-                store.pages.add(arrayOfNulls(perPage))
-            }
-
-            animateToPage(currentPage + 1)
-
-        } else if (edgeDir < 0 && currentPage > 0) {
-            animateToPage(currentPage - 1)
-        }
-
-        edgeDir = 0
-    }
-
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        NotifService.onChanged = { invalidate() }
-        watchWallpaper()
-    }
-
-    override fun onDetachedFromWindow() {
-        NotifService.onChanged = null
-        unwatchWallpaper()
-        super.onDetachedFromWindow()
-    }
-
-    // Velo del menú contextual (apps y widgets)
-
-    private val scrimPaint = Paint()
-    private val scrimHolePath = Path()
-    private val scrimTmpPath = Path()
-    private var scrimStart = 0L
-    private var scrimHoleOn = false
-
-    // Lo rellena la capa de widgets con la silueta del widget sostenido.
-    // Devuelve false si no hay un menú de widget abierto.
-    internal var scrimHole: ((Path) -> Boolean)? = null
-
-    internal fun widgetMenuActive(): Boolean {
-        scrimTmpPath.reset()
-        return scrimHole?.invoke(scrimTmpPath) == true
-    }
-
-    // 0 = sin velo, 1 = velo completo (con fundido de entrada)
-    internal fun menuScrimFraction(): Float {
-        scrimHolePath.reset()
-        scrimHoleOn = scrimHole?.invoke(scrimHolePath) == true
-
-        val active = (menu.open && !menu.alert) || scrimHoleOn
-
-        if (!active) {
-            scrimStart = 0L
-            return 0f
-        }
-
-        val now = SystemClock.uptimeMillis()
-
-        if (scrimStart == 0L) scrimStart = now
-
-        return ((now - scrimStart) / MENU_SCRIM_FADE_MS).coerceIn(0f, 1f)
-    }
-
-    // Oscurece todo menos el widget sostenido (el icono sostenido se vuelve
-    // a dibujar encima, en drawAppMenu)
-    internal fun drawMenuScrim(c: Canvas) {
-        val f = menuScrimFraction()
-
-        // scrimStart == 0 significa que no hay ningún menú abierto
-        if (scrimStart == 0L) return
-
-        if (f > 0f) {
-            scrimPaint.color = (MENU_SCRIM_ALPHA * f).toInt() shl 24
-
-            c.save()
-
-            if (!menu.open && scrimHoleOn) {
-                c.clipOutPath(scrimHolePath)
-            }
-
-            c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrimPaint)
-            c.restore()
-        }
-
-        // Mantener el fundido en marcha aunque nada más invalide la vista
-        // (con el menú de una app no hay otra animación que lo haga)
-        if (f < 1f) {
-            postInvalidateOnAnimation()
-
-            HomeWidgetsRegistry.get(this)
-                ?.root
-                ?.dragOverlay
-                ?.postInvalidateOnAnimation()
-        }
-    }
-
-    // Sombra de las etiquetas según lo claro que sea el wallpaper
-
-    internal var lightWallpaper = false
-        private set
-
-    // Sombra suave de textos e iconos sobre el wallpaper (se refuerza con
-    // wallpaper claro). La usa también el icono de la lupa de "Search"
-    internal var shadowRadius = dp(2f)
-        private set
-    internal var shadowDy = dp(0.5f)
-        private set
-    internal var shadowColor = 0x73000000
-        private set
-
-    private var wallpaperListener: Any? = null
-
-    private fun watchWallpaper() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return
-
-        try {
-            val wm = WallpaperManager.getInstance(act)
-
-            setLightWallpaper(
-                isLightWallpaper(
-                    wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
-                )
-            )
-
-            val listener = WallpaperManager.OnColorsChangedListener { colors, which ->
-                if ((which and WallpaperManager.FLAG_SYSTEM) != 0) {
-                    setLightWallpaper(isLightWallpaper(colors))
-                }
-            }
-
-            wallpaperListener = listener
-            wm.addOnColorsChangedListener(listener, ui)
-        } catch (_: Exception) {
-            // Sin información del wallpaper: se queda la sombra normal
-        }
-    }
-
-    private fun unwatchWallpaper() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return
-
-        val listener = wallpaperListener as?
-            WallpaperManager.OnColorsChangedListener ?: return
-
-        try {
-            WallpaperManager.getInstance(act)
-                .removeOnColorsChangedListener(listener)
-        } catch (_: Exception) {
-        }
-
-        wallpaperListener = null
-    }
-
-    private fun isLightWallpaper(colors: WallpaperColors?): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return false
-        if (colors == null) return false
-
-        val primary = ColorUtils.calculateLuminance(
-            colors.primaryColor.toArgb()
-        )
-
-        val secondary = colors.secondaryColor?.let {
-            ColorUtils.calculateLuminance(it.toArgb())
-        } ?: primary
-
-        // Muy claro: luminancia media alta entre los colores dominantes
-        return (primary * 0.7 + secondary * 0.3) > 0.6
-    }
-
-    private fun setLightWallpaper(light: Boolean) {
-        if (light == lightWallpaper) return
-
-        lightWallpaper = light
-
-        val radius = if (light) dp(3.5f) else dp(2f)
-        val dy = if (light) dp(1f) else dp(0.5f)
-        val color = if (light) 0xB3000000.toInt() else 0x73000000
-
-        shadowRadius = radius
-        shadowDy = dy
-        shadowColor = color
-
-        labelPaint.setShadowLayer(radius, 0f, dy, color)
-        folderLabelPaint.setShadowLayer(radius, 0f, dy, color)
-
-        searchText.setShadowLayer(radius, 0f, dy, color)
-        dotPaint.setShadowLayer(radius, 0f, dy, color)
-
-        lib.rowText.setShadowLayer(radius, 0f, dy, color)
-        lib.sectionText.setShadowLayer(radius, 0f, dy, color)
-        lib.label.setShadowLayer(radius, 0f, dy, color)
-        lib.title.setShadowLayer(radius, 0f, dy, color)
-
-        // Las etiquetas de widgets se dibujan en otra capa: redibujar todo
-        invalidateTree(rootView)
-    }
-
-    private fun invalidateTree(v: View) {
-        v.invalidate()
-
-        if (v is ViewGroup) {
-            for (i in 0 until v.childCount) {
-                invalidateTree(v.getChildAt(i))
-            }
-        }
-    }
-
-    // API pública
-
-    fun setInsets(top: Int, bottom: Int) {
-        // Con la barra de estado oculta no se toca el diseño: los iconos no se mueven
-        if (!statusHidden) topInset = max(top.toFloat(), dp(24f))
-        bottomInset = bottom.toFloat()
-        computeGeometry()
-    }
-
-    // Botón Home
-
-    fun goToFirstPage() {
-        if (widgetSheetOpen) closeWidgetSheet()
-
-        if (menu.open) closeAppMenu()
-
-        editMode = false
-
-        if (openFolderId != null) closeFolder()
-
-        if (currentPage != 0 && mode == MODE_NONE) {
-            animateToPage(0)
-        }
-
-        invalidate()
-    }
-
-    // Gesto atrás
-
-    fun goBack() {
-        when {
-            widgetSheetOpen -> widgetSheetBack()
-
-            menu.open -> closeAppMenu()
-
-            editMenuOpen -> closeEditMenu()
-
-            editMode -> {
-                editMode = false
-                invalidate()
-            }
-
-            openFolderId != null -> closeFolderAnimated()
-
-            libOnPage() && lib.open != null -> libCloseGroup()
-
-            currentPage > 0 && mode == MODE_NONE ->
-                animateToPage(currentPage - 1)
-        }
-    }
-
-    fun reloadApps() {
-        val pm = act.packageManager
-
-        val intent = Intent(Intent.ACTION_MAIN)
-            .addCategory(Intent.CATEGORY_LAUNCHER)
-
-        val found = pm.queryIntentActivities(intent, 0)
-            .filter {
-                it.activityInfo.packageName != act.packageName
-            }
-            .sortedBy {
-                it.loadLabel(pm).toString().lowercase()
-            }
-
-        val fresh = LinkedHashMap<String, AppItem>()
-
-        for (ri in found) {
-            val pkg = ri.activityInfo.packageName
-
-            if (fresh.containsKey(pkg)) continue
-
-            fresh[pkg] = apps[pkg] ?: AppItem(
-                ri.loadLabel(pm).toString(),
-                pkg,
-                IconRenderer.roundedIcon(
-                    ri.loadIcon(pm),
-                    iconPx,
-                    squircle
-                )
-            )
-        }
-
-        apps.clear()
-        apps.putAll(fresh)
-
-        if (!loaded) {
-            store.load()
-            loaded = true
-        }
-
-        store.reconcile(
-            apps.filterKeys { it !in libHidden() && it !in libOffHome() }
-        )
-
-        store.save()
-
-        val wasOnLibrary = currentPage >= store.pages.size
-
-        currentPage = store.trimEmptyPages(currentPage)
-
-        if (wasOnLibrary) currentPage = store.pages.size
-
-        libBuild()
-
-        if (
-            openFolderId != null &&
-            store.folders[openFolderId] == null
-        ) {
-            openFolderId = null
-        }
-
-        computeGeometry()
-    }
-
-    // Geometría
-
-    override fun onSizeChanged(
-        w: Int,
-        h: Int,
-        oldw: Int,
-        oldh: Int
-    ) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        computeGeometry()
-    }
-
-    internal fun computeGeometry() {
-        val w = width.toFloat()
-        val h = height.toFloat()
-
-        if (w == 0f || h == 0f) return
-
-        val dockH = dockIcon + dp(38f)
-        val dockSide = w * 0.026f
-        val dockBottom = h - bottomInset - dp(4f)
-
-        dockRect.set(
-            dockSide,
-            dockBottom - dockH,
-            w - dockSide,
-            dockBottom
-        )
-
-        dockShader = LinearGradient(
-            0f,
-            dockRect.top,
-            0f,
-            dockRect.bottom,
-            0x66FFFFFF,
-            0x40FFFFFF,
-            Shader.TileMode.CLAMP
-        )
-
-        dockPitch = w * 0.2205f
-        dockLeft = w / 2f - 2f * dockPitch
-
-        pillH = dp(26f)
-        pillTop = dockRect.top - dp(16f) - pillH
-
-        pillBorder.shader = LinearGradient(
-            0f,
-            pillTop,
-            0f,
-            pillTop + pillH,
-            0x80FFFFFF.toInt(),
-            0x1AFFFFFF,
-            Shader.TileMode.CLAMP
-        )
-
-        cellW = w * 0.231f
-        gridLeft = (w - cellW * cols) / 2f
-
-        val availTop = topInset + dp(8f)
-        val availBottom = pillTop - dp(12f)
-        val avail = availBottom - availTop
-
-        cellH = minOf(
-            avail / rows,
-            w * 0.252f
-        )
-
-        gridTop = availTop + (avail - cellH * rows) / 2f
-
-        for (a in apps.values) {
-            a.shown = null
-        }
-
-        invalidate()
-    }
-
-    internal fun gridCellAt(x: Float, y: Float): Int {
-        if (cellW <= 0f || cellH <= 0f) return -1
-
-        if (y < gridTop || y >= gridTop + cellH * rows) {
-            return -1
-        }
-
-        if (x < gridLeft || x >= gridLeft + cellW * cols) {
-            return -1
-        }
-
-        val col = ((x - gridLeft) / cellW).toInt()
-        val row = ((y - gridTop) / cellH).toInt()
-
-        if (col !in 0 until cols || row !in 0 until rows) {
-            return -1
-        }
-
-        return row * cols + col
-    }
-
-    internal fun dockCellAt(x: Float, y: Float): Int {
-        if (x < dockRect.left || x > dockRect.right) return -1
-
-        if (
-            y < dockRect.top - dp(10f) ||
-            y > dockRect.bottom + dp(10f)
-        ) return -1
-
-        return ((x - dockLeft) / dockPitch)
-            .toInt()
-            .coerceIn(0, 3)
-    }
-
-    internal fun pkgAt(
-        inDock: Boolean,
-        idx: Int,
-        page: Int
-    ): String? {
-        if (idx < 0) return null
-
-        return if (inDock) {
-            store.dock[idx]
-        } else {
-            store.pages.getOrNull(page)?.get(idx)
-        }
-    }
-
-    // Dibujo principal
-
-    internal var bgNode: RenderNode? = null
-
-    override fun onDraw(canvas: Canvas) {
-        syncStatusBar()
-
-        val folderOpen = openFolderId != null
-        val blurBg = folderOpen
-
-        if (
-            blurBg &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            canvas.isHardwareAccelerated
-        ) {
-            val node = bgNode ?: RenderNode("homeBlur").also {
-                bgNode = it
-            }
-
-            node.setPosition(0, 0, width, height)
-
-            node.setRenderEffect(
-                RenderEffect.createBlurEffect(
-                    if (folderOpen) dp(26f) else dp(16f),
-                    if (folderOpen) dp(26f) else dp(16f),
-                    Shader.TileMode.CLAMP
-                )
-            )
-
-            val rc = node.beginRecording()
-            drawHome(rc)
-            node.endRecording()
-
-            canvas.drawRenderNode(node)
-        } else {
-            drawHome(canvas)
-        }
-
-        if (folderOpen) {
-            drawOpenFolder(canvas)
-        }
-
-        if (editMode) {
-            drawEditBadges(canvas)
-
-            // Las píldoras se desvanecen cuando sube la hoja de widgets
-            val sheetShown = widgetSheetOpen ||
-                widgetSheetY < widgetSheetH() - 1f
-
-            val barsAlpha = if (sheetShown) {
-                (widgetSheetY / widgetSheetH()).coerceIn(0f, 1f)
-            } else {
-                1f
-            }
-
-            if (barsAlpha > 0.02f) {
-                val layer = if (barsAlpha < 0.999f) {
-                    canvas.saveLayerAlpha(
-                        0f,
-                        0f,
-                        width.toFloat(),
-                        height.toFloat(),
-                        (255 * barsAlpha).toInt()
-                    )
-                } else {
-                    -1
-                }
-
-                drawEditDone(canvas)
-                drawEditPill(canvas)
-                drawEditMenu(canvas)
-
-                if (layer >= 0) canvas.restoreToCount(layer)
+                list.add(MenuItem(lockLabel(pkg), MENU_LOCK))
             }
         } else {
-            editMenuOpen = false
-            editMenuAnim?.cancel()
-            editMenuProgress = 0f
-            editControlsTop = Float.NaN
+            list.add(MenuItem("Edit Home Screen", MENU_EDIT))
+            list.add(MenuItem(lockLabel(pkg), MENU_LOCK))
         }
 
-        drawMenuScrim(canvas)
-
-        if (menu.open) {
-            drawAppMenu(canvas)
-        }
-
-        drawWidgetSheet(canvas)
+        list.add(MenuItem("Remove App", MENU_REMOVE))
     }
 
-    internal val sqTmp = Path()
-    internal var sqBase: Path? = null
-    internal var sqBaseSize = -1f
-    internal var sqBaseN = -1.0
-    internal val sqMatrix = android.graphics.Matrix()
+    menu.items = list
+    menu.pkg = pkg
+    menu.inLibrary = inLibrary
+    menu.showLabel = showLabel
+    menu.fromFolder = fromFolder
+    menu.alert = false
+    menu.alertWide = false
+    menu.alertAction = null
+    menu.icon.set(icon)
 
-    internal fun activateSlot(slot: String) {
-        if (store.isFolderSlot(slot)) {
-            openFolder(slot)
-        } else {
-            launch(slot, homeIconRect(pressInDock, pressIndex))
-        }
+    // Medidas del menú de iOS: filas de 43 dp, ~62 % del ancho
+    val rowH = dp(43f)
+    val padV = dp(9.5f)
+    val panelW = min(width * 0.62f, dp(280f))
+    val panelH = rowH * list.size + padV * 2f
+    val margin = dp(16f)
+
+    // Justo debajo del icono (tapa un poco la etiqueta), o encima si no cabe
+    val gap = when {
+        fromFolder -> dp(30f)
+        showLabel -> dp(14f)
+        else -> dp(12f)
     }
 
-    // Gestos táctiles
+    var top = icon.bottom + gap
 
-    override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (renameEdit != null) {
-            if (e.actionMasked == MotionEvent.ACTION_UP) {
-                commitRename()
-            }
+    if (top + panelH > height - bottomInset - margin) {
+        top = icon.top - dp(12f) - panelH
+    }
 
-            return true
-        }
+    if (top < topInset + dp(8f)) {
+        top = topInset + dp(8f)
+    }
 
-        if (widgetSheetOpen) {
-            return handleWidgetSheetTouch(e)
-        }
+    // Alineado al borde izquierdo del icono (o al derecho si no cabe)
+    var left = icon.left
 
-        if (editMenuOpen && editMode) {
-            return handleEditMenuTouch(e)
-        }
+    if (left + panelW > width - margin) {
+        left = icon.right - panelW
+    }
 
-        // Mientras la carpeta se cierra no se atienden toques
-        if (folderClosing) return true
+    left = left.coerceIn(margin, width - margin - panelW)
 
-        if (menu.open) {
-            return handleMenuTouch(e)
-        }
+    menu.panel.set(left, top, left + panelW, top + panelH)
 
-        if (openFolderId != null) {
-            return handleFolderTouch(e)
-        }
+    menu.panelGlass.shader = LinearGradient(
+        left,
+        top,
+        left + panelW,
+        top + panelH,
+        0xF4EEF3FF.toInt(),
+        0xF2E3F3F2.toInt(),
+        Shader.TileMode.CLAMP
+    )
 
+    menu.rows.clear()
+
+    for (i in list.indices) {
+        val y = top + padV + i * rowH
+
+        menu.rows.add(RectF(left, y, left + panelW, y + rowH))
+    }
+
+    menu.open = true
+    menu.gesture = true
+
+    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    invalidate()
+}
+
+internal fun HomeView.closeAppMenu() {
+    menu.open = false
+    menu.gesture = false
+    menu.alert = false
+    menu.alertWide = false
+    menu.alertAction = null
+    menu.fromFolder = false
+    menu.pkg = null
+
+    invalidate()
+}
+
+// ───────────── Toques ─────────────
+
+internal fun HomeView.handleMenuTouch(e: MotionEvent): Boolean {
+    if (menu.gesture) {
         when (e.actionMasked) {
-
-            MotionEvent.ACTION_DOWN -> {
-                pageAnimator?.cancel()
-
-                downX = e.x
-                downY = e.y
-
-                lastX = e.x
-                lastY = e.y
-
-                mode = MODE_PRESS
-
-                val onLib = libOnPage()
-                val d = if (onLib) -1 else dockCellAt(e.x, e.y)
-
-                if (onLib) libTouchDown(e)
-
-                if (d >= 0) {
-                    pressInDock = true
-                    pressIndex = d
-                } else {
-                    pressInDock = false
-                    pressIndex = if (onLib) -1 else gridCellAt(e.x, e.y)
-                }
-
-                ui.postDelayed(
-                    longPress,
-                    ViewConfiguration.getLongPressTimeout().toLong()
-                )
-
-                editJustEntered = false
-
-                val emptySpot = !onLib &&
-                    pkgAt(pressInDock, pressIndex, currentPage) == null
-
-                ui.removeCallbacks(editHold)
-                ui.postDelayed(
-                    editHold,
-                    when {
-                        onLib -> LIB_DRAG_MS
-                        emptySpot -> EDIT_EMPTY_MS
-                        else -> EDIT_HOLD_MS
-                    }
-                )
-
-                return true
-            }
-
             MotionEvent.ACTION_MOVE -> {
-                lastX = e.x
-                lastY = e.y
+                val x0 = if (menu.fromFolder) folderDownX else downX
+                val y0 = if (menu.fromFolder) folderDownY else downY
 
-                if (libOnPage()) libTrack(e)
+                val moved = abs(e.x - x0) > touchSlop ||
+                    abs(e.y - y0) > touchSlop
 
-                when (mode) {
-
-                    MODE_PRESS -> {
-                        val dx = e.x - downX
-                        val dy = e.y - downY
-
-                        if (
-                            abs(dx) > touchSlop ||
-                            abs(dy) > touchSlop
-                        ) {
-                            ui.removeCallbacks(longPress)
-                            ui.removeCallbacks(editHold)
-
-                            // Arrastrar aplicaciones en modo edición
-                            if (editMode && !libOnPage()) {
-                                val p = pkgAt(
-                                    pressInDock,
-                                    pressIndex,
-                                    currentPage
-                                )
-
-                                if (p != null) {
-                                    startDrag(p)
-                                    return true
-                                }
-                            }
-
-                            mode = if (abs(dx) > abs(dy)) {
-                                MODE_SWIPE
-                            } else if (libOnPage()) {
-                                MODE_LIBSCROLL
-                            } else {
-                                MODE_NONE
-                            }
-
-                            if (mode == MODE_SWIPE) {
-                                showDots()
-                            }
-
-                            if (mode == MODE_LIBSCROLL) {
-                                lib.lastY = e.y
-                            }
-                        }
-                    }
-
-                    MODE_SWIPE -> {
-                        pageOffset = clampOffset(e.x - downX)
-                        invalidate()
-                    }
-
-                    MODE_LIBSCROLL -> libScrollTo(e.y)
-
-                    MODE_DRAG -> {
-                        dragX = e.x
-                        dragY = e.y
-
-                        updateHover()
-                        checkEdge()
-                        invalidate()
-                    }
-                }
-
-                return true
+                if (moved) menuHandoff(e)
             }
 
-            MotionEvent.ACTION_UP -> {
-                ui.removeCallbacks(longPress)
-                ui.removeCallbacks(editHold)
-                ui.removeCallbacks(edgeRunnable)
-
-                when (mode) {
-
-                    MODE_LIBSCROLL -> libEndScroll()
-
-                    MODE_PRESS -> if (libOnPage()) {
-                        libTap(e.x, e.y)
-
-                    } else if (
-                        editMode &&
-                        !editJustEntered &&
-                        editPillRect.contains(e.x, e.y)
-                    ) {
-                        openEditMenu()
-
-                    } else if (
-                        editMode &&
-                        !editJustEntered &&
-                        editDoneRect.contains(e.x, e.y)
-                    ) {
-                        editMode = false
-                        invalidate()
-
-                    } else if (
-                        editMode &&
-                        !editJustEntered &&
-                        editBadgeTap(e.x, e.y)
-                    ) {
-                        // Se abrió el diálogo Remove App
-
-                    } else {
-                        val slot = pkgAt(
-                            pressInDock,
-                            pressIndex,
-                            currentPage
-                        )
-
-                        if (slot != null && !editMode) {
-                            activateSlot(slot)
-                        } else if (
-                            slot == null &&
-                            editMode &&
-                            !editJustEntered
-                        ) {
-                            // Toque en un espacio libre: salir de edición
-                            editMode = false
-                            invalidate()
-                        }
-                    }
-
-                    MODE_SWIPE -> {
-                        val threshold = width / 5f
-                        var target = currentPage
-
-                        if (
-                            pageOffset < -threshold &&
-                            currentPage < store.pages.size
-                        ) {
-                            target++
-                        } else if (
-                            pageOffset > threshold &&
-                            currentPage > 0
-                        ) {
-                            target--
-                        }
-
-                        animateToPage(target)
-                    }
-
-                    MODE_DRAG -> {
-                        dropDragged()
-                    }
-                }
-
-                libReleaseTracker()
-
-                mode = MODE_NONE
-                return true
-            }
-
+            MotionEvent.ACTION_UP,
             MotionEvent.ACTION_CANCEL -> {
-                ui.removeCallbacks(longPress)
                 ui.removeCallbacks(editHold)
-                ui.removeCallbacks(edgeRunnable)
-
-                if (mode == MODE_SWIPE) {
-                    animateToPage(currentPage)
-                }
-
-                dragPkg = null
-                dragFromFolderId = null
-                dragFromLibrary = false
-
+                menu.gesture = false
                 mode = MODE_NONE
-
-                invalidate()
-                return true
+                libReleaseTracker()
             }
         }
 
         return true
     }
 
-    internal fun clampOffset(dx: Float): Float {
-        if (dx > 0 && currentPage == 0) {
-            return dx * 0.3f
-        }
-
-        if (dx < 0 && currentPage == store.pages.size) {
-            return 0f
-        }
-
-        return dx
+    if (e.actionMasked == MotionEvent.ACTION_UP) {
+        menuTap(e.x, e.y)
     }
 
-    // Arrastrar y soltar
+    return true
+}
+
+// El dedo se mueve con el menú abierto: se cierra y empieza el arrastre
+private fun HomeView.menuHandoff(e: MotionEvent) {
+    val pkg = menu.pkg
+    val fromLibrary = menu.inLibrary
+    val fromFolder = menu.fromFolder
+
+    ui.removeCallbacks(editHold)
+    closeAppMenu()
+
+    if (fromFolder && pkg != null) {
+        // Arrastre dentro de la carpeta abierta
+        folderDragPkg = pkg
+        dragX = e.x
+        dragY = e.y
+        mode = MODE_FOLDER
+
+        invalidate()
+
+        return
+    }
+
+    lastX = e.x
+    lastY = e.y
+
+    if (!fromLibrary && pkg != null) {
+        startDrag(pkg)
+    }
+}
+
+private fun HomeView.menuTap(x: Float, y: Float) {
+    if (menu.alert) {
+        alertTap(x, y)
+        return
+    }
+
+    var picked = -1
+
+    if (menu.panel.contains(x, y)) {
+        for (i in menu.rows.indices) {
+            if (menu.rows[i].contains(x, y)) picked = i
+        }
+    }
+
+    val item = menu.items.getOrNull(picked)
+    val pkg = menu.pkg
+
+    // Remove App abre el diálogo, sin cerrar el menú
+    if (item != null && pkg != null && item.kind == MENU_REMOVE) {
+        showRemoveAlert(pkg)
+        return
+    }
+
+    // Require Face ID abre su diálogo de confirmación, sin cerrar el menú
+    if (
+        item != null &&
+        pkg != null &&
+        item.kind == MENU_LOCK &&
+        !isAppLocked(pkg)
+    ) {
+        showLockAlert(pkg)
+        return
+    }
+
+    closeAppMenu()
+
+    if (item == null || pkg == null) return
+
+    when (item.kind) {
+        MENU_SHORTCUT -> {
+            try {
+                val la = act.getSystemService(Context.LAUNCHER_APPS_SERVICE)
+                    as LauncherApps
+
+                item.shortcut?.let {
+                    la.startShortcut(it, null, null)
+                }
+            } catch (e: Exception) {
+                // sin permiso para lanzar el atajo
+            }
+        }
+
+        MENU_EDIT -> {
+            editMode = true
+            invalidate()
+        }
+
+        MENU_RENAME -> {
+            store.folderIdFromSlot(pkg)?.let { showRenameFolderDialog(it) }
+        }
+
+        MENU_REMOVE_FOLDER -> removeFolder(pkg)
+
+        MENU_HIDE -> {
+            if (openFolderId != null) closeFolder()
+            libHide(pkg)
+        }
+
+        MENU_LOCK -> toggleAppLock(pkg)
+
+        MENU_UNHIDE -> libUnhide(pkg)
+
+        MENU_ADDHOME -> libAddToHome(pkg)
+    }
+}
+
+// ───────────── Diálogo de Remove App (estilo iOS) ─────────────
+
+private fun menuWrap(text: String, p: Paint, maxW: Float): List<String> {
+    val out = ArrayList<String>()
+    var line = ""
+
+    for (word in text.split(" ")) {
+        val test = if (line.isEmpty()) word else "$line $word"
+
+        if (line.isNotEmpty() && p.measureText(test) > maxW) {
+            out.add(line)
+            line = word
+        } else {
+            line = test
+        }
+    }
+
+    if (line.isNotEmpty()) out.add(line)
+
+    return out
+}
+
+// Diálogo de Remove App abierto desde el "−" del modo de edición
+internal fun HomeView.openRemoveAlert(pkg: String, withHide: Boolean) {
+    menu.items = emptyList()
+    menu.rows.clear()
+    menu.pkg = pkg
+    menu.inLibrary = false
+    menu.fromFolder = false
+    menu.gesture = false
+    menu.open = true
+
+    showRemoveAlert(pkg, withHide)
+}
+
+private fun HomeView.showRemoveAlert(pkg: String, withHide: Boolean = false) {
+    val label = apps[pkg]?.label ?: pkg
+    val blue = 0xFF0A84FF.toInt()
+    val red = 0xFFE53935.toInt()
+
+    menu.alertBtns.clear()
+
+    // Medidas del diálogo de apps (el de widgets las cambia)
+    menu.alertWide = false
+    menu.alertAction = null
+    menu.alertTitleText.textSize = 18f * dp(1f)
+    menu.alertBodyText.textSize = 14f * dp(1f)
+    menu.alertBodyText.color = 0xFF5F6670.toInt()
+    menu.alertBtnText.textSize = 16f * dp(1f)
+
+    val message: String
+
+    if (menu.inLibrary) {
+        menu.alertTitle = "Delete \u201c$label\u201d?"
+        message = "This will delete the app and its data."
+
+        menu.alertBtns.add(AlertBtn("Delete App", ALERT_DELETE, red, false))
+        menu.alertBtns.add(AlertBtn("Cancel", ALERT_CANCEL, blue, true))
+    } else {
+        menu.alertTitle = "Remove \u201c$label\u201d?"
+        message = "Removing from Home Screen will keep the app in your App Library."
+
+        menu.alertBtns.add(AlertBtn("Delete App", ALERT_DELETE, red, false))
+        menu.alertBtns.add(
+            AlertBtn("Remove from Home Screen", ALERT_OFFHOME, blue, false)
+        )
+
+        if (withHide) {
+            menu.alertBtns.add(AlertBtn("Hide App", ALERT_HIDE, blue, false))
+        }
+
+        menu.alertBtns.add(AlertBtn("Cancel", ALERT_CANCEL, blue, true))
+    }
+
+    layoutAlert(message)
+}
+
+private fun HomeView.layoutAlert(message: String) {
+    val panelW = min(width * 0.72f, dp(290f))
+    val pad = dp(20f)
+
+    menu.alertLines = menuWrap(message, menu.alertBodyText, panelW - pad * 2f)
+
+    val titleH = dp(22f)
+    val lineH = dp(18f)
+    val btnH = dp(44f)
+    val gap = dp(8f)
+    val n = menu.alertBtns.size
+
+    val textH = pad + titleH + dp(6f) + menu.alertLines.size * lineH + dp(16f)
+    val panelH = textH + n * btnH + (n - 1) * gap + pad
+
+    val left = (width - panelW) / 2f
+    val top = height * 0.45f - panelH / 2f
+
+    menu.alertPanel.set(left, top, left + panelW, top + panelH)
+
+    menu.alertGlass.shader = LinearGradient(
+        left,
+        top,
+        left + panelW,
+        top + panelH,
+        0xD9E9EDF4.toInt(),
+        0xD9DFE5EF.toInt(),
+        Shader.TileMode.CLAMP
+    )
+
+    menu.alertRim.shader = LinearGradient(
+        left,
+        top,
+        left,
+        top + panelH,
+        0xF2FFFFFF.toInt(),
+        0x2EFFFFFF,
+        Shader.TileMode.CLAMP
+    )
+
+    var y = top + textH
+
+    for (b in menu.alertBtns) {
+        b.rect.set(left + pad, y, left + panelW - pad, y + btnH)
+        y += btnH + gap
+    }
+
+    menu.alert = true
+    invalidate()
+}
+
+// Diálogo de Require Face ID (estilo iOS): Require / Hide and Require / Cancel
+private fun HomeView.showLockAlert(pkg: String) {
+    val label = apps[pkg]?.label ?: pkg
+    val blue = 0xFF0A84FF.toInt()
+
+    menu.alertBtns.clear()
+
+    menu.alertWide = false
+    menu.alertAction = null
+    menu.alertTitleText.textSize = 18f * dp(1f)
+    menu.alertBodyText.textSize = 14f * dp(1f)
+    menu.alertBodyText.color = 0xFF5F6670.toInt()
+    menu.alertBtnText.textSize = 16f * dp(1f)
+
+    // El nombre de la app se recorta para que el título quepa en una línea
+    val panelW = min(width * 0.72f, dp(290f))
+    val prefix = "Require Face ID for \u201c"
+    val suffix = "\u201d?"
+    val room = panelW - dp(40f) -
+        menu.alertTitleText.measureText(prefix + suffix)
+
+    menu.alertTitle = prefix + menuFit(label, menu.alertTitleText, room) + suffix
+
+    menu.alertBtns.add(AlertBtn("Require Face ID", ALERT_LOCK, blue, true))
+    menu.alertBtns.add(
+        AlertBtn("Hide and Require Face ID", ALERT_LOCK_HIDE, blue, false)
+    )
+    menu.alertBtns.add(AlertBtn("Cancel", ALERT_CANCEL, blue, true))
+
+    layoutAlert("This app will require Face ID or your passcode to open.")
+}
+
+// Diálogo de confirmación ancho (iOS 26): título, texto y dos píldoras
+// Cancel | Remove. Se usa al quitar un widget o una pila de widgets
+internal fun HomeView.openConfirmAlert(
+    title: String,
+    message: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit
+) {
+    menu.items = emptyList()
+    menu.rows.clear()
+    menu.pkg = null
+    menu.inLibrary = false
+    menu.fromFolder = false
+    menu.gesture = false
+    menu.open = true
+
+    // Todas las medidas salen de la captura de referencia (1179 px de ancho)
+    val s = width / 1179f
+
+    menu.alertWide = true
+    menu.alertScale = s
+    menu.alertAction = onConfirm
+    menu.alertTitle = title
+
+    menu.alertTitleText.textSize = 50f * s
+    menu.alertBodyText.textSize = 42f * s
+    menu.alertBodyText.color = 0xFF776C68.toInt()
+    menu.alertBtnText.textSize = 48f * s
+
+    val panelW = 960f * s
+    val textPad = 92f * s
+    val btnPad = 48f * s
+    val btnGap = 24f * s
+    val btnW = (panelW - btnPad * 2f - btnGap) / 2f
+    val btnH = 142f * s
+
+    menu.alertLines = menuWrap(message, menu.alertBodyText, panelW - textPad * 2f)
+
+    val lastBase = 194f * s + (menu.alertLines.size - 1) * 60f * s
+    val btnTop = lastBase + 132f * s
+    val panelH = btnTop + btnH + 48f * s
+
+    val left = (width - panelW) / 2f
+    val top = height * 0.514f - panelH / 2f
+
+    menu.alertPanel.set(left, top, left + panelW, top + panelH)
+
+    menu.alertGlass.shader = LinearGradient(
+        left,
+        top,
+        left + panelW,
+        top + panelH,
+        0xCCEEE4DE.toInt(),
+        0xCCE4DAD4.toInt(),
+        Shader.TileMode.CLAMP
+    )
+
+    menu.alertRim.shader = LinearGradient(
+        left,
+        top,
+        left,
+        top + panelH,
+        0xF2FFFFFF.toInt(),
+        0x2EFFFFFF,
+        Shader.TileMode.CLAMP
+    )
+
+    val blue = 0xFF0A84FF.toInt()
+    val red = 0xFFE53935.toInt()
+
+    menu.alertBtns.clear()
+
+    val cancel = AlertBtn("Cancel", ALERT_CANCEL, blue, false)
+    val confirm = AlertBtn(confirmLabel, ALERT_DELETE, red, false)
+
+    cancel.rect.set(left + btnPad, top + btnTop, left + btnPad + btnW, top + btnTop + btnH)
+
+    confirm.rect.set(
+        left + panelW - btnPad - btnW,
+        top + btnTop,
+        left + panelW - btnPad,
+        top + btnTop + btnH
+    )
+
+    menu.alertBtns.add(cancel)
+    menu.alertBtns.add(confirm)
+
+    menu.alert = true
+    invalidate()
+}
+
+private fun HomeView.alertTap(x: Float, y: Float) {
+    // Diálogo de widgets: solo el botón de confirmar ejecuta la acción
+    val action = menu.alertAction
+
+    if (action != null) {
+        var confirmed = false
+
+        for (b in menu.alertBtns) {
+            if (b.kind == ALERT_DELETE && b.rect.contains(x, y)) confirmed = true
+        }
+
+        closeAppMenu()
+
+        if (confirmed) action()
+
+        return
+    }
+
+    val pkg = menu.pkg
+    val fromLibrary = menu.inLibrary
+
+    var kind = ALERT_CANCEL
+
+    for (b in menu.alertBtns) {
+        if (b.rect.contains(x, y)) kind = b.kind
+    }
+
+    closeAppMenu()
+
+    if (pkg == null) return
+
+    when (kind) {
+        ALERT_DELETE -> {
+            try {
+                act.startActivity(
+                    Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg"))
+                )
+            } catch (e: Exception) {
+                // no se puede desinstalar
+            }
+        }
+
+        ALERT_OFFHOME -> {
+            if (openFolderId != null) closeFolder()
+            libRemoveFromHome(pkg)
+        }
+
+        ALERT_HIDE -> {
+            if (openFolderId != null) closeFolder()
+            libHide(pkg)
+        }
+
+        ALERT_LOCK -> setAppLocked(pkg, true)
+
+        ALERT_LOCK_HIDE -> {
+            setAppLocked(pkg, true)
+            if (openFolderId != null) closeFolder()
+            libHide(pkg)
+        }
+    }
+}
+
+private fun HomeView.drawWideAlert(c: Canvas) {
+    val s = menu.alertScale
+    val p = menu.alertPanel
+    val rad = 110f * s
+
+    c.drawRoundRect(p, rad, rad, menu.alertGlass)
+    c.drawRoundRect(p, rad, rad, menu.alertRim)
+
+    c.drawText(
+        menu.alertTitle,
+        p.left + 92f * s,
+        p.top + 115f * s,
+        menu.alertTitleText
+    )
+
+    for (i in menu.alertLines.indices) {
+        c.drawText(
+            menu.alertLines[i],
+            p.left + 92f * s,
+            p.top + 194f * s + i * 60f * s,
+            menu.alertBodyText
+        )
+    }
+
+    val tp = menu.alertBtnText
+
+    tp.typeface = SfFont.medium()
+
+    val fm = tp.fontMetrics
+
+    for (b in menu.alertBtns) {
+        val h = b.rect.height() / 2f
+
+        c.drawRoundRect(b.rect, h, h, menu.alertPillWide)
+
+        tp.color = if (b.kind == ALERT_DELETE) 0xFFE53935.toInt() else 0xFF000000.toInt()
+
+        c.drawText(
+            b.label,
+            b.rect.centerX(),
+            b.rect.centerY() - (fm.ascent + fm.descent) / 2f,
+            tp
+        )
+    }
+}
+
+private fun HomeView.drawRemoveAlert(c: Canvas) {
+    c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), menu.alertDim)
+
+    if (menu.alertWide) {
+        drawWideAlert(c)
+        return
+    }
+
+    val rad = dp(32f)
+    val p = menu.alertPanel
+    val pad = dp(20f)
+
+    c.drawRoundRect(p, rad, rad, menu.alertGlass)
+    c.drawRoundRect(p, rad, rad, menu.alertRim)
+
+    c.drawText(
+        menu.alertTitle,
+        p.left + pad,
+        p.top + pad + dp(17f),
+        menu.alertTitleText
+    )
+
+    for (i in menu.alertLines.indices) {
+        c.drawText(
+            menu.alertLines[i],
+            p.left + pad,
+            p.top + pad + dp(22f) + dp(6f) + dp(13f) + i * dp(18f),
+            menu.alertBodyText
+        )
+    }
+
+    for (b in menu.alertBtns) {
+        val h = b.rect.height() / 2f
+        val fill = when (b.kind) {
+            ALERT_LOCK -> lockBluePill
+            ALERT_CANCEL -> menu.alertPillCancel
+            else -> menu.alertPillFill
+        }
+
+        c.drawRoundRect(b.rect, h, h, fill)
+
+        val tp = menu.alertBtnText
+
+        // Texto negro; rojo en la acción destructiva; blanco sobre el botón azul
+        tp.color = when (b.kind) {
+            ALERT_DELETE -> 0xFFE53935.toInt()
+            ALERT_LOCK -> 0xFFFFFFFF.toInt()
+            else -> 0xFF000000.toInt()
+        }
+        tp.typeface = SfFont.medium()
+
+        val fm = tp.fontMetrics
+
+        c.drawText(
+            b.label,
+            b.rect.centerX(),
+            b.rect.centerY() - (fm.ascent + fm.descent) / 2f,
+            tp
+        )
+    }
+}
+
+// ───────────── Dibujo ─────────────
+
+private fun menuFit(text: String, p: Paint, maxW: Float): String {
+    if (p.measureText(text) <= maxW) return text
+
+    var s = text
+
+    while (s.isNotEmpty() && p.measureText(s + "…") > maxW) {
+        s = s.dropLast(1)
+    }
+
+    return s + "…"
+}
+
+internal fun HomeView.drawAppMenu(c: Canvas) {
+    // Diálogo de Remove (app, widget o pila): solo se ve el diálogo
+    if (menu.alert) {
+        drawRemoveAlert(c)
+        return
+    }
+
+    val pkg = menu.pkg ?: return
+
+    // Sin desenfoque ni oscurecido: el icono pulsado crece un poco
+    val r = menu.icon
+    val app = apps[pkg]
+
+    c.save()
+    c.scale(1.08f, 1.08f, r.centerX(), r.centerY())
+
+    if (store.isFolderSlot(pkg)) {
+        drawSlot(c, pkg, r.left, r.top, r.width(), false)
+    } else if (app != null) {
+        if (r.width() >= iconSize * 0.8f) {
+            drawSlot(c, pkg, r.left, r.top, r.width(), false)
+        } else {
+            c.drawBitmap(app.icon, null, r, iconPaint)
+        }
+    }
+
+    c.restore()
+
+    // Panel de cristal
+    val rad = dp(28f)
+
+    c.drawRoundRect(menu.panel, rad, rad, menu.panelGlass)
+    c.drawRoundRect(menu.panel, rad, rad, menu.panelBorder)
+
+    for (i in menu.items.indices) {
+        val item = menu.items[i]
+        val row = menu.rows[i]
+
+        val red = item.kind == MENU_REMOVE ||
+            item.kind == MENU_REMOVE_FOLDER
+        val tp = if (red) menu.textRed else menu.text
+        val glyphColor = if (red) 0xFFE53935.toInt() else 0xFF111111.toInt()
+
+        val cy = row.centerY()
+        val ix = row.left + dp(36f)
+
+        when (item.kind) {
+            MENU_SHORTCUT -> {
+                item.icon?.let { d ->
+                    val half = dp(13f).toInt()
+
+                    d.setBounds(
+                        ix.toInt() - half,
+                        cy.toInt() - half,
+                        ix.toInt() + half,
+                        cy.toInt() + half
+                    )
+
+                    d.draw(c)
+                }
+            }
+
+            MENU_EDIT -> {
+                SfSymbols.draw(c, "square.grid.2x2.fill", ix, cy, dp(20f), glyphColor)
+            }
+
+            MENU_RENAME -> {
+                SfSymbols.draw(c, "pencil", ix, cy, dp(20f), glyphColor, 255, 0.11f)
+            }
+
+            MENU_REMOVE,
+            MENU_REMOVE_FOLDER -> {
+                SfSymbols.draw(c, "minus.circle.fill", ix, cy, dp(23f), glyphColor)
+            }
+
+            MENU_ADDHOME -> {
+                SfSymbols.draw(c, "plus", ix, cy, dp(18f), glyphColor, 255, 0.09f)
+            }
+
+            MENU_HIDE -> {
+                SfSymbols.draw(c, "eye.slash.fill", ix, cy, dp(16f), glyphColor)
+            }
+
+            MENU_UNHIDE -> {
+                SfSymbols.draw(c, "eye.fill", ix, cy, dp(15f), glyphColor)
+            }
+
+            MENU_LOCK -> {
+                SfSymbols.draw(c, "faceid", ix, cy, dp(21f), glyphColor)
+            }
+        }
+
+        val fm = tp.fontMetrics
+
+        c.drawText(
+            menuFit(item.label, tp, row.right - row.left - dp(78f)),
+            row.left + dp(62f),
+            cy - (fm.ascent + fm.descent) / 2f,
+            tp
+        )
+    }
+}
+
+// Botón "Done" para salir del modo de edición
+internal fun HomeView.drawEditDone(c: Canvas) {
+    val w = dp(72f)
+    val h = dp(32f)
+
+    val right = width - dp(EDIT_PILL_MARGIN_DP)
+    val top = editPillTop()
+
+    editDoneRect.set(right - w, top, right, top + h)
+
+    c.drawRoundRect(editDoneRect, h / 2f, h / 2f, menu.panelFill)
+    c.drawRoundRect(editDoneRect, h / 2f, h / 2f, menu.panelBorder)
+
+    SfSymbols.drawFit(
+        c,
+        "checkmark",
+        editDoneRect.centerX(),
+        editDoneRect.centerY(),
+        dp(EDIT_PILL_CHECK_BOX),
+        EDIT_PILL_GLYPH,
+        255,
+        0.09f
+    )
+}
+
+// Quita la carpeta: sus apps vuelven a las páginas de inicio
+internal fun HomeView.removeFolder(slot: String) {
+    val id = store.folderIdFromSlot(slot) ?: return
+
+    for (page in store.pages) {
+        for (i in page.indices) {
+            if (page[i] == slot) page[i] = null
+        }
+    }
+
+    for (i in store.dock.indices) {
+        if (store.dock[i] == slot) store.dock[i] = null
+    }
+
+    store.folders.remove(id)
+    store.save()
+
+    reloadApps()
 }
