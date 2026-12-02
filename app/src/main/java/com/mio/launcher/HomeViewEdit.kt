@@ -284,12 +284,19 @@ internal fun HomeView.syncStatusBar() {
     }
 }
 
-// Píldora "Edit": misma medida y altura que "Done", en la esquina izquierda
+// Separación de las píldoras Edit y Done respecto al borde de la pantalla.
+// Más alto = más hacia el centro
+internal const val EDIT_PILL_MARGIN_DP = 32f
+
+// Color de los iconos de las píldoras
+internal const val EDIT_PILL_GLYPH = 0xFF111111.toInt()
+
+// Píldora "Edit" (pincel): misma medida y altura que "Done", a la izquierda
 internal fun HomeView.drawEditPill(c: Canvas) {
     val w = dp(72f)
     val h = dp(32f)
 
-    val left = dp(20f)
+    val left = dp(EDIT_PILL_MARGIN_DP)
     val top = editPillTop()
 
     editPillRect.set(left, top, left + w, top + h)
@@ -300,14 +307,13 @@ internal fun HomeView.drawEditPill(c: Canvas) {
     c.drawRoundRect(editPillRect, h / 2f, h / 2f, menu.panelFill)
     c.drawRoundRect(editPillRect, h / 2f, h / 2f, menu.panelBorder)
 
-    val label = "Edit"
-    val fm = menu.text.fontMetrics
-
-    c.drawText(
-        label,
-        editPillRect.centerX() - menu.text.measureText(label) / 2f,
-        editPillRect.centerY() - (fm.ascent + fm.descent) / 2f,
-        menu.text
+    SfSymbols.draw(
+        c,
+        "paintbrush.fill",
+        editPillRect.centerX(),
+        editPillRect.centerY(),
+        dp(17f),
+        EDIT_PILL_GLYPH
     )
 }
 
@@ -398,20 +404,19 @@ internal fun HomeView.drawEditMenu(c: Canvas) {
 
     val fm = menu.text.fontMetrics
 
-    // El texto "Edit" se desvanece al empezar a crecer
+    // El icono del pincel se desvanece al empezar a crecer
     val labelAlpha = 1f - p * 3f
 
     if (labelAlpha > 0f) {
-        menu.text.alpha = (255 * labelAlpha).toInt()
-
-        c.drawText(
-            "Edit",
-            pill.centerX() - menu.text.measureText("Edit") / 2f,
-            pill.centerY() - (fm.ascent + fm.descent) / 2f,
-            menu.text
+        SfSymbols.draw(
+            c,
+            "paintbrush.fill",
+            pill.centerX(),
+            pill.centerY(),
+            dp(17f),
+            EDIT_PILL_GLYPH,
+            (255 * labelAlpha).toInt()
         )
-
-        menu.text.alpha = 255
     }
 
     // Las filas aparecen cuando el menú ya va tomando forma
