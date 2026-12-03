@@ -24,6 +24,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.WindowManager
+import android.widget.Toast
 import java.util.WeakHashMap
 
 internal object DockGlassOverlayRegistry {
@@ -119,6 +120,7 @@ internal class DockGlassOverlay(
     private val screenLocation = IntArray(2)
 
     private var attached = false
+    private var reported = false
     private var active = false
 
     private val content = object : View(activity) {
@@ -280,7 +282,14 @@ internal class DockGlassOverlay(
 
         try {
             val d = WallpaperManager.getInstance(activity).drawable
-                ?: return
+            if (d == null) {
+                Toast.makeText(
+                    activity,
+                    "Cristal: fondo no disponible",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
 
             val bmp: Bitmap = if (
                 d is BitmapDrawable && d.bitmap != null
@@ -324,6 +333,13 @@ internal class DockGlassOverlay(
                     )
                 } catch (_: Throwable) {
                 }
+            } else {
+                Toast.makeText(
+                    activity,
+                    "Cristal error: " + e.javaClass.simpleName +
+                        " " + (e.message ?: "").take(160),
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
@@ -352,14 +368,17 @@ internal class DockGlassOverlay(
             return
         }
 
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            hide()
-            return
-        }
+        // Con refracción propia no hace falta el blur del sistema.
+        if (!content.hasRefraction) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                hide()
+                return
+            }
 
-        if (!activity.windowManager.isCrossWindowBlurEnabled) {
-            hide()
-            return
+            if (!activity.windowManager.isCrossWindowBlurEnabled) {
+                hide()
+                return
+            }
         }
 
         if (
@@ -405,21 +424,35 @@ internal class DockGlassOverlay(
             dialog.setCancelable(false)
             dialog.setCanceledOnTouchOutside(false)
             dialog.show()
+
+            if (!reported) {
+                reported = true
+                Toast.makeText(
+                    activity,
+                    "Cristal activo. Refraccion: " +
+                        (if (content.hasRefraction) "SI" else "NO"),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
 
         val window = dialog.window ?: return
 
+        val refraction = content.hasRefraction
+
         window.setBackgroundDrawable(
             GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                setColor(0x38FFFFFF)
+                setColor(if (refraction) 0 else 0x38FFFFFF)
                 cornerRadius = home.dp(38f)
             }
         )
 
-        window.setBackgroundBlurRadius(
-            home.dp(28f).toInt()
-        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            window.setBackgroundBlurRadius(
+                if (refraction) 0 else home.dp(28f).toInt()
+            )
+        }
 
         window.clearFlags(
             WindowManager.LayoutParams.FLAG_DIM_BEHIND
