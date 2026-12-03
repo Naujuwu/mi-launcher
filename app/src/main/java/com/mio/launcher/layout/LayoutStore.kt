@@ -3,6 +3,7 @@ package com.mio.launcher.layout
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.mio.launcher.TODAY_ROWS
 import com.mio.launcher.models.AppFolder
 import com.mio.launcher.models.AppItem
 import org.json.JSONArray
@@ -15,6 +16,9 @@ class LayoutStore(
     private val rows: Int = 6
 ) {
     private val perPage = cols * rows
+
+    // La página de Widgets (pages[0]) es más alta: se desplaza hacia abajo
+    private val todayPerPage = cols * TODAY_ROWS
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences("layout", Context.MODE_PRIVATE)
@@ -66,11 +70,16 @@ class LayoutStore(
         val saved = prefs.getString("pages", null)
 
         if (saved != null) {
+            val hasToday = prefs.getBoolean("todayPage", false)
+
             for (pageStr in saved.split(";")) {
-                val arr = arrayOfNulls<String>(perPage)
+                // pages[0] es la de Widgets cuando ya está guardada así
+                val size = if (hasToday && pages.isEmpty()) todayPerPage else perPage
+
+                val arr = arrayOfNulls<String>(size)
                 val parts = pageStr.split(",")
 
-                for (i in 0 until perPage) {
+                for (i in 0 until size) {
                     val s = parts.getOrNull(i)
                     arr[i] = if (s.isNullOrEmpty()) null else s
                 }
@@ -86,7 +95,7 @@ class LayoutStore(
         // Página de Widgets: siempre es la primera (pages[0]), a la izquierda
         // del inicio. No lleva apps ni cuenta en los puntos de página
         if (!prefs.getBoolean("todayPage", false)) {
-            pages.add(0, arrayOfNulls(perPage))
+            pages.add(0, arrayOfNulls(todayPerPage))
         }
 
         dock.fill(null)
