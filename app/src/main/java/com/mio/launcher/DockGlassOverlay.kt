@@ -57,22 +57,24 @@ uniform float scale;
 uniform float radius;
 uniform float bevel;
 uniform float strength;
-uniform float fringe;
-uniform float blurStep;
+uniform float blurR;
 uniform float hairW;
 
 float4 sampleBg(float2 p) {
     return float4(bg.eval((p + origin + wall) / scale));
 }
 
-float4 blur9(float2 p) {
-    float4 sum = float4(0.0);
-    for (int x = -1; x <= 1; x++) {
-        for (int y = -1; y <= 1; y++) {
-            sum += sampleBg(p + float2(float(x), float(y)) * blurStep);
-        }
+float4 blurDisc(float2 p) {
+    float4 sum = sampleBg(p);
+    float total = 1.0;
+    for (int i = 0; i < 24; i++) {
+        float fi = float(i) + 1.0;
+        float rad = sqrt(fi / 25.0) * blurR;
+        float ang = fi * 2.39996323;
+        sum += sampleBg(p + float2(cos(ang), sin(ang)) * rad);
+        total += 1.0;
     }
-    return sum / 9.0;
+    return sum / total;
 }
 
 half4 main(float2 p) {
@@ -98,14 +100,7 @@ half4 main(float2 p) {
 
     // Lente: el borde dobla la imagen hacia fuera.
     float2 shifted = p + n * k * strength;
-    float4 col = blur9(shifted);
-
-    // Dispersión de color en el borde.
-    float2 d = n * k * fringe;
-    float r = sampleBg(shifted + d).r;
-    float b = sampleBg(shifted - d).b;
-    col.r = mix(col.r, r, t);
-    col.b = mix(col.b, b, t);
+    float4 col = blurDisc(shifted);
 
     // Más color y algo de luz, como el cristal de iOS.
     float lum = dot(col.rgb, float3(0.299, 0.587, 0.114));
@@ -156,7 +151,9 @@ internal class DockGlassOverlay(
         private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
         }
-        private val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            isFilterBitmap = true
+        }
 
         private var runtime: RuntimeShader? = null
 
@@ -173,21 +170,23 @@ internal class DockGlassOverlay(
 
             val rs = RuntimeShader(GLASS_AGSL)
 
-            rs.setInputShader(
-                "bg",
-                BitmapShader(
-                    bmp,
-                    Shader.TileMode.CLAMP,
-                    Shader.TileMode.CLAMP
-                )
+            val bs = BitmapShader(
+                bmp,
+                Shader.TileMode.CLAMP,
+                Shader.TileMode.CLAMP
             )
+
+            if (Build.VERSION.SDK_INT >= 34) {
+                bs.setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
+            }
+
+            rs.setInputShader("bg", bs)
             rs.setFloatUniform("wall", wallX, wallY)
             rs.setFloatUniform("scale", scale)
             rs.setFloatUniform("radius", home.dp(38f))
             rs.setFloatUniform("bevel", home.dp(26f))
             rs.setFloatUniform("strength", home.dp(14f))
-            rs.setFloatUniform("fringe", home.dp(1f))
-            rs.setFloatUniform("blurStep", home.dp(3f))
+            rs.setFloatUniform("blurR", home.dp(4f))
             rs.setFloatUniform("hairW", home.dp(1.4f))
 
             if (width > 0) {
