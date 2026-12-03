@@ -882,7 +882,10 @@ class HomeView(internal val act: Activity) : View(act) {
         syncStatusBar()
 
         val folderOpen = openFolderId != null
-        val blurBg = folderOpen
+
+        // Edit Stack también desenfoca el inicio (HomeViewStackEdit.kt)
+        val stackBlur = StackEditState.blur
+        val blurBg = folderOpen || stackBlur > 0.01f
 
         if (
             blurBg &&
@@ -895,10 +898,16 @@ class HomeView(internal val act: Activity) : View(act) {
 
             node.setPosition(0, 0, width, height)
 
+            val blurR = if (folderOpen) {
+                dp(26f)
+            } else {
+                Math.max(0.1f, dp(26f) * stackBlur)
+            }
+
             node.setRenderEffect(
                 RenderEffect.createBlurEffect(
-                    if (folderOpen) dp(26f) else dp(16f),
-                    if (folderOpen) dp(26f) else dp(16f),
+                    blurR,
+                    blurR,
                     Shader.TileMode.CLAMP
                 )
             )
