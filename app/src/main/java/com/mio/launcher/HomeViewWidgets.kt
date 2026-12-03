@@ -1910,7 +1910,7 @@ internal class HomeWidgets(
         }
     }
 
-    private fun saveMeta() {
+    internal fun saveMeta() {
         val arr = JSONArray()
 
         for (item in items.values) {
@@ -2096,7 +2096,10 @@ internal class HomeWidgets(
         refreshPlacements()
         buildView(item)
 
-        if (spot[0] != home.currentPage) {
+        // Si venía del "+" de Edit Stack, entra en esa pila
+        val joined = stackEditorAfterAdd(item)
+
+        if (!joined && spot[0] != home.currentPage) {
             home.animateToPage(spot[0])
         }
 
@@ -2453,34 +2456,9 @@ internal class HomeWidgets(
         }
     }
 
-    // Lista los widgets de la pila para quitar alguno
+    // Pantalla "Edit Stack" (HomeViewStackEdit.kt)
     private fun editStack(leader: WidgetItem) {
-        val ids = ArrayList<Int>(leader.stack)
-
-        val names = ArrayList<String>()
-
-        for (i in ids.indices) {
-            val label = items[ids[i]]?.label ?: ""
-
-            names.add("${i + 1}. " + label.ifEmpty { "Widget" })
-        }
-
-        AlertDialog.Builder(act)
-            .setTitle("Edit Stack")
-            .setItems(names.toTypedArray()) { _, which ->
-                val target = items[ids[which]] ?: return@setItems
-
-                AlertDialog.Builder(act)
-                    .setTitle("Remove Widget")
-                    .setMessage("¿Quitar este widget de la pila?")
-                    .setPositiveButton("Remove") { _, _ ->
-                        removeWidget(target)
-                    }
-                    .setNegativeButton("Cancel", null)
-                    .show()
-            }
-            .setNegativeButton("Done", null)
-            .show()
+        openStackEditor(leader)
     }
 
     private fun confirmRemoveStack(leader: WidgetItem) {
@@ -2866,7 +2844,7 @@ internal class HomeWidgets(
         }
     }
 
-    private fun removeWidget(item: WidgetItem) {
+    internal fun removeWidget(item: WidgetItem) {
         dropItem(item)
 
         val store = home.store
