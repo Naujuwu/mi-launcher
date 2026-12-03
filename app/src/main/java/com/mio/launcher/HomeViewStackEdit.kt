@@ -3,6 +3,7 @@ package com.mio.launcher
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.appwidget.AppWidgetHostView
 import android.app.Dialog
 import android.content.Context
 import android.graphics.Bitmap
@@ -17,6 +18,7 @@ import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
+import android.os.Bundle
 import android.text.TextUtils
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
@@ -146,7 +148,7 @@ internal fun HomeWidgets.stackEditorAfterAdd(item: WidgetItem): Boolean {
     layer.invalidate()
     home.invalidate()
 
-    home.post { openStackEditor(t) }
+    home.postDelayed({ openStackEditor(t) }, 350L)
 
     return true
 }
@@ -168,6 +170,9 @@ private class StackEditor(
 
     private val snaps = HashMap<Int, Bitmap?>()
     private val startIndex = leader.active.coerceIn(0, max(0, ids.size - 1))
+
+    // Widgets sugeridos para esta pila (HomeViewStackSmart.kt)
+    private var sugg: List<StackSuggestion> = emptyList()
 
     private var smartRotate = prefs.getBoolean(KEY_ROTATE, true)
     private var suggestions = prefs.getBoolean(KEY_SUGGEST, true)
@@ -194,6 +199,12 @@ private class StackEditor(
         if (ids.isEmpty()) return
 
         for (id in ids) snaps[id] = snapshot(w.items[id])
+
+        sugg = try {
+            leaderNow()?.let { w.stackSuggestions(it) } ?: emptyList()
+        } catch (e: Throwable) {
+            emptyList()
+        }
 
         val d = Dialog(ctx, android.R.style.Theme_Translucent_NoTitleBar)
         val v = EditorView(ctx)
@@ -299,6 +310,10 @@ private class StackEditor(
         }
 
         v.animateIn()
+
+        for (delay in longArrayOf(300L, 900L, 2000L)) {
+            v.postDelayed({ refreshSnapshots() }, delay)
+        }
     }
 
     private fun applyBackdrop(win: Window, p: Float) {
@@ -371,6 +386,13 @@ private class StackEditor(
 
     // Foto del widget tal como se ve ahora (sirve aunque esté oculto en
     // la pila, porque sigue teniendo su tamaño)
+    private val snapRect = RectF()
+
+    // Foto del widget tal como se ve ahora (sirve aunque esté oculto en
+    // la pila, porque sigue teniendo su tamaño). Un widget recién añadido
+    // aún no tiene el tamaño del hueco (nace de 10 x 10 px), así que se mide
+    // y se coloca aquí al tamaño real antes de fotografiarlo; si no, salía
+    // una miniatura estirada y borrosa
     private fun snapshot(item: WidgetItem?): Bitmap? {
         item ?: return null
 
@@ -378,13 +400,42 @@ private class StackEditor(
 
         if (item.fallback) return null
 
-        val vw = v.width
-        val vh = v.height
+        var tw = 0
+        var th = 0
 
-        if (vw <= 0 || vh <= 0) return null
+        val lead = leaderNow()
+
+        if (lead != null && w.baseRect(lead, snapRect)) {
+            tw = snapRect.width().roundToInt()
+            th = snapRect.height().roundToInt()
+        }
+
+        if (tw <= 1 || th <= 1) {
+            tw = v.width
+            th = v.height
+        }
+
+        if (tw <= 1 || th <= 1) return null
 
         return try {
-            val bmp = Bitmap.createBitmap(vw, vh, Bitmap.Config.ARGB_8888)
+            if (v.width != tw || v.height != th) {
+                v.measure(
+                    View.MeasureSpec.makeMeasureSpec(tw, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(th, View.MeasureSpec.EXACTLY)
+                )
+
+                v.layout(0, 0, tw, th)
+
+                if (v is AppWidgetHostView) {
+                    val density = ctx.resources.displayMetrics.density
+                    val wd = (tw / density).roundToInt().coerceAtLeast(1)
+                    val hd = (th / density).roundToInt().coerceAtLeast(1)
+
+                    v.updateAppWidgetSize(Bundle(), wd, hd, wd, hd)
+                }
+            }
+
+            val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
 
             v.draw(Canvas(bmp))
 
@@ -392,6 +443,21 @@ private class StackEditor(
         } catch (e: Throwable) {
             null
         }
+    }
+
+    // Vuelve a fotografiar los widgets: los recién añadidos tardan un
+    // momento en cargar su contenido
+    private fun refreshSnapshots() {
+        if (closing || view == null) return
+
+        for (id in ids) {
+            val fresh = snapshot(w.items[id]) ?: continue
+
+            snaps[id]?.recycle()
+            snaps[id] = fresh
+        }
+
+        view?.invalidate()
     }
 
     private fun addToStack() {
@@ -412,6 +478,23 @@ private class StackEditor(
         suggestions = !suggestions
 
         prefs.edit().putBoolean(KEY_SUGGEST, suggestions).apply()
+
+        view?.onCountChanged()
+    }
+
+    // Tarjetas de la lista: los widgets de la pila y, con Widget Suggestions
+    // activado, las sugerencias al final
+    private fun cardCount(): Int =
+        ids.size + (if (suggestions) sugg.size else 0)
+
+    // "+" verde de una sugerencia: se añade a la pila con el mismo flujo que
+    // el "+" de arriba (permiso de Android y configuración incluidos)
+    private fun addSuggestion(sg: StackSuggestion) {
+        val l = leaderNow() ?: return
+
+        StackEditState.addTarget = l.id
+
+        close { w.addFromProvider(sg.info, l.cw, l.ch) }
     }
 
     // ───────────── La pantalla ─────────────
@@ -469,6 +552,20 @@ private class StackEditor(
             strokeCap = Paint.Cap.ROUND
         }
         private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val iconRect = RectF()
+        private val plusMark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val sugBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF34C759.toInt()
+        }
+        private val plusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
         private val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val circleRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -504,7 +601,13 @@ private class StackEditor(
         private var tracker: VelocityTracker? = null
         private val slop = ViewConfiguration.get(c).scaledTouchSlop
 
-        private fun maxScroll(): Float = max(0f, (ids.size - 1) * pitch)
+        private fun maxScroll(): Float = max(0f, (cardCount() - 1) * pitch)
+
+        fun onCountChanged() {
+            if (listY > maxScroll()) scrollTo(maxScroll())
+
+            invalidate()
+        }
 
         override fun onSizeChanged(nw: Int, nh: Int, ow: Int, oh: Int) {
             super.onSizeChanged(nw, nh, ow, oh)
@@ -589,6 +692,7 @@ private class StackEditor(
             badgePaint.color = 0xF0DDD8D6.toInt()
             minusPaint.color = 0xFF2B2323.toInt()
             minusPaint.strokeWidth = 8f * s
+            plusPaint.strokeWidth = 8f * s
             circleRim.strokeWidth = 3f * s
 
             labelPaint.textSize = 40f * s
@@ -693,7 +797,7 @@ private class StackEditor(
             c.save()
             c.clipPath(boxPath)
 
-            for (i in ids.indices) drawCard(c, i)
+            for (i in 0 until cardCount()) drawCard(c, i)
 
             c.restore()
 
@@ -737,7 +841,11 @@ private class StackEditor(
 
             tmp.set(left, top, left + cardW, top + cardH)
 
-            val id = ids[i]
+            val sg = if (i >= ids.size) sugg.getOrNull(i - ids.size) else null
+
+            if (i >= ids.size && sg == null) return
+
+            val id = if (sg == null) ids[i] else -1
 
             var alpha = 1f
             var sc = 1f
@@ -766,9 +874,11 @@ private class StackEditor(
             c.save()
             c.clipPath(cardPath)
 
-            val bmp = snaps[id]
+            val bmp = if (sg == null) snaps[id] else null
 
-            if (bmp != null && !bmp.isRecycled) {
+            if (sg != null) {
+                drawSuggestion(c, sg)
+            } else if (bmp != null && !bmp.isRecycled) {
                 c.drawBitmap(bmp, null, tmp, bmpPaint)
             } else {
                 c.drawRect(tmp, cardPaint)
@@ -790,19 +900,30 @@ private class StackEditor(
 
             c.restore()
 
-            // Botón "−"
+            // Botón "−" (o "+" verde en las sugerencias)
             val bx = tmp.left + 18f * s
             val by = tmp.top + 18f * s
             val br = 38f * s
 
-            c.drawCircle(bx, by, br, badgePaint)
-
             val d = 19f * s
 
-            c.drawLine(bx - d, by, bx + d, by, minusPaint)
+            if (sg != null) {
+                c.drawCircle(bx, by, br, sugBadgePaint)
+
+                c.drawLine(bx - d, by, bx + d, by, plusPaint)
+                c.drawLine(bx, by - d, bx, by + d, plusPaint)
+            } else {
+                c.drawCircle(bx, by, br, badgePaint)
+
+                c.drawLine(bx - d, by, bx + d, by, minusPaint)
+            }
 
             // Nombre debajo
-            val label = w.items[id]?.label.orEmpty().ifEmpty { "Widget" }
+            val label = if (sg != null) {
+                "Suggested · " + sg.label
+            } else {
+                w.items[id]?.label.orEmpty().ifEmpty { "Widget" }
+            }
 
             c.drawText(
                 TextUtils.ellipsize(
@@ -820,8 +941,60 @@ private class StackEditor(
             c.restoreToCount(save)
         }
 
+        // Vista previa del widget sugerido, recortada a la tarjeta
+        private fun drawSuggestion(c: Canvas, sg: StackSuggestion) {
+            c.drawRect(tmp, cardPaint)
+
+            val pv = sg.preview
+
+            if (pv != null) {
+                try {
+                    val iw = if (pv.intrinsicWidth > 0) {
+                        pv.intrinsicWidth.toFloat()
+                    } else {
+                        cardW
+                    }
+
+                    val ih = if (pv.intrinsicHeight > 0) {
+                        pv.intrinsicHeight.toFloat()
+                    } else {
+                        cardH
+                    }
+
+                    val k = max(cardW / iw, cardH / ih)
+                    val dw = iw * k
+                    val dh = ih * k
+
+                    pv.setBounds(
+                        (tmp.centerX() - dw / 2f).toInt(),
+                        (tmp.centerY() - dh / 2f).toInt(),
+                        (tmp.centerX() + dw / 2f).toInt(),
+                        (tmp.centerY() + dh / 2f).toInt()
+                    )
+
+                    pv.draw(c)
+
+                    return
+                } catch (e: Throwable) {
+                    // Sin vista previa: se pone el nombre
+                }
+            }
+
+            c.drawText(
+                TextUtils.ellipsize(
+                    sg.label,
+                    android.text.TextPaint(holderText),
+                    cardW * 0.8f,
+                    TextUtils.TruncateAt.END
+                ).toString(),
+                tmp.centerX(),
+                tmp.centerY() + holderText.textSize * 0.35f,
+                holderText
+            )
+        }
+
         private fun drawDots(c: Canvas) {
-            val n = ids.size
+            val n = cardCount()
 
             if (n < 2) return
 
@@ -849,14 +1022,77 @@ private class StackEditor(
 
         private fun drawBottomButtons(c: Canvas) {
             drawToggle(
-                c, circle1X, "arrow.2.circlepath",
+                c, circle1X, "rotate",
                 "Smart Rotate", smartRotate
             )
 
             drawToggle(
-                c, circle2X, "sparkles",
+                c, circle2X, "suggest",
                 "Widget Suggestions", suggestions
             )
+        }
+
+        // Iconos reales de iOS (medidas en proporción al diámetro d del círculo)
+
+        // Smart Rotate: tres barras crecientes; la alta, más brillante
+        private fun drawRotateIcon(c: Canvas, cx: Float, cy: Float, d: Float) {
+            val bw = floatArrayOf(0.099f * d, 0.099f * d, 0.122f * d)
+            val bh = floatArrayOf(0.087f * d, 0.145f * d, 0.209f * d)
+            val gap = 0.058f * d
+            val total = bw[0] + bw[1] + bw[2] + gap * 2f
+            val bottom = cy + 0.145f * d
+            val rad = 0.018f * d
+
+            var x = cx - total / 2f
+
+            for (i in 0..2) {
+                iconPaint.color = if (i == 2) 0xE6FFFFFF.toInt() else 0x59FFFFFF
+
+                iconRect.set(x, bottom - bh[i], x + bw[i], bottom)
+
+                c.drawRoundRect(iconRect, rad, rad, iconPaint)
+
+                x += bw[i] + gap
+            }
+        }
+
+        // Widget Suggestions: cuadrado translúcido con un "+" en un círculo
+        // blanco arriba a la derecha
+        private fun drawSuggestIcon(
+            c: Canvas,
+            cx: Float,
+            cy: Float,
+            d: Float,
+            circleColor: Int
+        ) {
+            iconPaint.color = 0x59FFFFFF
+
+            iconRect.set(
+                cx - 0.160f * d,
+                cy - 0.145f * d,
+                cx + 0.150f * d,
+                cy + 0.163f * d
+            )
+
+            val rad = 0.06f * d
+
+            c.drawRoundRect(iconRect, rad, rad, iconPaint)
+
+            val bx = cx + 0.134f * d
+            val by = cy - 0.105f * d
+            val br = 0.064f * d
+
+            iconPaint.color = Color.WHITE
+
+            c.drawCircle(bx, by, br, iconPaint)
+
+            plusMark.color = circleColor
+            plusMark.strokeWidth = 0.016f * d
+
+            val arm = 0.032f * d
+
+            c.drawLine(bx - arm, by, bx + arm, by, plusMark)
+            c.drawLine(bx, by - arm, bx, by + arm, plusMark)
         }
 
         private fun drawToggle(
@@ -872,10 +1108,11 @@ private class StackEditor(
             c.drawCircle(cx, circleY, circleR, circlePaint)
             c.drawCircle(cx, circleY, circleR - circleRim.strokeWidth / 2f, circleRim)
 
-            SfSymbols.drawFit(
-                c, symbol, cx, circleY,
-                78f * s, Color.WHITE, 255, 0.05f
-            )
+            if (symbol == "rotate") {
+                drawRotateIcon(c, cx, circleY, circleR * 2f)
+            } else {
+                drawSuggestIcon(c, cx, circleY, circleR * 2f, circlePaint.color)
+            }
 
             c.drawText(
                 title,
@@ -1014,7 +1251,7 @@ private class StackEditor(
 
             val left = cardLeft()
 
-            for (i in ids.indices) {
+            for (i in 0 until cardCount()) {
                 val top = cardTop(i)
                 val bx = left + 18f * s
                 val by = top + 18f * s
@@ -1022,7 +1259,12 @@ private class StackEditor(
                 if (by < box.top || by > box.bottom) continue
 
                 if (hypot(x - bx, y - by) <= 56f * s) {
-                    removeAt(i)
+                    if (i >= ids.size) {
+                        sugg.getOrNull(i - ids.size)?.let { addSuggestion(it) }
+                    } else {
+                        removeAt(i)
+                    }
+
                     return
                 }
             }

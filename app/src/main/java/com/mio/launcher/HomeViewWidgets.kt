@@ -1634,7 +1634,7 @@ internal class HomeWidgets(
     private val act: Activity,
     internal val home: HomeView
 ) {
-    private val mgr: AppWidgetManager = AppWidgetManager.getInstance(act)
+    internal val mgr: AppWidgetManager = AppWidgetManager.getInstance(act)
     private val host = object : AppWidgetHost(act, WIDGET_HOST_ID) {
         override fun onCreateView(
             context: Context,
@@ -1765,9 +1765,14 @@ internal class HomeWidgets(
         } catch (e: Throwable) {
             // Algunos móviles fallan aquí: los widgets se quedan como estaban
         }
+
+        // Smart Rotate de las pilas (HomeViewStackSmart.kt)
+        smartRotateStart()
     }
 
     fun stop() {
+        smartRotateStop()
+
         if (!listening) return
 
         try {
@@ -2681,6 +2686,16 @@ internal class HomeWidgets(
             dir = -1
         }
 
+        runStackAnim(item, dir, true)
+    }
+
+    // Anima el cambio de widget de la pila (dir: 1 = siguiente,
+    // -1 = anterior, 0 = vuelve al sitio). manual = lo ha hecho el usuario
+    // con el dedo; Smart Rotate aprende de esos cambios
+    internal fun runStackAnim(item: WidgetItem, dir: Int, manual: Boolean) {
+        val h = item.lastH.toFloat().coerceAtLeast(1f) + home.dp(STACK_GAP_DP)
+        val s = item.scroll
+
         val to = when (dir) {
             1 -> -h
             -1 -> h
@@ -2709,6 +2724,8 @@ internal class HomeWidgets(
                         .coerceIn(0, item.stack.size - 1)
 
                     saveMeta()
+
+                    if (manual) smartRotateLearn(item)
                 }
 
                 item.scroll = 0f
