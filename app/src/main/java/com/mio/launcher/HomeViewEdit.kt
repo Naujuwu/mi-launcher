@@ -503,7 +503,11 @@ internal fun HomeView.handleEditMenuTouch(e: MotionEvent): Boolean {
                 }
             }
 
-            EM_ADD_WIDGET -> openWidgetSheet()
+            EM_ADD_WIDGET -> {
+                // El "+" normal añade el widget suelto, no a una pila
+                StackEditState.addTarget = -1
+                openWidgetSheet()
+            }
 
             EM_CUSTOMIZE,
             EM_PAGES -> {
