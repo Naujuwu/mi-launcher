@@ -10,6 +10,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.RenderEffect
@@ -83,8 +84,8 @@ internal fun HomeWidgets.applyStackBlur(p: Float) {
             null
         }
 
-        root.setRenderEffect(fx)
         layer.setRenderEffect(fx)
+        root.dragOverlay.setRenderEffect(fx)
     }
 
     home.invalidate()
@@ -176,7 +177,18 @@ private class StackEditor(
     private var closing = false
 
     // Velo negro, como el del menú contextual (MENU_SCRIM_ALPHA = 0x40)
-    private val tintDrawable = ColorDrawable(Color.BLACK)
+    // Importante: empieza con alpha 0. Android decide si la ventana es
+    // translúcida según la opacidad del fondo en el momento de ponerlo; con
+    // un negro opaco la ventana salía opaca y todo se veía negro
+    private val tintDrawable = ColorDrawable(Color.BLACK).apply { alpha = 0 }
+
+    // Desenfoque real de lo que hay detrás (también el fondo de pantalla)
+    private val blurOk: Boolean = Build.VERSION.SDK_INT >= 31 && try {
+        (ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
+            .isCrossWindowBlurEnabled
+    } catch (e: Throwable) {
+        false
+    }
 
     fun show() {
         if (ids.isEmpty()) return
@@ -208,6 +220,7 @@ private class StackEditor(
         val win = d.window
 
         if (win != null) {
+            win.setFormat(PixelFormat.TRANSLUCENT)
             win.setBackgroundDrawable(tintDrawable)
             win.setLayout(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -289,17 +302,17 @@ private class StackEditor(
     }
 
     private fun applyBackdrop(win: Window, p: Float) {
-        // Con blur real (Android 12+) basta el velo del menú contextual;
-        // sin él, un poco más oscuro para que se lea
-        val tintAlpha = if (Build.VERSION.SDK_INT >= 31) {
-            MENU_SCRIM_ALPHA
+        if (blurOk && Build.VERSION.SDK_INT >= 31) {
+            // Blur de la ventana: desenfoca todo lo de detrás, fondo incluido,
+            // con el velo suave del menú contextual
+            tintDrawable.alpha = (MENU_SCRIM_ALPHA * p).roundToInt()
+            win.setBackgroundBlurRadius((home.dp(40f) * p).roundToInt())
         } else {
-            0x66
+            // Sin blur de ventana: se desenfoca el inicio por dentro
+            // (HomeView.onDraw y la capa de widgets) y el velo es más oscuro
+            tintDrawable.alpha = (0x66 * p).roundToInt()
+            w.applyStackBlur(p)
         }
-
-        tintDrawable.alpha = (tintAlpha * p).roundToInt()
-
-        w.applyStackBlur(p)
     }
 
     private fun close(after: (() -> Unit)? = null) {
