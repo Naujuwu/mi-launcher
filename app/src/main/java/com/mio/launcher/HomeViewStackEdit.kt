@@ -26,6 +26,7 @@ import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import androidx.core.view.WindowCompat
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -150,7 +151,8 @@ private class StackEditor(
         false
     }
 
-    private val tintDrawable = ColorDrawable(0xFF1E1812.toInt())
+    // Velo negro, como el del menú contextual (MENU_SCRIM_ALPHA = 0x40)
+    private val tintDrawable = ColorDrawable(Color.BLACK)
 
     fun show() {
         if (ids.isEmpty()) return
@@ -189,8 +191,31 @@ private class StackEditor(
             )
             win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             win.setWindowAnimations(0)
+            // Sin estos flags Android ignora los colores y pinta las
+            // barras de negro
+            win.clearFlags(
+                WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
+                    WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION
+            )
+            win.addFlags(
+                WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            )
+
             win.statusBarColor = Color.TRANSPARENT
             win.navigationBarColor = Color.TRANSPARENT
+
+            if (Build.VERSION.SDK_INT >= 29) {
+                win.isStatusBarContrastEnforced = false
+                win.isNavigationBarContrastEnforced = false
+            }
+
+            // Iconos blancos de las barras sobre el velo oscuro
+            WindowCompat.getInsetsController(win, win.decorView).apply {
+                isAppearanceLightStatusBars = false
+                isAppearanceLightNavigationBars = false
+            }
 
             if (Build.VERSION.SDK_INT >= 30) {
                 win.setDecorFitsSystemWindows(false)
@@ -224,7 +249,9 @@ private class StackEditor(
     }
 
     private fun applyBackdrop(win: Window, p: Float) {
-        val tintAlpha = if (blurOk) 120 else 235
+        // Con blur real basta el velo del menú; sin blur, un poco más
+        // oscuro para que se lea
+        val tintAlpha = if (blurOk) MENU_SCRIM_ALPHA else 0x66
 
         tintDrawable.alpha = (tintAlpha * p).roundToInt()
 
@@ -427,7 +454,8 @@ private class StackEditor(
             s = nw / 1179f
 
             val sb = statusBarHeight()
-            val topY = max(48f * s, sb * 0.62f)
+            // Debajo de la barra de estado, que ahora es transparente
+            val topY = max(48f * s, sb + 10f * s)
 
             plusRect.set(110f * s, topY, 310f * s, topY + 84f * s)
             checkRect.set(870f * s, topY, 1069f * s, topY + 84f * s)
