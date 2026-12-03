@@ -165,35 +165,37 @@ internal fun HomeView.drawPill(c: Canvas) {
 
     val radius = pillH / 2f
 
-    glassPaint.style = Paint.Style.FILL
-    glassPaint.shader = null
-    glassPaint.color = 0x20FFFFFF
+    if (!drawGlassSurface(c, pillRect, radius)) {
+        glassPaint.style = Paint.Style.FILL
+        glassPaint.shader = null
+        glassPaint.color = 0x20FFFFFF
 
-    c.drawRoundRect(
-        pillRect,
-        radius,
-        radius,
-        glassPaint
-    )
+        c.drawRoundRect(
+            pillRect,
+            radius,
+            radius,
+            glassPaint
+        )
 
-    drawLiquidRefraction(
-        c,
-        pillRect,
-        radius,
-        0.85f
-    )
+        drawLiquidRefraction(
+            c,
+            pillRect,
+            radius,
+            0.85f
+        )
 
-    val outline = RectF(pillRect)
-    val half = pillBorder.strokeWidth / 2f
+        val outline = RectF(pillRect)
+        val half = pillBorder.strokeWidth / 2f
 
-    outline.inset(half, half)
+        outline.inset(half, half)
 
-    c.drawRoundRect(
-        outline,
-        radius,
-        radius,
-        pillBorder
-    )
+        c.drawRoundRect(
+            outline,
+            radius,
+            radius,
+            pillBorder
+        )
+    }
 
     val sa = ((1f - dotsMix) * 255f).toInt()
 
