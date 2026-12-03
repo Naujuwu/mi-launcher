@@ -12,6 +12,7 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
@@ -27,6 +28,8 @@ import android.view.Window
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -57,6 +60,34 @@ import kotlin.math.roundToInt
 // pantalla (−1 = ninguna, el widget va suelto a la página como siempre)
 internal object StackEditState {
     var addTarget = -1
+
+    // La pantalla está abierta (la barra de estado se oculta)
+    var open = false
+
+    // 0..1: cuánto está desenfocado el inicio de detrás
+    var blur = 0f
+}
+
+// Desenfoca el inicio entero mientras se edita la pila: los iconos y el
+// dock los desenfoca HomeView.onDraw (igual que con una carpeta abierta) y
+// aquí se desenfocan los widgets y su capa de etiquetas
+internal fun HomeWidgets.applyStackBlur(p: Float) {
+    StackEditState.blur = p
+
+    if (Build.VERSION.SDK_INT >= 31) {
+        val fx = if (p > 0.01f) {
+            val r = max(0.1f, home.dp(26f) * p)
+
+            RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP)
+        } else {
+            null
+        }
+
+        root.setRenderEffect(fx)
+        layer.setRenderEffect(fx)
+    }
+
+    home.invalidate()
 }
 
 internal fun HomeWidgets.openStackEditor(leader: WidgetItem) {
@@ -143,13 +174,6 @@ private class StackEditor(
     private var dialog: Dialog? = null
     private var view: EditorView? = null
     private var closing = false
-
-    private val blurOk: Boolean = Build.VERSION.SDK_INT >= 31 && try {
-        (ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
-            .isCrossWindowBlurEnabled
-    } catch (e: Throwable) {
-        false
-    }
 
     // Velo negro, como el del menú contextual (MENU_SCRIM_ALPHA = 0x40)
     private val tintDrawable = ColorDrawable(Color.BLACK)
@@ -243,21 +267,39 @@ private class StackEditor(
         dialog = d
         view = v
 
+        StackEditState.open = true
+
         d.show()
+
+        // La barra de estado se oculta mientras se muestra la pantalla
+        if (win != null) {
+            try {
+                WindowCompat.getInsetsController(win, win.decorView).apply {
+                    systemBarsBehavior =
+                        WindowInsetsControllerCompat
+                            .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    hide(WindowInsetsCompat.Type.statusBars())
+                }
+            } catch (e: Throwable) {
+                // Sin control de barras: se deja como está
+            }
+        }
 
         v.animateIn()
     }
 
     private fun applyBackdrop(win: Window, p: Float) {
-        // Con blur real basta el velo del menú; sin blur, un poco más
-        // oscuro para que se lea
-        val tintAlpha = if (blurOk) MENU_SCRIM_ALPHA else 0x66
+        // Con blur real (Android 12+) basta el velo del menú contextual;
+        // sin él, un poco más oscuro para que se lea
+        val tintAlpha = if (Build.VERSION.SDK_INT >= 31) {
+            MENU_SCRIM_ALPHA
+        } else {
+            0x66
+        }
 
         tintDrawable.alpha = (tintAlpha * p).roundToInt()
 
-        if (blurOk && Build.VERSION.SDK_INT >= 31) {
-            win.setBackgroundBlurRadius((home.dp(40f) * p).roundToInt())
-        }
+        w.applyStackBlur(p)
     }
 
     private fun close(after: (() -> Unit)? = null) {
@@ -284,6 +326,9 @@ private class StackEditor(
 
         dialog = null
         view = null
+
+        StackEditState.open = false
+        w.applyStackBlur(0f)
 
         for (b in snaps.values) b?.recycle()
         snaps.clear()
@@ -453,12 +498,25 @@ private class StackEditor(
 
             s = nw / 1179f
 
-            val sb = statusBarHeight()
-            // Debajo de la barra de estado, que ahora es transparente
-            val topY = max(48f * s, sb + 10f * s)
+            // Mismas medidas y altura que las píldoras Edit / Done del
+            // modo de edición (72 x 32 dp, margen 32 dp)
+            val iconTop = home.gridTop +
+                (home.cellH - home.iconSize - home.dp(18f)) / 2f
 
-            plusRect.set(110f * s, topY, 310f * s, topY + 84f * s)
-            checkRect.set(870f * s, topY, 1069f * s, topY + 84f * s)
+            val clear = iconTop - home.dp(16f)
+
+            val topY = if (!home.editControlsTop.isNaN()) {
+                home.editControlsTop
+            } else {
+                max(home.dp(6f), clear / 2f - home.dp(16f))
+            }
+
+            val pw = home.dp(EDIT_PILL_WIDTH_DP)
+            val ph = home.dp(EDIT_PILL_HEIGHT_DP)
+            val pm = home.dp(EDIT_PILL_MARGIN_DP)
+
+            plusRect.set(pm, topY, pm + pw, topY + ph)
+            checkRect.set(nw - pm - pw, topY, nw - pm, topY + ph)
 
             val boxTop = nh * 0.3286f
 
@@ -526,20 +584,6 @@ private class StackEditor(
             holderText.textSize = 42f * s
 
             listY = (startIndex * pitch).coerceIn(0f, maxScroll())
-        }
-
-        private fun statusBarHeight(): Float {
-            val id = resources.getIdentifier(
-                "status_bar_height",
-                "dimen",
-                "android"
-            )
-
-            return if (id > 0) {
-                resources.getDimensionPixelSize(id).toFloat()
-            } else {
-                0f
-            }
         }
 
         // Posición de arriba de la tarjeta i
@@ -660,13 +704,13 @@ private class StackEditor(
             SfSymbols.drawFit(
                 c, "plus",
                 plusRect.centerX(), plusRect.centerY(),
-                44f * s, Color.WHITE, 255, 0.07f
+                home.dp(14f), Color.WHITE, 255, 0.07f
             )
 
             SfSymbols.drawFit(
                 c, "checkmark",
                 checkRect.centerX(), checkRect.centerY(),
-                46f * s, Color.WHITE, 255, 0.10f
+                home.dp(14f), Color.WHITE, 255, 0.10f
             )
         }
 
@@ -1049,6 +1093,8 @@ private class StackEditor(
     }
 
     private companion object {
+        const val EDIT_PILL_WIDTH_DP = 72f
+        const val EDIT_PILL_HEIGHT_DP = 32f
         const val KEY_ROTATE = "stackSmartRotate"
         const val KEY_SUGGEST = "stackWidgetSuggestions"
     }
