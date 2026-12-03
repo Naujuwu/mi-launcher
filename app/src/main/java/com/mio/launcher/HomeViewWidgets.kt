@@ -761,6 +761,13 @@ internal class WidgetLayer(
                         // igual que sobre el espacio vacío
                         if (abs(dx) > slop && abs(dx) > abs(dy)) {
                             handOff(ev)
+                        } else if (
+                            home.currentPage == TODAY_PAGE &&
+                            abs(dy) > slop &&
+                            abs(dy) > abs(dx)
+                        ) {
+                            // Página de Widgets: desplazarla en vertical
+                            handOff(ev)
                         }
                     }
                 } else if (longFired) {
@@ -881,6 +888,7 @@ internal class WidgetLayer(
     }
 
     private fun endGesture() {
+        removeCallbacks(autoScrollRun)
         removeCallbacks(edgeRun)
         removeCallbacks(longPress)
         removeCallbacks(editDragLongPress)
@@ -950,6 +958,17 @@ internal class WidgetLayer(
             return true
         }
 
+        // En la página de Widgets, un deslizamiento vertical mueve la página
+        if (
+            !w.home.editMode &&
+            w.home.currentPage == TODAY_PAGE &&
+            abs(dy) > slop &&
+            abs(dy) > abs(dx)
+        ) {
+            handOff(ev)
+            return true
+        }
+
         return false
     }
 
@@ -1004,6 +1023,46 @@ internal class WidgetLayer(
 
     // ── Modo de edición ──
 
+    // Posición del dedo mientras se arrastra un widget (desplazamiento automático)
+    private var autoY = 0f
+
+    private val autoScrollRun = object : Runnable {
+        override fun run() {
+            val home = w.home
+
+            if (!dragging || home.currentPage != TODAY_PAGE) return
+
+            val zone = home.dp(90f)
+            val top = home.topInset + zone
+            val bottom = home.height - home.bottomInset - zone
+            val speed = home.dp(10f)
+
+            val d = when {
+                autoY < top ->
+                    -speed * ((top - autoY) / zone).coerceIn(0f, 1f)
+
+                autoY > bottom ->
+                    speed * ((autoY - bottom) / zone).coerceIn(0f, 1f)
+
+                else -> 0f
+            }
+
+            if (d == 0f) return
+
+            val applied = home.todayScrollBy(d)
+
+            // La página se mueve y el widget sigue pegado al dedo
+            if (applied != 0f) {
+                dragDy += applied
+
+                invalidate()
+                w.root.dragOverlay.invalidate()
+            }
+
+            postOnAnimation(this)
+        }
+    }
+
     private fun editMove(ev: MotionEvent) {
         // Nunca iniciar un arrastre en modo de edición por un simple swipe.
         if (!longFired) return
@@ -1023,6 +1082,16 @@ internal class WidgetLayer(
             dragDy = dy
 
             checkEdge(ev.x)
+
+            // Página de Widgets: cerca del borde de arriba o de abajo se
+            // desplaza sola para poder soltar el widget más lejos
+            autoY = ev.y
+
+            if (w.home.currentPage == TODAY_PAGE) {
+                removeCallbacks(autoScrollRun)
+                postOnAnimation(autoScrollRun)
+            }
+
             // El widget real se mueve como hijo de dragOverlay; la etiqueta
             // y el botón "−" se dibujan en dispatchDraw de esa misma capa.
             // Hay que invalidar ambas capas en cada fotograma.
@@ -2161,6 +2230,11 @@ internal class HomeWidgets(
             home.animateToPage(spot[0])
         }
 
+        // En la página de Widgets se baja hasta el widget recién añadido
+        if (!joined && spot[0] == TODAY_PAGE) {
+            home.todayReveal(spot[2], ch)
+        }
+
         home.invalidate()
     }
 
@@ -2170,7 +2244,6 @@ internal class HomeWidgets(
         val store = home.store
         val pages = store.pages
         val cols = home.cols
-        val rows = home.rows
 
         val first = if (home.currentPage in pages.indices) {
             home.currentPage
@@ -2183,11 +2256,13 @@ internal class HomeWidgets(
         order.add(first)
 
         for (p in pages.indices) {
-            if (p != first) order.add(p)
+            // La página de Widgets solo se usa si es donde se está añadiendo
+            if (p != first && p != TODAY_PAGE) order.add(p)
         }
 
         for (p in order) {
             val cells = pages.getOrNull(p) ?: continue
+            val rows = home.rowsOf(p)
 
             for (row in 0..(rows - ch)) {
                 for (col in 0..(cols - cw)) {
@@ -2227,9 +2302,12 @@ internal class HomeWidgets(
             .roundToInt()
             .coerceIn(0, home.cols - item.cw)
 
-        val row = ((tmp.top + dy - home.gridTop - padY) / home.cellH)
+        // tmp ya incluye el desplazamiento de la página de origen; la fila se
+        // calcula sobre la página donde se suelta
+        val row = ((tmp.top + dy + home.pageScrollY(home.currentPage) -
+            home.gridTop - padY) / home.cellH)
             .roundToInt()
-            .coerceIn(0, home.rows - item.ch)
+            .coerceIn(0, home.rowsOf(home.currentPage) - item.ch)
 
         // Se suelta en la página que se está viendo (puede ser otra distinta
         // de la de origen si se arrastró hasta el borde)
@@ -2251,7 +2329,7 @@ internal class HomeWidgets(
         val cols = home.cols
 
         if (col < 0 || row < 0) return false
-        if (col + item.cw > cols || row + item.ch > home.rows) return false
+        if (col + item.cw > cols || row + item.ch > home.rowsOf(page)) return false
 
         val slot = store.widgetSlot(item.id)
 
@@ -2304,6 +2382,9 @@ internal class HomeWidgets(
         for (p in 0 until from) order.add(p)
 
         for (p in order) {
+            // La página de Widgets no admite iconos
+            if (p == TODAY_PAGE) continue
+
             val cells = pages.getOrNull(p) ?: continue
 
             for (i in cells.indices) {
@@ -2591,7 +2672,7 @@ internal class HomeWidgets(
         var bestD = Float.MAX_VALUE
 
         for (cand in cands) {
-            if (item.row + cand[1] > home.rows) continue
+            if (item.row + cand[1] > home.rowsOf(item.page)) continue
             if (!sizeRect(item, cand[0], cand[1], r)) continue
 
             val d = hypot(x - r.right, y - r.bottom)
@@ -2610,7 +2691,7 @@ internal class HomeWidgets(
 
         val store = home.store
         val cols = home.cols
-        val rows = home.rows
+        val rows = home.rowsOf(leader.page)
         val slot = store.widgetSlot(leader.id)
 
         val oldPage = leader.page
@@ -3212,7 +3293,8 @@ internal class HomeWidgets(
         val fullW = 2f * small + gap
 
         val left = (home.width - fullW) / 2f + item.col * (small + gap) / 2f
-        val top = home.gridTop + item.row * home.cellH + padY
+        val top = home.gridTop + item.row * home.cellH + padY -
+            home.pageScrollY(item.page)
 
         val width = if (item.cw >= 4) fullW else small
         val height = (item.ch - 1) * home.cellH + home.iconSize
@@ -3374,7 +3456,7 @@ internal class HomeWidgets(
             }
 
             val l = tmp.left.roundToInt()
-            val t = tmp.top.roundToInt()
+            val t = (tmp.top + home.pageScrollY(item.page)).roundToInt()
             val wPx = tmp.width().roundToInt()
             val hPx = tmp.height().roundToInt()
 
@@ -3480,7 +3562,7 @@ internal class HomeWidgets(
             }
 
             var tx = shift
-            var ty = stackY
+            var ty = stackY - home.pageScrollY(item.page)
             var scale = lead.pop
 
             if (lead === layer.dragItem && layer.dragging) {

@@ -9,6 +9,9 @@ import kotlin.math.min
 internal fun HomeView.drawHome(canvas: Canvas) {
     val libIndex = store.pages.size
 
+    // Si se quitaron widgets, la página de Widgets no puede quedarse más abajo
+    if (currentPage == TODAY_PAGE) todayClamp()
+
     for (p in (currentPage - 1)..(currentPage + 1)) {
         if (p < 0 || p > libIndex) continue
 
@@ -20,8 +23,6 @@ internal fun HomeView.drawHome(canvas: Canvas) {
             drawLibrary(canvas, offX)
         } else {
             drawPage(canvas, p, offX)
-
-            if (p == TODAY_PAGE) drawTodayHint(canvas, offX)
         }
     }
 
@@ -29,12 +30,13 @@ internal fun HomeView.drawHome(canvas: Canvas) {
     drawLibraryBar(canvas)
 
     // El dock y la pill se mueven junto con la última página y salen con ella
+    // En la página de Widgets no hay dock ni barra Search: salen por la derecha
     val shift = min(
         0f,
         ((libIndex - 1) - currentPage) * width + pageOffset
-    )
+    ) + todayDockShift()
 
-    if (shift > -width) {
+    if (shift > -width && shift < width) {
         canvas.save()
         canvas.translate(shift, 0f)
 

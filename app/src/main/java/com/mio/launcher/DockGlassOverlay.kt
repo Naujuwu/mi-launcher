@@ -117,9 +117,9 @@ internal class DockGlassOverlay(
             0f,
             ((libraryIndex - 1) - home.currentPage) *
                 home.width + home.pageOffset
-        )
+        ) + home.todayDockShift()
 
-        if (shift <= -home.width) {
+        if (shift <= -home.width || shift >= home.width) {
             hide()
             return
         }
