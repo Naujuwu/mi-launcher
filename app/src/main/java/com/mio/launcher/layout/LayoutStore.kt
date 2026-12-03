@@ -83,6 +83,12 @@ class LayoutStore(
             pages.add(arrayOfNulls(perPage))
         }
 
+        // Página de Widgets: siempre es la primera (pages[0]), a la izquierda
+        // del inicio. No lleva apps ni cuenta en los puntos de página
+        if (!prefs.getBoolean("todayPage", false)) {
+            pages.add(0, arrayOfNulls(perPage))
+        }
+
         dock.fill(null)
 
         val savedDock = prefs.getString("dock", null)
@@ -159,6 +165,7 @@ class LayoutStore(
             .putString("pages", pageData)
             .putString("dock", dockData)
             .putString("folders", folderArray.toString())
+            .putBoolean("todayPage", true)
             .apply()
     }
 
@@ -279,7 +286,9 @@ class LayoutStore(
 
             var done = false
 
-            for (page in pages) {
+            // La página 0 es la de Widgets: las apps van desde la 1
+            for (pi in 1 until pages.size) {
+                val page = pages[pi]
                 val index = page.indexOfFirst { it == null }
 
                 if (index >= 0) {
@@ -454,7 +463,8 @@ class LayoutStore(
     }
 
     private fun placeInFirstEmptySlot(value: String) {
-        for (page in pages) {
+        for (pi in 1 until pages.size) {
+            val page = pages[pi]
             val index = page.indexOfFirst { it == null }
 
             if (index >= 0) {
@@ -468,9 +478,10 @@ class LayoutStore(
         pages.add(newPage)
     }
 
-    fun trimEmptyPages(currentPage: Int = 0): Int {
+    fun trimEmptyPages(currentPage: Int = 1): Int {
+        // pages[0] (Widgets) y la primera página de apps nunca se eliminan
         while (
-            pages.size > 1 &&
+            pages.size > 2 &&
             pages[pages.size - 1].all { it == null }
         ) {
             pages.removeAt(pages.size - 1)
