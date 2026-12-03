@@ -59,6 +59,7 @@ uniform float bevel;
 uniform float strength;
 uniform float fringe;
 uniform float blurStep;
+uniform float hairW;
 
 float4 sampleBg(float2 p) {
     return float4(bg.eval((p + origin + wall) / scale));
@@ -91,20 +92,38 @@ half4 main(float2 p) {
         n = float2(0.0, s.y);
     }
 
+    // t = 1 en el borde, 0 hacia el interior del cristal.
     float t = clamp(1.0 - depth / bevel, 0.0, 1.0);
-    float k = t * t;
+    float k = t * t * (3.0 - 2.0 * t);
 
+    // Lente: el borde dobla la imagen hacia fuera.
     float2 shifted = p + n * k * strength;
     float4 col = blur9(shifted);
 
+    // Dispersión de color en el borde.
     float2 d = n * k * fringe;
     float r = sampleBg(shifted + d).r;
     float b = sampleBg(shifted - d).b;
     col.r = mix(col.r, r, t);
     col.b = mix(col.b, b, t);
 
-    col.rgb = mix(col.rgb, float3(1.0), 0.10 + 0.10 * t);
-    return half4(half3(col.rgb), 1.0);
+    // Más color y algo de luz, como el cristal de iOS.
+    float lum = dot(col.rgb, float3(0.299, 0.587, 0.114));
+    col.rgb = mix(float3(lum), col.rgb, 1.35);
+    col.rgb = col.rgb * 1.10 + 0.05;
+    col.rgb = mix(col.rgb, float3(1.0), 0.10);
+
+    // Luz especular: fuerte arriba-izquierda y abajo-derecha.
+    float2 L = normalize(float2(-0.6, -0.8));
+    float lit = max(dot(n, L), 0.0) + 0.55 * max(dot(n, -L), 0.0);
+    float band = pow(t, 4.0);
+    col.rgb += float3(0.55 * band * lit);
+
+    // Línea fina de luz justo en el borde.
+    float hair = 1.0 - smoothstep(0.0, hairW, depth);
+    col.rgb += float3(hair * (0.12 + 0.55 * lit));
+
+    return half4(half3(clamp(col.rgb, 0.0, 1.0)), 1.0);
 }
 """
 
@@ -160,10 +179,11 @@ internal class DockGlassOverlay(
             rs.setFloatUniform("wall", wallX, wallY)
             rs.setFloatUniform("scale", scale)
             rs.setFloatUniform("radius", home.dp(38f))
-            rs.setFloatUniform("bevel", home.dp(18f))
-            rs.setFloatUniform("strength", home.dp(16f))
-            rs.setFloatUniform("fringe", home.dp(2.5f))
-            rs.setFloatUniform("blurStep", home.dp(5f))
+            rs.setFloatUniform("bevel", home.dp(26f))
+            rs.setFloatUniform("strength", home.dp(20f))
+            rs.setFloatUniform("fringe", home.dp(2f))
+            rs.setFloatUniform("blurStep", home.dp(2.2f))
+            rs.setFloatUniform("hairW", home.dp(1.4f))
 
             if (width > 0) {
                 rs.setFloatUniform(
@@ -194,7 +214,7 @@ internal class DockGlassOverlay(
             val wf = w.toFloat()
             val hf = h.toFloat()
             val radius = home.dp(38f)
-            val rimW = home.dp(1.6f)
+            val rimW = home.dp(0.8f)
 
             glassPath.reset()
             glassPath.addRoundRect(
@@ -203,7 +223,7 @@ internal class DockGlassOverlay(
 
             sheenPaint.shader = LinearGradient(
                 0f, 0f, 0f, hf * 0.5f,
-                0x50FFFFFF, 0x00FFFFFF,
+                0x30FFFFFF, 0x00FFFFFF,
                 Shader.TileMode.CLAMP
             )
 
@@ -211,9 +231,9 @@ internal class DockGlassOverlay(
             rimPaint.shader = LinearGradient(
                 0f, 0f, wf, hf,
                 intArrayOf(
-                    0xFFFFFFFF.toInt(),
-                    0x33FFFFFF,
-                    0xCCFFFFFF.toInt()
+                    0x99FFFFFF.toInt(),
+                    0x1AFFFFFF,
+                    0x77FFFFFF
                 ),
                 floatArrayOf(0f, 0.5f, 1f),
                 Shader.TileMode.CLAMP
