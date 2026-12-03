@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.RuntimeShader
@@ -22,6 +23,7 @@ import android.widget.Toast
 import java.util.WeakHashMap
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.min
 
 // Se mantiene por compatibilidad con HomeViewDock.kt (dock antiguo).
 internal object DockGlassOverlayRegistry {
@@ -125,10 +127,29 @@ half4 main(float2 p) {
 }
 """
 
+// Un cristal por superficie (píldoras, panel del menú...): cada una necesita
+// su propio nodo y su propio shader, porque un RenderNode dibujado con
+// drawRenderNode se resuelve al final del fotograma y, si dos superficies
+// compartieran nodo, las dos acabarían con el contenido de la última.
+internal class GlassSurface(
+    val node: RenderNode,
+    val shader: RuntimeShader
+)
+
 internal object LiquidGlass {
     var shader: RuntimeShader? = null
     var pagesNode: RenderNode? = null
     var glassNode: RenderNode? = null
+
+    // Datos del fondo para crear los shaders de las demás superficies
+    var bgShader: BitmapShader? = null
+    var wallX = 0f
+    var wallY = 0f
+    var bgScale = 1f
+
+    // Se identifica cada superficie por su RectF (son campos fijos del
+    // inicio); IdentityHashMap porque RectF compara por valor
+    val surfaces = java.util.IdentityHashMap<RectF, GlassSurface>()
 
     val clip = Path()
     val loc = IntArray(2)
@@ -174,12 +195,22 @@ internal object LiquidGlass {
         rs.setFloatUniform("origin", 0f, 0f)
 
         shader = rs
+
+        bgShader = bs
+        this.wallX = wallX
+        this.wallY = wallY
+        bgScale = scale
+
+        // Hay fondo nuevo: las superficies se vuelven a crear con él
+        surfaces.clear()
     }
 
     fun clear() {
         shader = null
         pagesNode = null
         glassNode = null
+        bgShader = null
+        surfaces.clear()
     }
 }
 
@@ -271,6 +302,128 @@ internal fun HomeView.drawLiquidDock(c: Canvas, shift: Float): Boolean {
         c.restore()
 
         drawDockIcons(c)
+
+        true
+    } catch (_: Throwable) {
+        false
+    }
+}
+
+// Cristal líquido para una superficie cualquiera (píldora del dock, píldoras
+// de edición, panel del menú contextual...), con el mismo shader que el dock
+// y sobre lo mismo: fondo de pantalla + widgets + páginas del inicio.
+// Devuelve false si no pudo (Android < 13, fondo sin cargar, canvas sin
+// aceleración...): quien llama dibuja entonces su versión plana.
+internal fun HomeView.drawGlassSurface(
+    c: Canvas,
+    rect: RectF,
+    radius: Float
+): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+    if (!c.isHardwareAccelerated) return false
+    if (!LiquidGlass.ready()) return false
+
+    val pages = LiquidGlass.pagesNode ?: return false
+    val bg = LiquidGlass.bgShader ?: return false
+
+    if (rect.isEmpty || rect.width() < 2f || rect.height() < 2f) return false
+
+    return try {
+        val surf = LiquidGlass.surfaces.getOrPut(rect) {
+            val rs = RuntimeShader(GLASS_AGSL)
+
+            rs.setInputShader("bg", bg)
+            rs.setFloatUniform("wall", LiquidGlass.wallX, LiquidGlass.wallY)
+            rs.setFloatUniform("scale", LiquidGlass.bgScale)
+            rs.setFloatUniform("blurR", dp(3f))
+            rs.setFloatUniform("hairW", dp(1.4f))
+
+            GlassSurface(RenderNode("glassSurface"), rs)
+        }
+
+        val rs = surf.shader
+        val node = surf.node
+
+        // Sin pasarse de la mitad del lado corto; bisel y lente en
+        // proporción al radio (igual que en el dock: 26 y 14 con radio 38)
+        val r = min(radius, min(rect.width(), rect.height()) / 2f)
+            .coerceAtLeast(1f)
+
+        val bevel = (r * 0.68f).coerceIn(dp(5f), dp(26f))
+        val strength = (r * 0.37f).coerceIn(dp(3f), dp(14f))
+
+        val m = dp(24f)
+        val li = floor(rect.left - m).toInt()
+        val ti = floor(rect.top - m).toInt()
+        val ri = ceil(rect.right + m).toInt()
+        val bi = ceil(rect.bottom + m).toInt()
+
+        node.setPosition(li, ti, ri, bi)
+
+        val rc = node.beginRecording()
+        rc.translate(-li.toFloat(), -ti.toFloat())
+
+        // Capa de widgets (vive detrás del inicio).
+        val layer = HomeWidgetsRegistry.get(this)?.layer
+
+        if (
+            layer != null &&
+            layer.visibility == View.VISIBLE &&
+            layer.width > 0 &&
+            layer.alpha > 0.01f
+        ) {
+            rc.save()
+            rc.translate(
+                (layer.left - left).toFloat(),
+                (layer.top - top).toFloat()
+            )
+
+            if (layer.alpha < 0.999f) {
+                rc.saveLayerAlpha(
+                    0f,
+                    0f,
+                    layer.width.toFloat(),
+                    layer.height.toFloat(),
+                    (layer.alpha * 255f).toInt()
+                )
+                layer.draw(rc)
+                rc.restore()
+            } else {
+                layer.draw(rc)
+            }
+
+            rc.restore()
+        }
+
+        // Páginas del inicio (iconos, biblioteca...).
+        rc.drawRenderNode(pages)
+        node.endRecording()
+
+        getLocationOnScreen(LiquidGlass.loc)
+
+        rs.setFloatUniform("size", rect.width(), rect.height())
+        rs.setFloatUniform("inset", rect.left - li, rect.top - ti)
+        rs.setFloatUniform(
+            "origin",
+            li + LiquidGlass.loc[0].toFloat(),
+            ti + LiquidGlass.loc[1].toFloat()
+        )
+        rs.setFloatUniform("radius", r)
+        rs.setFloatUniform("bevel", bevel)
+        rs.setFloatUniform("strength", strength)
+
+        node.setRenderEffect(
+            RenderEffect.createRuntimeShaderEffect(rs, "content")
+        )
+
+        val clip = LiquidGlass.clip
+        clip.reset()
+        clip.addRoundRect(rect, r, r, Path.Direction.CW)
+
+        c.save()
+        c.clipPath(clip)
+        c.drawRenderNode(node)
+        c.restore()
 
         true
     } catch (_: Throwable) {
