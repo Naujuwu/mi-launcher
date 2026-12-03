@@ -65,7 +65,7 @@ internal fun HomeView.dropFromFolder(
     val arr: Array<String?> = if (dIdx >= 0) {
         store.dock
     } else {
-        store.pages.getOrNull(currentPage) ?: return
+        appPageOrNull() ?: return
     }
 
     val idx = if (dIdx >= 0) dIdx else gIdx
@@ -144,14 +144,15 @@ internal fun HomeView.dropDragged() {
             val gIdx = gridCellAt(dragX, dragY)
 
             if (gIdx >= 0) {
-                store.pages.getOrNull(currentPage)?.getOrNull(gIdx)
+                appPageOrNull()?.getOrNull(gIdx)
             } else {
                 null
             }
         }
 
+        // En la página de Widgets solo se puede soltar sobre el dock
         val targetIsValid = dIdx >= 0 ||
-            gridCellAt(dragX, dragY) >= 0
+            (gridCellAt(dragX, dragY) >= 0 && currentPage != TODAY_PAGE)
 
         if (targetIsValid) {
             when {
@@ -302,7 +303,7 @@ internal fun HomeView.drawFolderTarget(c: Canvas) {
     val arr: Array<String?> = if (dIdx >= 0) {
         store.dock
     } else {
-        store.pages.getOrNull(currentPage) ?: return
+        appPageOrNull() ?: return
     }
 
     val target = arr.getOrNull(idx) ?: return

@@ -133,7 +133,8 @@ private fun drawLiquidRefraction(
 }
 
 internal fun HomeView.drawPill(c: Canvas) {
-    val n = store.pages.size
+    // La página de Widgets (0) no cuenta en los puntos
+    val n = store.pages.size - 1
     val label = "Search"
 
     val tw = searchText.measureText(label)
@@ -236,7 +237,7 @@ internal fun HomeView.drawPill(c: Canvas) {
 
         val active = Math.round(
             currentPage - pageOffset / width
-        )
+        ) - 1
 
         for (i in 0 until n) {
             val baseA = if (i == active) 255 else 185

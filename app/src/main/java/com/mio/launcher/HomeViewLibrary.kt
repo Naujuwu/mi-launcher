@@ -521,7 +521,7 @@ internal fun HomeView.dropFromLibrary(pkg: String) {
     val slots: Array<String?> = if (dIdx >= 0) {
         store.dock
     } else {
-        store.pages.getOrNull(currentPage) ?: return
+        appPageOrNull() ?: return
     }
 
     // Solo se suelta en un espacio libre
