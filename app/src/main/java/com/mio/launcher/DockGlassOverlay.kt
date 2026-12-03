@@ -109,19 +109,21 @@ half4 main(float2 p) {
 
     // Más color y algo de luz, como el cristal de iOS.
     float lum = dot(col.rgb, float3(0.299, 0.587, 0.114));
-    col.rgb = mix(float3(lum), col.rgb, 1.35);
-    col.rgb = col.rgb * 1.10 + 0.05;
-    col.rgb = mix(col.rgb, float3(1.0), 0.10);
+    col.rgb = mix(float3(lum), col.rgb, 1.2);
+    col.rgb = mix(col.rgb, float3(1.0), 0.07);
+
+    // Con fondos muy claros el cristal se oscurece un poco (como iOS).
+    col.rgb *= 1.0 - 0.14 * smoothstep(0.55, 1.0, lum);
 
     // Luz especular: fuerte arriba-izquierda y abajo-derecha.
     float2 L = normalize(float2(-0.6, -0.8));
     float lit = max(dot(n, L), 0.0) + 0.55 * max(dot(n, -L), 0.0);
     float band = pow(t, 4.0);
-    col.rgb += float3(0.55 * band * lit);
+    col.rgb += float3(0.30 * band * lit);
 
     // Línea fina de luz justo en el borde.
     float hair = 1.0 - smoothstep(0.0, hairW, depth);
-    col.rgb += float3(hair * (0.12 + 0.55 * lit));
+    col.rgb += float3(hair * (0.08 + 0.45 * lit));
 
     return half4(half3(clamp(col.rgb, 0.0, 1.0)), 1.0);
 }
@@ -140,6 +142,9 @@ internal class DockGlassOverlay(
 
     private var attached = false
     private var reported = false
+    private var offsetsSet = false
+    private var lastCheck = 0L
+    private var lastWallpaperId = -2
     private var active = false
 
     private val content = object : View(activity) {
@@ -180,9 +185,9 @@ internal class DockGlassOverlay(
             rs.setFloatUniform("scale", scale)
             rs.setFloatUniform("radius", home.dp(38f))
             rs.setFloatUniform("bevel", home.dp(26f))
-            rs.setFloatUniform("strength", home.dp(20f))
-            rs.setFloatUniform("fringe", home.dp(2f))
-            rs.setFloatUniform("blurStep", home.dp(2.2f))
+            rs.setFloatUniform("strength", home.dp(14f))
+            rs.setFloatUniform("fringe", home.dp(1f))
+            rs.setFloatUniform("blurStep", home.dp(3f))
             rs.setFloatUniform("hairW", home.dp(1.4f))
 
             if (width > 0) {
@@ -295,12 +300,45 @@ internal class DockGlassOverlay(
         }
     }
 
+    // Fija la posición del fondo para que coincida con lo que dibuja
+    // el cristal (WALL_X_OFFSET) y recarga el fondo si lo cambias.
+    private fun syncWallpaper() {
+        if (!offsetsSet) {
+            val token = home.windowToken
+            if (token != null) {
+                try {
+                    WallpaperManager.getInstance(activity)
+                        .setWallpaperOffsets(token, WALL_X_OFFSET, 0.5f)
+                    offsetsSet = true
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        if (now - lastCheck < 2000L) return
+        lastCheck = now
+
+        try {
+            val id = WallpaperManager.getInstance(activity)
+                .getWallpaperId(WallpaperManager.FLAG_SYSTEM)
+
+            if (id != lastWallpaperId && lastWallpaperId != -2) {
+                loadWallpaper()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     // Carga el fondo de pantalla para poder refractarlo.
     // Necesita el permiso "acceso a todos los archivos".
     private fun loadWallpaper() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
 
         try {
+            lastWallpaperId = WallpaperManager.getInstance(activity)
+                .getWallpaperId(WallpaperManager.FLAG_SYSTEM)
+
             val d = WallpaperManager.getInstance(activity).drawable
             if (d == null) {
                 Toast.makeText(
@@ -383,6 +421,8 @@ internal class DockGlassOverlay(
     }
 
     private fun update() {
+        syncWallpaper()
+
         if (!attached || activity.isFinishing) {
             hide()
             return
