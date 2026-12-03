@@ -269,11 +269,14 @@ internal fun HomeView.editPillTop(): Float {
 
 // La barra de estado se oculta mientras se edita y vuelve al salir
 internal fun HomeView.syncStatusBar() {
-    if (editMode == statusHidden) return
+    // También se oculta mientras está abierta la pantalla Edit Stack
+    val want = editMode || StackEditState.open
 
-    statusHidden = editMode
+    if (want == statusHidden) return
 
-    val hide = editMode
+    statusHidden = want
+
+    val hide = want
 
     post {
         try {
