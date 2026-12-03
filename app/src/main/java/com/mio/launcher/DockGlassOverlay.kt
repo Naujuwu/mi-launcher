@@ -3,6 +3,7 @@ package com.mio.launcher
 
 import android.app.Activity
 import android.app.Dialog
+import android.app.WallpaperManager
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -15,6 +16,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.WindowManager
+import android.widget.Toast
 import java.util.WeakHashMap
 
 internal object DockGlassOverlayRegistry {
@@ -71,8 +73,8 @@ internal class DockGlassOverlay(
             val wf = w.toFloat()
             val hf = h.toFloat()
             val radius = home.dp(38f)
-            val rimW = home.dp(1.2f)
-            val glowW = home.dp(4f)
+            val rimW = home.dp(1.8f)
+            val glowW = home.dp(7f)
 
             glassPath.reset()
             glassPath.addRoundRect(
@@ -82,7 +84,7 @@ internal class DockGlassOverlay(
             // Brillo suave en la parte de arriba del cristal.
             sheenPaint.shader = LinearGradient(
                 0f, 0f, 0f, hf * 0.55f,
-                0x48FFFFFF, 0x00FFFFFF,
+                0x78FFFFFF, 0x00FFFFFF,
                 Shader.TileMode.CLAMP
             )
 
@@ -90,7 +92,7 @@ internal class DockGlassOverlay(
             rimPaint.strokeWidth = rimW
             rimPaint.shader = LinearGradient(
                 0f, 0f, wf, hf,
-                intArrayOf(0xE6FFFFFF.toInt(), 0x1AFFFFFF, 0x99FFFFFF.toInt()),
+                intArrayOf(0xFFFFFFFF.toInt(), 0x33FFFFFF, 0xCCFFFFFF.toInt()),
                 floatArrayOf(0f, 0.5f, 1f),
                 Shader.TileMode.CLAMP
             )
@@ -99,7 +101,7 @@ internal class DockGlassOverlay(
             glowPaint.strokeWidth = glowW
             glowPaint.shader = LinearGradient(
                 0f, 0f, wf, hf,
-                intArrayOf(0x40FFFFFF, 0x00FFFFFF, 0x26FFFFFF),
+                intArrayOf(0x70FFFFFF, 0x00FFFFFF, 0x45FFFFFF),
                 floatArrayOf(0f, 0.5f, 1f),
                 Shader.TileMode.CLAMP
             )
@@ -167,6 +169,26 @@ internal class DockGlassOverlay(
         home.viewTreeObserver.addOnPreDrawListener(
             preDrawListener
         )
+
+        probeWallpaper()
+    }
+
+    // PRUEBA: ¿puede el launcher leer la imagen del fondo de pantalla?
+    // Muestra un aviso con el resultado. Se quita después de la prueba.
+    private fun probeWallpaper() {
+        val msg = try {
+            val d = WallpaperManager.getInstance(activity).drawable
+            if (d == null) {
+                "Fondo: NO legible (null)"
+            } else {
+                "Fondo: SI legible " +
+                    d.intrinsicWidth + "x" + d.intrinsicHeight
+            }
+        } catch (e: Throwable) {
+            "Fondo: NO legible (" + e.javaClass.simpleName + ")"
+        }
+
+        Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
     }
 
     private fun update() {
