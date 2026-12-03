@@ -40,6 +40,7 @@ internal const val MODE_SWIPE = 2
 internal const val MODE_DRAG = 3
 internal const val MODE_FOLDER = 4
 internal const val MODE_LIBSCROLL = 5
+internal const val MODE_TODAYSCROLL = 6
 
 // Tiempo para activar el modo de edición
 internal const val EDIT_HOLD_MS = 1600L
@@ -254,6 +255,9 @@ class HomeView(internal val act: Activity) : View(act) {
     // 0 = página de Widgets; 1 = primera página del inicio
     internal var currentPage = 1
     internal var pageOffset = 0f
+
+    // Desplazamiento vertical de la página de Widgets
+    internal val today = TodayState()
     internal var pageAnimator: ValueAnimator? = null
 
     internal val touchSlop =
@@ -831,10 +835,14 @@ class HomeView(internal val act: Activity) : View(act) {
         invalidate()
     }
 
-    internal fun gridCellAt(x: Float, y: Float): Int {
+    internal fun gridCellAt(x: Float, yScreen: Float): Int {
         if (cellW <= 0f || cellH <= 0f) return -1
 
-        if (y < gridTop || y >= gridTop + cellH * rows) {
+        // La página de Widgets es más alta y se desplaza
+        val y = yScreen + pageScrollY(currentPage)
+        val rowsHere = rowsOf(currentPage)
+
+        if (y < gridTop || y >= gridTop + cellH * rowsHere) {
             return -1
         }
 
@@ -845,7 +853,7 @@ class HomeView(internal val act: Activity) : View(act) {
         val col = ((x - gridLeft) / cellW).toInt()
         val row = ((y - gridTop) / cellH).toInt()
 
-        if (col !in 0 until cols || row !in 0 until rows) {
+        if (col !in 0 until cols || row !in 0 until rowsHere) {
             return -1
         }
 
@@ -853,6 +861,9 @@ class HomeView(internal val act: Activity) : View(act) {
     }
 
     internal fun dockCellAt(x: Float, y: Float): Int {
+        // En la página de Widgets el dock no está
+        if (todayDockHidden()) return -1
+
         if (x < dockRect.left || x > dockRect.right) return -1
 
         if (
@@ -1108,8 +1119,17 @@ class HomeView(internal val act: Activity) : View(act) {
                                 MODE_SWIPE
                             } else if (libOnPage()) {
                                 MODE_LIBSCROLL
+                            } else if (
+                                currentPage == TODAY_PAGE &&
+                                pageOffset == 0f
+                            ) {
+                                MODE_TODAYSCROLL
                             } else {
                                 MODE_NONE
+                            }
+
+                            if (mode == MODE_TODAYSCROLL) {
+                                todayScrollStart(e)
                             }
 
                             if (mode == MODE_SWIPE) {
@@ -1128,6 +1148,8 @@ class HomeView(internal val act: Activity) : View(act) {
                     }
 
                     MODE_LIBSCROLL -> libScrollTo(e.y)
+
+                    MODE_TODAYSCROLL -> todayScrollMove(e)
 
                     MODE_DRAG -> {
                         dragX = e.x
@@ -1150,6 +1172,8 @@ class HomeView(internal val act: Activity) : View(act) {
                 when (mode) {
 
                     MODE_LIBSCROLL -> libEndScroll()
+
+                    MODE_TODAYSCROLL -> todayScrollEnd()
 
                     MODE_PRESS -> if (libOnPage()) {
                         libTap(e.x, e.y)
@@ -1234,6 +1258,8 @@ class HomeView(internal val act: Activity) : View(act) {
                 if (mode == MODE_SWIPE) {
                     animateToPage(currentPage)
                 }
+
+                if (mode == MODE_TODAYSCROLL) todayScrollEnd()
 
                 dragPkg = null
                 dragFromFolderId = null
