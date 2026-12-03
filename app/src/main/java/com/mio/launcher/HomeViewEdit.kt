@@ -320,8 +320,12 @@ internal fun HomeView.drawEditPill(c: Canvas) {
     // Mientras el menú está abierto, la propia píldora se transforma en él
     if (editMenuProgress > 0.001f) return
 
-    c.drawRoundRect(editPillRect, h / 2f, h / 2f, menu.panelFill)
-    c.drawRoundRect(editPillRect, h / 2f, h / 2f, menu.panelBorder)
+    val glass = drawGlassSurface(c, editPillRect, h / 2f)
+
+    if (!glass) {
+        c.drawRoundRect(editPillRect, h / 2f, h / 2f, menu.panelFill)
+        c.drawRoundRect(editPillRect, h / 2f, h / 2f, menu.panelBorder)
+    }
 
     SfSymbols.drawFit(
         c,
@@ -329,7 +333,7 @@ internal fun HomeView.drawEditPill(c: Canvas) {
         editPillRect.centerX(),
         editPillRect.centerY(),
         dp(EDIT_PILL_BRUSH_BOX),
-        EDIT_PILL_GLYPH
+        if (glass) 0xFFFFFFFF.toInt() else EDIT_PILL_GLYPH
     )
 }
 
@@ -411,12 +415,21 @@ internal fun HomeView.drawEditMenu(c: Canvas) {
 
     val rad = pill.height() / 2f + (dp(28f) - pill.height() / 2f) * p
 
-    c.drawRoundRect(emBox, rad, rad, menu.panelFill)
+    val gl = drawGlassSurface(c, emBox, rad)
 
-    emGlass.alpha = (255 * kotlin.math.min(1f, p * 2.5f)).toInt()
+    if (!gl) {
+        c.drawRoundRect(emBox, rad, rad, menu.panelFill)
+    }
+
+    // Con cristal, un velo claro permite leer el texto oscuro del menú
+    emGlass.alpha = (
+        (if (gl) 170 else 255) * kotlin.math.min(1f, p * 2.5f)
+        ).toInt()
     c.drawRoundRect(emBox, rad, rad, emGlass)
 
-    c.drawRoundRect(emBox, rad, rad, menu.panelBorder)
+    if (!gl) {
+        c.drawRoundRect(emBox, rad, rad, menu.panelBorder)
+    }
 
     val fm = menu.text.fontMetrics
 
@@ -430,7 +443,7 @@ internal fun HomeView.drawEditMenu(c: Canvas) {
             pill.centerX(),
             pill.centerY(),
             dp(EDIT_PILL_BRUSH_BOX),
-            EDIT_PILL_GLYPH,
+            if (gl) 0xFFFFFFFF.toInt() else EDIT_PILL_GLYPH,
             (255 * labelAlpha).toInt()
         )
     }
