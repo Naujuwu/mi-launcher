@@ -4,6 +4,11 @@ package com.mio.launcher
 import android.app.Activity
 import android.app.Dialog
 import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.Gravity
@@ -43,8 +48,74 @@ internal class DockGlassOverlay(
     private var active = false
 
     private val content = object : View(activity) {
+
+        private val glassRect = RectF()
+        private val glassPath = Path()
+
+        private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+        }
+        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+        }
+
+        override fun onSizeChanged(
+            w: Int,
+            h: Int,
+            oldw: Int,
+            oldh: Int
+        ) {
+            super.onSizeChanged(w, h, oldw, oldh)
+
+            val wf = w.toFloat()
+            val hf = h.toFloat()
+            val radius = home.dp(38f)
+            val rimW = home.dp(1.2f)
+            val glowW = home.dp(4f)
+
+            glassPath.reset()
+            glassPath.addRoundRect(
+                0f, 0f, wf, hf, radius, radius, Path.Direction.CW
+            )
+
+            // Brillo suave en la parte de arriba del cristal.
+            sheenPaint.shader = LinearGradient(
+                0f, 0f, 0f, hf * 0.55f,
+                0x48FFFFFF, 0x00FFFFFF,
+                Shader.TileMode.CLAMP
+            )
+
+            // Borde de luz: fuerte arriba-izquierda y abajo-derecha.
+            rimPaint.strokeWidth = rimW
+            rimPaint.shader = LinearGradient(
+                0f, 0f, wf, hf,
+                intArrayOf(0xE6FFFFFF.toInt(), 0x1AFFFFFF, 0x99FFFFFF.toInt()),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+
+            // Resplandor interior, más ancho y muy tenue.
+            glowPaint.strokeWidth = glowW
+            glowPaint.shader = LinearGradient(
+                0f, 0f, wf, hf,
+                intArrayOf(0x40FFFFFF, 0x00FFFFFF, 0x26FFFFFF),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+
+            glassRect.set(
+                rimW / 2f,
+                rimW / 2f,
+                wf - rimW / 2f,
+                hf - rimW / 2f
+            )
+        }
+
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
+
+            drawLiquidGlass(canvas)
 
             canvas.save()
             canvas.translate(
@@ -55,6 +126,30 @@ internal class DockGlassOverlay(
             home.drawDockIcons(canvas)
 
             canvas.restore()
+        }
+
+        private fun drawLiquidGlass(canvas: Canvas) {
+            if (glassRect.isEmpty) return
+
+            val radius = home.dp(38f)
+
+            canvas.save()
+            canvas.clipPath(glassPath)
+            canvas.drawPath(glassPath, sheenPaint)
+
+            val inset = home.dp(2f)
+            canvas.drawRoundRect(
+                glassRect.left + inset,
+                glassRect.top + inset,
+                glassRect.right - inset,
+                glassRect.bottom - inset,
+                radius - inset,
+                radius - inset,
+                glowPaint
+            )
+            canvas.restore()
+
+            canvas.drawRoundRect(glassRect, radius, radius, rimPaint)
         }
     }
 
