@@ -20,6 +20,8 @@ internal fun HomeView.drawHome(canvas: Canvas) {
             drawLibrary(canvas, offX)
         } else {
             drawPage(canvas, p, offX)
+
+            if (p == TODAY_PAGE) drawTodayHint(canvas, offX)
         }
     }
 
