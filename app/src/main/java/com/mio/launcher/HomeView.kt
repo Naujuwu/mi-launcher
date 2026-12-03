@@ -251,7 +251,8 @@ class HomeView(internal val act: Activity) : View(act) {
 
     // Estado
 
-    internal var currentPage = 0
+    // 0 = página de Widgets; 1 = primera página del inicio
+    internal var currentPage = 1
     internal var pageOffset = 0f
     internal var pageAnimator: ValueAnimator? = null
 
@@ -437,7 +438,8 @@ class HomeView(internal val act: Activity) : View(act) {
 
             animateToPage(currentPage + 1)
 
-        } else if (edgeDir < 0 && currentPage > 0) {
+        } else if (edgeDir < 0 && currentPage > 1) {
+            // Arrastrando una app no se entra en la página de Widgets
             animateToPage(currentPage - 1)
         }
 
@@ -655,8 +657,8 @@ class HomeView(internal val act: Activity) : View(act) {
 
         if (openFolderId != null) closeFolder()
 
-        if (currentPage != 0 && mode == MODE_NONE) {
-            animateToPage(0)
+        if (currentPage != 1 && mode == MODE_NONE) {
+            animateToPage(1)
         }
 
         invalidate()
@@ -681,8 +683,11 @@ class HomeView(internal val act: Activity) : View(act) {
 
             libOnPage() && lib.open != null -> libCloseGroup()
 
-            currentPage > 0 && mode == MODE_NONE ->
+            currentPage > 1 && mode == MODE_NONE ->
                 animateToPage(currentPage - 1)
+
+            currentPage == 0 && mode == MODE_NONE ->
+                animateToPage(1)
         }
     }
 
