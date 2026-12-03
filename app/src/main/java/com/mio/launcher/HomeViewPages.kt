@@ -3,6 +3,7 @@ package com.mio.launcher
 import android.graphics.Canvas
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.RenderNode
 import com.mio.launcher.ui.IconRenderer
 import kotlin.math.min
 
@@ -12,6 +13,50 @@ internal fun HomeView.drawHome(canvas: Canvas) {
     // Si se quitaron widgets, la página de Widgets no puede quedarse más abajo
     if (currentPage == TODAY_PAGE) todayClamp()
 
+    // Con Liquid Glass las páginas se dibujan en un nodo para que el dock
+    // pueda ver (y refractar) lo que tiene detrás.
+    val glass = LiquidGlass.ready() && canvas.isHardwareAccelerated
+
+    if (glass) {
+        val node = LiquidGlass.pagesNode
+            ?: RenderNode("glassPages").also { LiquidGlass.pagesNode = it }
+
+        node.setPosition(0, 0, width, height)
+
+        val rc = node.beginRecording()
+        drawPagesLayer(rc, libIndex)
+        node.endRecording()
+
+        canvas.drawRenderNode(node)
+    } else {
+        drawPagesLayer(canvas, libIndex)
+    }
+
+    // El dock y la pill se mueven junto con la última página y salen con ella
+    // En la página de Widgets no hay dock ni barra Search: salen por la derecha
+    val shift = min(
+        0f,
+        ((libIndex - 1) - currentPage) * width + pageOffset
+    ) + todayDockShift()
+
+    if (shift > -width && shift < width) {
+        canvas.save()
+        canvas.translate(shift, 0f)
+
+        drawPill(canvas)
+
+        if (!(glass && drawLiquidDock(canvas, shift))) {
+            drawDock(canvas)
+        }
+
+        canvas.restore()
+    }
+
+    drawFolderTarget(canvas)
+    drawDragged(canvas)
+}
+
+internal fun HomeView.drawPagesLayer(canvas: Canvas, libIndex: Int) {
     for (p in (currentPage - 1)..(currentPage + 1)) {
         if (p < 0 || p > libIndex) continue
 
@@ -28,26 +73,6 @@ internal fun HomeView.drawHome(canvas: Canvas) {
 
     // Barra de búsqueda fija encima de las categorías
     drawLibraryBar(canvas)
-
-    // El dock y la pill se mueven junto con la última página y salen con ella
-    // En la página de Widgets no hay dock ni barra Search: salen por la derecha
-    val shift = min(
-        0f,
-        ((libIndex - 1) - currentPage) * width + pageOffset
-    ) + todayDockShift()
-
-    if (shift > -width && shift < width) {
-        canvas.save()
-        canvas.translate(shift, 0f)
-
-        drawPill(canvas)
-        drawDock(canvas)
-
-        canvas.restore()
-    }
-
-    drawFolderTarget(canvas)
-    drawDragged(canvas)
 }
 
 internal fun HomeView.fit(label: String, maxW: Float): String {

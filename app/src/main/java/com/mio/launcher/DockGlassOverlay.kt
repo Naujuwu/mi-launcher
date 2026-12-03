@@ -1,32 +1,29 @@
-
 package com.mio.launcher
 
 import android.app.Activity
-import android.app.Dialog
 import android.app.WallpaperManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
-import android.graphics.LinearGradient
-import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RectF
+import android.graphics.RenderEffect
+import android.graphics.RenderNode
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.graphics.drawable.BitmapDrawable
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
-import android.view.Gravity
 import android.view.View
 import android.view.ViewTreeObserver
-import android.view.WindowManager
 import android.widget.Toast
 import java.util.WeakHashMap
+import kotlin.math.ceil
+import kotlin.math.floor
 
+// Se mantiene por compatibilidad con HomeViewDock.kt (dock antiguo).
 internal object DockGlassOverlayRegistry {
     private val active = WeakHashMap<HomeView, Boolean>()
 
@@ -49,8 +46,10 @@ internal object DockGlassOverlayRegistry {
 private const val WALL_X_OFFSET = 0.5f
 
 private const val GLASS_AGSL = """
+uniform shader content;
 uniform shader bg;
 uniform float2 size;
+uniform float2 inset;
 uniform float2 origin;
 uniform float2 wall;
 uniform float scale;
@@ -60,27 +59,30 @@ uniform float strength;
 uniform float blurR;
 uniform float hairW;
 
-float4 sampleBg(float2 p) {
-    return float4(bg.eval((p + origin + wall) / scale));
+float4 sampleScene(float2 p) {
+    float4 c = float4(content.eval(p));
+    float4 w = float4(bg.eval((p + origin + wall) / scale));
+    return c + w * (1.0 - c.a);
 }
 
 float4 blurDisc(float2 p) {
-    float4 sum = sampleBg(p);
+    float4 sum = sampleScene(p);
     float total = 1.0;
     for (int i = 0; i < 24; i++) {
         float fi = float(i) + 1.0;
         float rad = sqrt(fi / 25.0) * blurR;
         float ang = fi * 2.39996323;
-        sum += sampleBg(p + float2(cos(ang), sin(ang)) * rad);
+        sum += sampleScene(p + float2(cos(ang), sin(ang)) * rad);
         total += 1.0;
     }
     return sum / total;
 }
 
 half4 main(float2 p) {
+    float2 pl = p - inset;
     float2 c = size * 0.5;
-    float2 q = abs(p - c) - (c - float2(radius));
-    float2 s = sign(p - c);
+    float2 q = abs(pl - c) - (c - float2(radius));
+    float2 s = sign(pl - c);
     float outside = length(max(q, float2(0.0)));
     float sd = outside + min(max(q.x, q.y), 0.0) - radius;
     float depth = -sd;
@@ -102,7 +104,6 @@ half4 main(float2 p) {
     float2 shifted = p + n * k * strength;
     float4 col = blurDisc(shifted);
 
-    // Más color y algo de luz, como el cristal de iOS.
     float lum = dot(col.rgb, float3(0.299, 0.587, 0.114));
     col.rgb = mix(float3(lum), col.rgb, 1.2);
     col.rgb = mix(col.rgb, float3(1.0), 0.07);
@@ -124,184 +125,204 @@ half4 main(float2 p) {
 }
 """
 
+internal object LiquidGlass {
+    var shader: RuntimeShader? = null
+    var pagesNode: RenderNode? = null
+    var glassNode: RenderNode? = null
+
+    val clip = Path()
+    val loc = IntArray(2)
+
+    fun ready(): Boolean {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            shader != null
+    }
+
+    fun install(
+        home: HomeView,
+        bmp: Bitmap,
+        scale: Float,
+        wallX: Float,
+        wallY: Float
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+
+        val rs = RuntimeShader(GLASS_AGSL)
+
+        val bs = BitmapShader(
+            bmp,
+            Shader.TileMode.CLAMP,
+            Shader.TileMode.CLAMP
+        )
+
+        if (Build.VERSION.SDK_INT >= 34) {
+            bs.setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
+        }
+
+        rs.setInputShader("bg", bs)
+        rs.setFloatUniform("wall", wallX, wallY)
+        rs.setFloatUniform("scale", scale)
+        rs.setFloatUniform("radius", home.dp(38f))
+        rs.setFloatUniform("bevel", home.dp(26f))
+        rs.setFloatUniform("strength", home.dp(14f))
+        rs.setFloatUniform("blurR", home.dp(4f))
+        rs.setFloatUniform("hairW", home.dp(1.4f))
+
+        // Valores iniciales; se actualizan en cada dibujo.
+        rs.setFloatUniform("size", 1f, 1f)
+        rs.setFloatUniform("inset", 0f, 0f)
+        rs.setFloatUniform("origin", 0f, 0f)
+
+        shader = rs
+    }
+
+    fun clear() {
+        shader = null
+        pagesNode = null
+        glassNode = null
+    }
+}
+
+// Dibuja el dock como cristal líquido sobre TODO lo que tiene detrás:
+// fondo de pantalla + widgets + páginas. Devuelve false si no pudo.
+internal fun HomeView.drawLiquidDock(c: Canvas, shift: Float): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+    if (!c.isHardwareAccelerated) return false
+
+    val rs = LiquidGlass.shader ?: return false
+    val pages = LiquidGlass.pagesNode ?: return false
+    val rect = dockRect
+
+    if (rect.isEmpty) return false
+
+    return try {
+        val m = dp(28f)
+        val li = floor(rect.left - m).toInt()
+        val ti = floor(rect.top - m).toInt()
+        val ri = ceil(rect.right + m).toInt()
+        val bi = ceil(rect.bottom + m).toInt()
+
+        val node = LiquidGlass.glassNode
+            ?: RenderNode("glassDock").also { LiquidGlass.glassNode = it }
+
+        node.setPosition(li, ti, ri, bi)
+
+        val rc = node.beginRecording()
+        rc.translate(-(li + shift), -ti.toFloat())
+
+        // Capa de widgets (vive detrás del inicio).
+        val layer = HomeWidgetsRegistry.get(this)?.layer
+
+        if (
+            layer != null &&
+            layer.visibility == View.VISIBLE &&
+            layer.width > 0 &&
+            layer.alpha > 0.01f
+        ) {
+            rc.save()
+            rc.translate(
+                (layer.left - left).toFloat(),
+                (layer.top - top).toFloat()
+            )
+
+            if (layer.alpha < 0.999f) {
+                rc.saveLayerAlpha(
+                    0f,
+                    0f,
+                    layer.width.toFloat(),
+                    layer.height.toFloat(),
+                    (layer.alpha * 255f).toInt()
+                )
+                layer.draw(rc)
+                rc.restore()
+            } else {
+                layer.draw(rc)
+            }
+
+            rc.restore()
+        }
+
+        // Páginas del inicio (iconos, biblioteca...).
+        rc.drawRenderNode(pages)
+        node.endRecording()
+
+        getLocationOnScreen(LiquidGlass.loc)
+
+        rs.setFloatUniform("size", rect.width(), rect.height())
+        rs.setFloatUniform("inset", rect.left - li, rect.top - ti)
+        rs.setFloatUniform(
+            "origin",
+            li + shift + LiquidGlass.loc[0],
+            ti + LiquidGlass.loc[1].toFloat()
+        )
+
+        node.setRenderEffect(
+            RenderEffect.createRuntimeShaderEffect(rs, "content")
+        )
+
+        val rad = dp(38f)
+        val clip = LiquidGlass.clip
+        clip.reset()
+        clip.addRoundRect(rect, rad, rad, Path.Direction.CW)
+
+        c.save()
+        c.clipPath(clip)
+        c.drawRenderNode(node)
+        c.restore()
+
+        drawDockIcons(c)
+
+        true
+    } catch (_: Throwable) {
+        false
+    }
+}
+
+// Carga el fondo de pantalla, fija su posición y lo recarga si cambia.
 internal class DockGlassOverlay(
     private val activity: Activity,
     private val home: HomeView
 ) {
-    private val dialog = Dialog(
-        activity,
-        R.style.Theme_Launcher_GlassOverlay
-    )
-
-    private val screenLocation = IntArray(2)
-
     private var attached = false
-    private var reported = false
     private var offsetsSet = false
     private var lastCheck = 0L
     private var lastWallpaperId = -2
-    private var active = false
 
-    private val content = object : View(activity) {
-
-        private val glassPath = Path()
-        private val glassRect = RectF()
-
-        private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-        }
-        private val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            isFilterBitmap = true
+    private val preDrawListener =
+        ViewTreeObserver.OnPreDrawListener {
+            syncWallpaper()
+            true
         }
 
-        private var runtime: RuntimeShader? = null
+    fun attach() {
+        if (attached) return
 
-        val hasRefraction: Boolean
-            get() = runtime != null
+        attached = true
 
-        fun setWallpaper(
-            bmp: Bitmap,
-            scale: Float,
-            wallX: Float,
-            wallY: Float
-        ) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        home.viewTreeObserver.addOnPreDrawListener(
+            preDrawListener
+        )
 
-            val rs = RuntimeShader(GLASS_AGSL)
-
-            val bs = BitmapShader(
-                bmp,
-                Shader.TileMode.CLAMP,
-                Shader.TileMode.CLAMP
-            )
-
-            if (Build.VERSION.SDK_INT >= 34) {
-                bs.setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
-            }
-
-            rs.setInputShader("bg", bs)
-            rs.setFloatUniform("wall", wallX, wallY)
-            rs.setFloatUniform("scale", scale)
-            rs.setFloatUniform("radius", home.dp(38f))
-            rs.setFloatUniform("bevel", home.dp(26f))
-            rs.setFloatUniform("strength", home.dp(14f))
-            rs.setFloatUniform("blurR", home.dp(4f))
-            rs.setFloatUniform("hairW", home.dp(1.4f))
-
-            if (width > 0) {
-                rs.setFloatUniform(
-                    "size",
-                    width.toFloat(),
-                    height.toFloat()
-                )
-            }
-
-            runtime = rs
-            invalidate()
-        }
-
-        fun setOrigin(x: Float, y: Float) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-
-            runtime?.setFloatUniform("origin", x, y)
-        }
-
-        override fun onSizeChanged(
-            w: Int,
-            h: Int,
-            oldw: Int,
-            oldh: Int
-        ) {
-            super.onSizeChanged(w, h, oldw, oldh)
-
-            val wf = w.toFloat()
-            val hf = h.toFloat()
-            val radius = home.dp(38f)
-            val rimW = home.dp(0.8f)
-
-            glassPath.reset()
-            glassPath.addRoundRect(
-                0f, 0f, wf, hf, radius, radius, Path.Direction.CW
-            )
-
-            sheenPaint.shader = LinearGradient(
-                0f, 0f, 0f, hf * 0.5f,
-                0x30FFFFFF, 0x00FFFFFF,
-                Shader.TileMode.CLAMP
-            )
-
-            rimPaint.strokeWidth = rimW
-            rimPaint.shader = LinearGradient(
-                0f, 0f, wf, hf,
-                intArrayOf(
-                    0x99FFFFFF.toInt(),
-                    0x1AFFFFFF,
-                    0x77FFFFFF
-                ),
-                floatArrayOf(0f, 0.5f, 1f),
-                Shader.TileMode.CLAMP
-            )
-
-            glassRect.set(
-                rimW / 2f,
-                rimW / 2f,
-                wf - rimW / 2f,
-                hf - rimW / 2f
-            )
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                runtime?.setFloatUniform("size", wf, hf)
-            }
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-
-            drawGlass(canvas)
-
-            canvas.save()
-            canvas.translate(
-                -home.dockRect.left,
-                -home.dockRect.top
-            )
-
-            home.drawDockIcons(canvas)
-
-            canvas.restore()
-        }
-
-        private fun drawGlass(canvas: Canvas) {
-            if (glassRect.isEmpty) return
-
-            val radius = home.dp(38f)
-
-            val rs = runtime
-            if (rs != null) {
-                shaderPaint.shader = rs
-                canvas.drawRoundRect(
-                    0f,
-                    0f,
-                    width.toFloat(),
-                    height.toFloat(),
-                    radius,
-                    radius,
-                    shaderPaint
-                )
-            }
-
-            canvas.save()
-            canvas.clipPath(glassPath)
-            canvas.drawPath(glassPath, sheenPaint)
-            canvas.restore()
-
-            canvas.drawRoundRect(glassRect, radius, radius, rimPaint)
-        }
+        loadWallpaper()
     }
 
-    // Fija la posición del fondo para que coincida con lo que dibuja
-    // el cristal (WALL_X_OFFSET) y recarga el fondo si lo cambias.
+    fun detach() {
+        if (!attached) return
+
+        attached = false
+
+        if (home.viewTreeObserver.isAlive) {
+            home.viewTreeObserver.removeOnPreDrawListener(
+                preDrawListener
+            )
+        }
+
+        LiquidGlass.clear()
+    }
+
     private fun syncWallpaper() {
+        if (!attached || activity.isFinishing) return
+
         if (!offsetsSet) {
             val token = home.windowToken
             if (token != null) {
@@ -329,16 +350,16 @@ internal class DockGlassOverlay(
         }
     }
 
-    // Carga el fondo de pantalla para poder refractarlo.
     // Necesita el permiso "acceso a todos los archivos".
     private fun loadWallpaper() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
 
         try {
-            lastWallpaperId = WallpaperManager.getInstance(activity)
-                .getWallpaperId(WallpaperManager.FLAG_SYSTEM)
+            val wm = WallpaperManager.getInstance(activity)
 
-            val d = WallpaperManager.getInstance(activity).drawable
+            lastWallpaperId = wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM)
+
+            val d = wm.drawable
             if (d == null) {
                 Toast.makeText(
                     activity,
@@ -374,7 +395,8 @@ internal class DockGlassOverlay(
             val wallX = (bmp.width * scale - sw) * WALL_X_OFFSET
             val wallY = (bmp.height * scale - sh) * 0.5f
 
-            content.setWallpaper(bmp, scale, wallX, wallY)
+            LiquidGlass.install(home, bmp, scale, wallX, wallY)
+            home.invalidate()
         } catch (e: Throwable) {
             if (
                 e is SecurityException &&
@@ -399,197 +421,5 @@ internal class DockGlassOverlay(
                 ).show()
             }
         }
-    }
-
-    private val preDrawListener =
-        ViewTreeObserver.OnPreDrawListener {
-            update()
-            true
-        }
-
-    fun attach() {
-        if (attached) return
-
-        attached = true
-
-        home.viewTreeObserver.addOnPreDrawListener(
-            preDrawListener
-        )
-
-        loadWallpaper()
-    }
-
-    private fun update() {
-        syncWallpaper()
-
-        if (!attached || activity.isFinishing) {
-            hide()
-            return
-        }
-
-        // Con refracción propia no hace falta el blur del sistema.
-        if (!content.hasRefraction) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-                hide()
-                return
-            }
-
-            if (!activity.windowManager.isCrossWindowBlurEnabled) {
-                hide()
-                return
-            }
-        }
-
-        if (
-            home.width <= 0 ||
-            home.height <= 0 ||
-            home.dockRect.isEmpty
-        ) {
-            hide()
-            return
-        }
-
-        // No mostrar el overlay sobre carpetas o menús.
-        if (
-            home.openFolderId != null ||
-            home.menu.open ||
-            home.widgetMenuActive() ||
-            home.editMode
-        ) {
-            hide()
-            return
-        }
-
-        // Mantener el movimiento del Dock durante el cambio de página.
-        val libraryIndex = home.store.pages.size
-
-        val shift = minOf(
-            0f,
-            ((libraryIndex - 1) - home.currentPage) *
-                home.width + home.pageOffset
-        ) + home.todayDockShift()
-
-        if (shift <= -home.width || shift >= home.width) {
-            hide()
-            return
-        }
-
-        showOrUpdate(shift)
-    }
-
-    private fun showOrUpdate(shift: Float) {
-        if (!dialog.isShowing) {
-            dialog.setContentView(content)
-            dialog.setCancelable(false)
-            dialog.setCanceledOnTouchOutside(false)
-            dialog.show()
-
-            if (!reported) {
-                reported = true
-                Toast.makeText(
-                    activity,
-                    "Cristal activo. Refraccion: " +
-                        (if (content.hasRefraction) "SI" else "NO"),
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        }
-
-        val window = dialog.window ?: return
-
-        val refraction = content.hasRefraction
-
-        window.setBackgroundDrawable(
-            GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                setColor(if (refraction) 0 else 0x38FFFFFF)
-                cornerRadius = home.dp(38f)
-            }
-        )
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            window.setBackgroundBlurRadius(
-                if (refraction) 0 else home.dp(28f).toInt()
-            )
-        }
-
-        window.clearFlags(
-            WindowManager.LayoutParams.FLAG_DIM_BEHIND
-        )
-
-        window.addFlags(
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-        )
-
-        window.setDimAmount(0f)
-
-        home.getLocationOnScreen(screenLocation)
-
-        val params = window.attributes
-
-        params.gravity = Gravity.TOP or Gravity.LEFT
-
-        params.x = (
-            screenLocation[0] +
-                home.dockRect.left +
-                shift
-            ).toInt()
-
-        params.y = (
-            screenLocation[1] +
-                home.dockRect.top
-            ).toInt()
-
-        content.setOrigin(
-            params.x.toFloat(),
-            params.y.toFloat()
-        )
-
-        params.width = home.dockRect.width().toInt()
-        params.height = home.dockRect.height().toInt()
-
-        window.attributes = params
-
-        window.setLayout(
-            params.width,
-            params.height
-        )
-
-        if (!active) {
-            active = true
-            DockGlassOverlayRegistry.setActive(home, true)
-            home.invalidate()
-        }
-
-        content.invalidate()
-    }
-
-    private fun hide() {
-        if (dialog.isShowing) {
-            dialog.dismiss()
-        }
-
-        if (active) {
-            active = false
-            DockGlassOverlayRegistry.setActive(home, false)
-            home.invalidate()
-        }
-    }
-
-    fun detach() {
-        if (!attached) return
-
-        attached = false
-
-        if (home.viewTreeObserver.isAlive) {
-            home.viewTreeObserver.removeOnPreDrawListener(
-                preDrawListener
-            )
-        }
-
-        hide()
     }
 }
