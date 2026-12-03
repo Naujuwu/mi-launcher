@@ -127,6 +127,9 @@ internal fun HomeView.startRename(folderId: String) {
         }
     )
 
+    // Edit menu estilo iOS (HomeViewEditMenu.kt)
+    attachEditMenu(edit)
+
     renameBox = box
     renameEdit = edit
     renamingFolderId = folderId

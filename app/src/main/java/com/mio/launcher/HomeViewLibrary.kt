@@ -1663,6 +1663,9 @@ internal fun HomeView.libStartSearchInput() {
         }
     )
 
+    // Edit menu estilo iOS (HomeViewEditMenu.kt)
+    attachEditMenu(edit)
+
     lib.edit = edit
     lib.query = ""
     lib.results = emptyList()
