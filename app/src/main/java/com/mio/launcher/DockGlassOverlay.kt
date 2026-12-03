@@ -4,6 +4,7 @@ package com.mio.launcher
 import android.app.Activity
 import android.app.Dialog
 import android.app.WallpaperManager
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -11,7 +12,10 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewTreeObserver
@@ -185,7 +189,23 @@ internal class DockGlassOverlay(
                     d.intrinsicWidth + "x" + d.intrinsicHeight
             }
         } catch (e: Throwable) {
-            "Fondo: NO legible (" + e.javaClass.simpleName + ")"
+            if (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                !Environment.isExternalStorageManager()
+            ) {
+                try {
+                    activity.startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:" + activity.packageName)
+                        )
+                    )
+                } catch (_: Throwable) {
+                }
+                "Activa 'Permitir acceso a todos los archivos' y vuelve"
+            } else {
+                "Fondo: NO legible (" + e.javaClass.simpleName + ")"
+            }
         }
 
         Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
