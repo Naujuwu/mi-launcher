@@ -388,7 +388,60 @@ internal class HomeRoot(
         )
     }
 
+    // El gesto empezó sobre un campo de texto que el inicio puso encima
+    // (renombrar carpeta, buscador de la biblioteca, buscador de widgets)
+    private var inputGesture = false
+
+    // Esos campos son hijos de esta vista, pero el reparto de toques de
+    // abajo solo enviaba los toques a la capa de widgets o al inicio: el
+    // campo nunca los recibía y no funcionaban ni mantener pulsado, ni el
+    // doble toque, ni colocar el cursor con el dedo
+    private fun hasInput(v: View): Boolean {
+        if (v is android.widget.EditText) return true
+
+        if (v is ViewGroup) {
+            for (i in 0 until v.childCount) {
+                if (hasInput(v.getChildAt(i))) return true
+            }
+        }
+
+        return false
+    }
+
+    private fun hitsInputOverlay(x: Float, y: Float): Boolean {
+        val first = indexOfChild(dragOverlay) + 1
+
+        for (i in childCount - 1 downTo first) {
+            val c = getChildAt(i)
+
+            if (c.visibility != View.VISIBLE) continue
+
+            if (x < c.left || x > c.right || y < c.top || y > c.bottom) continue
+
+            if (hasInput(c)) return true
+        }
+
+        return false
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            inputGesture = hitsInputOverlay(ev.x, ev.y)
+        }
+
+        if (inputGesture) {
+            val handledByInput = super.dispatchTouchEvent(ev)
+
+            if (
+                ev.actionMasked == MotionEvent.ACTION_UP ||
+                ev.actionMasked == MotionEvent.ACTION_CANCEL
+            ) {
+                inputGesture = false
+            }
+
+            return handledByInput
+        }
+
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             target = if (w.menuLeader != null || w.wantsTouch(ev.x, ev.y)) {
                 w.layer
