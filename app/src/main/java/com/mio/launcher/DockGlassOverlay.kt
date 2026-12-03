@@ -5,12 +5,16 @@ import android.app.Activity
 import android.app.Dialog
 import android.app.WallpaperManager
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -20,7 +24,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.WindowManager
-import android.widget.Toast
 import java.util.WeakHashMap
 
 internal object DockGlassOverlayRegistry {
@@ -39,6 +42,71 @@ internal object DockGlassOverlayRegistry {
     }
 }
 
+// Posición horizontal del fondo respecto a la pantalla (0 = izquierda,
+// 0.5 = centrado, 1 = derecha). Si el cristal se ve desplazado respecto
+// al fondo real, cambia este número.
+private const val WALL_X_OFFSET = 0.5f
+
+private const val GLASS_AGSL = """
+uniform shader bg;
+uniform float2 size;
+uniform float2 origin;
+uniform float2 wall;
+uniform float scale;
+uniform float radius;
+uniform float bevel;
+uniform float strength;
+uniform float fringe;
+uniform float blurStep;
+
+float4 sampleBg(float2 p) {
+    return float4(bg.eval((p + origin + wall) / scale));
+}
+
+float4 blur9(float2 p) {
+    float4 sum = float4(0.0);
+    for (int x = -1; x <= 1; x++) {
+        for (int y = -1; y <= 1; y++) {
+            sum += sampleBg(p + float2(float(x), float(y)) * blurStep);
+        }
+    }
+    return sum / 9.0;
+}
+
+half4 main(float2 p) {
+    float2 c = size * 0.5;
+    float2 q = abs(p - c) - (c - float2(radius));
+    float2 s = sign(p - c);
+    float outside = length(max(q, float2(0.0)));
+    float sd = outside + min(max(q.x, q.y), 0.0) - radius;
+    float depth = -sd;
+
+    float2 n;
+    if (outside > 0.0) {
+        n = s * (max(q, float2(0.0)) / outside);
+    } else if (q.x > q.y) {
+        n = float2(s.x, 0.0);
+    } else {
+        n = float2(0.0, s.y);
+    }
+
+    float t = clamp(1.0 - depth / bevel, 0.0, 1.0);
+    float k = t * t;
+
+    float2 shifted = p + n * k * strength;
+    float4 col = blur9(shifted);
+
+    float2 d = n * k * fringe;
+    float r = sampleBg(shifted + d).r;
+    float b = sampleBg(shifted - d).b;
+    col.r = mix(col.r, r, t);
+    col.b = mix(col.b, b, t);
+
+    col.rgb = mix(col.rgb, float3(1.0), 0.10 + 0.10 * t);
+    return half4(half3(col.rgb), 1.0);
+}
+"""
+
 internal class DockGlassOverlay(
     private val activity: Activity,
     private val home: HomeView
@@ -55,15 +123,62 @@ internal class DockGlassOverlay(
 
     private val content = object : View(activity) {
 
-        private val glassRect = RectF()
         private val glassPath = Path()
+        private val glassRect = RectF()
 
         private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
         }
-        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
+        private val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        private var runtime: RuntimeShader? = null
+
+        val hasRefraction: Boolean
+            get() = runtime != null
+
+        fun setWallpaper(
+            bmp: Bitmap,
+            scale: Float,
+            wallX: Float,
+            wallY: Float
+        ) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+
+            val rs = RuntimeShader(GLASS_AGSL)
+
+            rs.setInputShader(
+                "bg",
+                BitmapShader(
+                    bmp,
+                    Shader.TileMode.CLAMP,
+                    Shader.TileMode.CLAMP
+                )
+            )
+            rs.setFloatUniform("wall", wallX, wallY)
+            rs.setFloatUniform("scale", scale)
+            rs.setFloatUniform("radius", home.dp(38f))
+            rs.setFloatUniform("bevel", home.dp(18f))
+            rs.setFloatUniform("strength", home.dp(16f))
+            rs.setFloatUniform("fringe", home.dp(2.5f))
+            rs.setFloatUniform("blurStep", home.dp(5f))
+
+            if (width > 0) {
+                rs.setFloatUniform(
+                    "size",
+                    width.toFloat(),
+                    height.toFloat()
+                )
+            }
+
+            runtime = rs
+            invalidate()
+        }
+
+        fun setOrigin(x: Float, y: Float) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+
+            runtime?.setFloatUniform("origin", x, y)
         }
 
         override fun onSizeChanged(
@@ -77,35 +192,27 @@ internal class DockGlassOverlay(
             val wf = w.toFloat()
             val hf = h.toFloat()
             val radius = home.dp(38f)
-            val rimW = home.dp(1.8f)
-            val glowW = home.dp(7f)
+            val rimW = home.dp(1.6f)
 
             glassPath.reset()
             glassPath.addRoundRect(
                 0f, 0f, wf, hf, radius, radius, Path.Direction.CW
             )
 
-            // Brillo suave en la parte de arriba del cristal.
             sheenPaint.shader = LinearGradient(
-                0f, 0f, 0f, hf * 0.55f,
-                0x78FFFFFF, 0x00FFFFFF,
+                0f, 0f, 0f, hf * 0.5f,
+                0x50FFFFFF, 0x00FFFFFF,
                 Shader.TileMode.CLAMP
             )
 
-            // Borde de luz: fuerte arriba-izquierda y abajo-derecha.
             rimPaint.strokeWidth = rimW
             rimPaint.shader = LinearGradient(
                 0f, 0f, wf, hf,
-                intArrayOf(0xFFFFFFFF.toInt(), 0x33FFFFFF, 0xCCFFFFFF.toInt()),
-                floatArrayOf(0f, 0.5f, 1f),
-                Shader.TileMode.CLAMP
-            )
-
-            // Resplandor interior, más ancho y muy tenue.
-            glowPaint.strokeWidth = glowW
-            glowPaint.shader = LinearGradient(
-                0f, 0f, wf, hf,
-                intArrayOf(0x70FFFFFF, 0x00FFFFFF, 0x45FFFFFF),
+                intArrayOf(
+                    0xFFFFFFFF.toInt(),
+                    0x33FFFFFF,
+                    0xCCFFFFFF.toInt()
+                ),
                 floatArrayOf(0f, 0.5f, 1f),
                 Shader.TileMode.CLAMP
             )
@@ -116,12 +223,16 @@ internal class DockGlassOverlay(
                 wf - rimW / 2f,
                 hf - rimW / 2f
             )
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                runtime?.setFloatUniform("size", wf, hf)
+            }
         }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
 
-            drawLiquidGlass(canvas)
+            drawGlass(canvas)
 
             canvas.save()
             canvas.translate(
@@ -134,28 +245,86 @@ internal class DockGlassOverlay(
             canvas.restore()
         }
 
-        private fun drawLiquidGlass(canvas: Canvas) {
+        private fun drawGlass(canvas: Canvas) {
             if (glassRect.isEmpty) return
 
             val radius = home.dp(38f)
 
+            val rs = runtime
+            if (rs != null) {
+                shaderPaint.shader = rs
+                canvas.drawRoundRect(
+                    0f,
+                    0f,
+                    width.toFloat(),
+                    height.toFloat(),
+                    radius,
+                    radius,
+                    shaderPaint
+                )
+            }
+
             canvas.save()
             canvas.clipPath(glassPath)
             canvas.drawPath(glassPath, sheenPaint)
-
-            val inset = home.dp(2f)
-            canvas.drawRoundRect(
-                glassRect.left + inset,
-                glassRect.top + inset,
-                glassRect.right - inset,
-                glassRect.bottom - inset,
-                radius - inset,
-                radius - inset,
-                glowPaint
-            )
             canvas.restore()
 
             canvas.drawRoundRect(glassRect, radius, radius, rimPaint)
+        }
+    }
+
+    // Carga el fondo de pantalla para poder refractarlo.
+    // Necesita el permiso "acceso a todos los archivos".
+    private fun loadWallpaper() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+
+        try {
+            val d = WallpaperManager.getInstance(activity).drawable
+                ?: return
+
+            val bmp: Bitmap = if (
+                d is BitmapDrawable && d.bitmap != null
+            ) {
+                d.bitmap
+            } else {
+                val w = d.intrinsicWidth.coerceAtLeast(1)
+                val h = d.intrinsicHeight.coerceAtLeast(1)
+                Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+                    val cv = Canvas(it)
+                    d.setBounds(0, 0, w, h)
+                    d.draw(cv)
+                }
+            }
+
+            val screen = activity.windowManager.maximumWindowMetrics.bounds
+            val sw = screen.width().toFloat()
+            val sh = screen.height().toFloat()
+
+            val scale = maxOf(
+                sw / bmp.width.toFloat(),
+                sh / bmp.height.toFloat()
+            )
+
+            val wallX = (bmp.width * scale - sw) * WALL_X_OFFSET
+            val wallY = (bmp.height * scale - sh) * 0.5f
+
+            content.setWallpaper(bmp, scale, wallX, wallY)
+        } catch (e: Throwable) {
+            if (
+                e is SecurityException &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                !Environment.isExternalStorageManager()
+            ) {
+                try {
+                    activity.startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:" + activity.packageName)
+                        )
+                    )
+                } catch (_: Throwable) {
+                }
+            }
         }
     }
 
@@ -174,41 +343,7 @@ internal class DockGlassOverlay(
             preDrawListener
         )
 
-        probeWallpaper()
-    }
-
-    // PRUEBA: ¿puede el launcher leer la imagen del fondo de pantalla?
-    // Muestra un aviso con el resultado. Se quita después de la prueba.
-    private fun probeWallpaper() {
-        val msg = try {
-            val d = WallpaperManager.getInstance(activity).drawable
-            if (d == null) {
-                "Fondo: NO legible (null)"
-            } else {
-                "Fondo: SI legible " +
-                    d.intrinsicWidth + "x" + d.intrinsicHeight
-            }
-        } catch (e: Throwable) {
-            if (
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                !Environment.isExternalStorageManager()
-            ) {
-                try {
-                    activity.startActivity(
-                        Intent(
-                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                            Uri.parse("package:" + activity.packageName)
-                        )
-                    )
-                } catch (_: Throwable) {
-                }
-                "Activa 'Permitir acceso a todos los archivos' y vuelve"
-            } else {
-                "Fondo: NO legible (" + e.javaClass.simpleName + ")"
-            }
-        }
-
-        Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+        loadWallpaper()
     }
 
     private fun update() {
@@ -315,6 +450,11 @@ internal class DockGlassOverlay(
             screenLocation[1] +
                 home.dockRect.top
             ).toInt()
+
+        content.setOrigin(
+            params.x.toFloat(),
+            params.y.toFloat()
+        )
 
         params.width = home.dockRect.width().toInt()
         params.height = home.dockRect.height().toInt()
