@@ -7,6 +7,9 @@
     <!-- Remove App: desinstalar desde el menú -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
+    <!-- Liquid Glass (prueba): leer el fondo de pantalla del sistema -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
