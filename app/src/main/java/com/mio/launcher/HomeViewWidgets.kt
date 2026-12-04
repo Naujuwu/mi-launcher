@@ -232,6 +232,113 @@ private const val BADGE_OFF = 0.04f
 // Separación entre widgets de una pila mientras se desliza
 private const val STACK_GAP_DP = 14f
 
+// Duración (ms) del deslizamiento de un widget que se aparta para hacer sitio
+private const val GLIDE_MS = 260L
+
+// ───────────── Colocación en la página de Widgets ─────────────
+
+// Un widget de la página de Widgets: tamaño en casillas y posición
+internal class TodayEntry(
+    val id: Int,
+    val cw: Int,
+    val ch: Int,
+    val col: Int,
+    val row: Int
+)
+
+// Lugar de la lista donde cae el widget arrastrado. others va ordenada por
+// posición (fila y luego columna) y no incluye al arrastrado. origIdx es la
+// casilla de la que salió (-1 si viene de otra página) y targetIdx la casilla
+// sobre la que está ahora (fila * columnas + columna). Al avanzar, el
+// arrastrado ocupa el sitio del widget que cruza, que se aparta hacia atrás;
+// al retroceder, el widget cruzado se aparta hacia delante.
+internal fun todayInsertIndex(
+    others: List<TodayEntry>,
+    cols: Int,
+    origIdx: Int,
+    targetIdx: Int
+): Int {
+    val forward = origIdx in 0 until targetIdx
+
+    var n = 0
+
+    for (o in others) {
+        val oi = o.row * cols + o.col
+
+        if (if (forward) oi <= targetIdx else oi < targetIdx) n++
+    }
+
+    return n
+}
+
+private fun todayFits(
+    used: BooleanArray,
+    cols: Int,
+    x: Int,
+    y: Int,
+    cw: Int,
+    ch: Int
+): Boolean {
+    for (yy in y until y + ch) {
+        for (xx in x until x + cw) {
+            if (used[yy * cols + xx]) return false
+        }
+    }
+
+    return true
+}
+
+// Coloca los widgets en el orden dado: cada uno en el primer hueco libre a
+// partir del anterior, de izquierda a derecha y de arriba abajo. Así el orden
+// de la lista es el orden en pantalla. blocked marca casillas que no se
+// pueden usar. Devuelve id -> (columna, fila), o null si algo no cabe.
+internal fun packTodayOrder(
+    order: List<TodayEntry>,
+    cols: Int,
+    rows: Int,
+    blocked: BooleanArray
+): HashMap<Int, IntArray>? {
+    val used = blocked.copyOf()
+    val out = HashMap<Int, IntArray>()
+
+    var from = 0
+
+    for (e in order) {
+        if (e.cw < 1 || e.ch < 1 || e.cw > cols || e.ch > rows) return null
+
+        var spot: IntArray? = null
+        var y = from / cols
+
+        scan@ while (y + e.ch <= rows) {
+            var x = if (y == from / cols) from % cols else 0
+
+            while (x + e.cw <= cols) {
+                if (todayFits(used, cols, x, y, e.cw, e.ch)) {
+                    spot = intArrayOf(x, y)
+                    break@scan
+                }
+
+                x++
+            }
+
+            y++
+        }
+
+        val s = spot ?: return null
+
+        for (yy in s[1] until s[1] + e.ch) {
+            for (xx in s[0] until s[0] + e.cw) {
+                used[yy * cols + xx] = true
+            }
+        }
+
+        out[e.id] = s
+        from = s[1] * cols + s[0]
+    }
+
+    return out
+}
+
 // ───────────── Datos ─────────────
 
 internal class WidgetItem(
@@ -266,6 +373,11 @@ internal class WidgetItem(
     // Desplazamiento vertical en píxeles mientras se desliza la pila
     var scroll = 0f
     var anim: ValueAnimator? = null
+
+    // Deslizamiento al apartarse: desfase en píxeles respecto a su casilla
+    // nueva. Arranca donde el widget se veía y se anima hasta 0
+    var glideX = 0f
+    var glideY = 0f
 
     // Escala actual del widget mientras su menú está abierto (se anima)
     var pop = 1f
@@ -605,8 +717,8 @@ internal class WidgetLayer(
             if (abs(shift) >= home.width) continue
 
             val isDragged = item === dragItem && dragging
-            val dx = if (isDragged) dragDx else 0f
-            val dy = if (isDragged) dragDy else 0f
+            val dx = if (isDragged) dragDx else item.glideX
+            val dy = if (isDragged) dragDy else item.glideY
 
             val inf = home.dp(5f)
 
@@ -903,6 +1015,10 @@ internal class WidgetLayer(
 
         resizing = false
 
+        // Si el gesto se canceló a medias, la página vuelve a como estaba.
+        // Tras soltar el widget la sesión ya terminó y esto no hace nada
+        w.cancelDragSession()
+
         dragItem?.let { w.root.restoreDraggedView(w.activeOf(it)) }
         stackDrag = false
         menuGesture = false
@@ -1024,6 +1140,7 @@ internal class WidgetLayer(
     // ── Modo de edición ──
 
     // Posición del dedo mientras se arrastra un widget (desplazamiento automático)
+    private var autoX = 0f
     private var autoY = 0f
 
     private val autoScrollRun = object : Runnable {
@@ -1056,6 +1173,21 @@ internal class WidgetLayer(
                 dragDy += applied
                 downY = autoY - dragDy
 
+                // Con el dedo quieto en el borde, el widget también cruza
+                // posiciones: los demás se apartan sin esperar a otro toque
+                val item = dragItem
+
+                if (item != null) {
+                    val rebased = w.previewDragMove(item, dragDx, dragDy)
+
+                    if (rebased != null) {
+                        dragDx = rebased[0]
+                        dragDy = rebased[1]
+                        downX = autoX - dragDx
+                        downY = autoY - dragDy
+                    }
+                }
+
                 invalidate()
                 w.root.dragOverlay.invalidate()
             }
@@ -1075,6 +1207,10 @@ internal class WidgetLayer(
 
         if (!dragging && (abs(dx) > slop || abs(dy) > slop)) {
             dragging = true
+
+            // Se guarda cómo estaba la página para poder reordenar sin
+            // acumular cambios (y devolverla a su sitio si se cancela)
+            w.beginDragSession(item)
             w.root.promoteDraggedView(w.activeOf(item))
         }
 
@@ -1086,6 +1222,7 @@ internal class WidgetLayer(
 
             // Página de Widgets: cerca del borde de arriba o de abajo se
             // desplaza sola para poder soltar el widget más lejos
+            autoX = ev.x
             autoY = ev.y
 
             if (w.home.currentPage == TODAY_PAGE) {
@@ -1168,8 +1305,8 @@ internal class WidgetLayer(
             if (abs(shift) >= home.width) continue
 
             val isDragged = item === dragItem && dragging
-            val dx = if (isDragged) dragDx else 0f
-            val dy = if (isDragged) dragDy else 0f
+            val dx = if (isDragged) dragDx else item.glideX
+            val dy = if (isDragged) dragDy else item.glideY
 
             val left = dr.left + shift + dx
             val top = dr.top + dy
@@ -2299,6 +2436,197 @@ internal class HomeWidgets(
 
     // ── Mover y quitar ──
 
+    // ── Reordenar la página de Widgets mientras se arrastra ──
+    //
+    // Al empezar a arrastrar se guarda cómo estaba la página (dragSnap). Cada
+    // vez que el widget cruza a otra casilla la disposición se calcula de
+    // nuevo desde esa copia, no desde el estado actual: los widgets se apartan
+    // al cruzarlos y vuelven a su sitio si el dedo regresa, sin que los
+    // cambios se vayan acumulando. Nada se guarda hasta soltar.
+
+    private var dragSnap: Array<String?>? = null
+    private var dragSnapId = -1
+
+    private val glideTmp = RectF()
+    private var glideAnimator: ValueAnimator? = null
+
+    internal fun beginDragSession(item: WidgetItem) {
+        endDragSession()
+        refreshPlacements()
+
+        if (item.page != TODAY_PAGE) return
+
+        val cells = home.store.pages.getOrNull(TODAY_PAGE) ?: return
+
+        dragSnap = cells.copyOf()
+        dragSnapId = item.id
+    }
+
+    internal fun endDragSession() {
+        dragSnap = null
+        dragSnapId = -1
+    }
+
+    // Devuelve la página de Widgets a como estaba al empezar a arrastrar
+    private fun restoreSnapshotLayout() {
+        val snap = dragSnap ?: return
+        val live = home.store.pages.getOrNull(TODAY_PAGE) ?: return
+
+        if (snap.size != live.size || snap.contentEquals(live)) return
+
+        val before = glideBegin()
+
+        snap.copyInto(live)
+
+        refreshPlacements()
+        home.todayClamp()
+        glideApply(before, null)
+    }
+
+    // El gesto se canceló: no se queda nada de lo que se iba previendo
+    internal fun cancelDragSession() {
+        if (dragSnap == null) return
+
+        restoreSnapshotLayout()
+        endDragSession()
+
+        home.store.save()
+
+        layer.invalidate()
+        root.dragOverlay.invalidate()
+        home.invalidate()
+    }
+
+    // Antes de recolocar: dónde se ve ahora cada widget (en píxeles)
+    private fun glideBegin(): HashMap<Int, FloatArray> {
+        val m = HashMap<Int, FloatArray>()
+
+        for (o in items.values) {
+            if (o.stackLeader >= 0 || o.page != TODAY_PAGE) continue
+            if (!baseRect(o, glideTmp)) continue
+
+            m[o.id] = floatArrayOf(
+                glideTmp.left + o.glideX,
+                glideTmp.top + o.glideY
+            )
+        }
+
+        return m
+    }
+
+    // Después de recolocar: cada widget que cambió de sitio arranca donde se
+    // veía y se desliza hasta su casilla nueva. El que se arrastra no se
+    // desliza: sigue al dedo
+    private fun glideApply(before: HashMap<Int, FloatArray>, dragged: WidgetItem?) {
+        var any = false
+
+        for (o in items.values) {
+            if (o.stackLeader >= 0) continue
+
+            val old = before[o.id]
+
+            if (
+                o === dragged ||
+                old == null ||
+                o.page != TODAY_PAGE ||
+                !baseRect(o, glideTmp)
+            ) {
+                o.glideX = 0f
+                o.glideY = 0f
+                continue
+            }
+
+            val gx = old[0] - glideTmp.left
+            val gy = old[1] - glideTmp.top
+
+            if (abs(gx) < 1f && abs(gy) < 1f) {
+                o.glideX = 0f
+                o.glideY = 0f
+                continue
+            }
+
+            o.glideX = gx
+            o.glideY = gy
+            any = true
+        }
+
+        glideRun(any)
+    }
+
+    private fun glideRun(any: Boolean) {
+        val prev = glideAnimator
+
+        glideAnimator = null
+        prev?.cancel()
+
+        if (!any) return
+
+        val moving = items.values.filter { it.glideX != 0f || it.glideY != 0f }
+        val sx = FloatArray(moving.size) { moving[it].glideX }
+        val sy = FloatArray(moving.size) { moving[it].glideY }
+
+        val a = ValueAnimator.ofFloat(1f, 0f)
+
+        a.duration = GLIDE_MS
+        a.interpolator = DecelerateInterpolator(1.6f)
+
+        a.addUpdateListener { va ->
+            val f = va.animatedValue as Float
+
+            for (i in moving.indices) {
+                moving[i].glideX = sx[i] * f
+                moving[i].glideY = sy[i] * f
+            }
+
+            home.invalidate()
+            root.dragOverlay.invalidate()
+        }
+
+        a.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(an: Animator) {
+                // Si otra animación tomó el relevo, esta ya no manda
+                if (glideAnimator !== a) return
+
+                glideAnimator = null
+
+                for (o in moving) {
+                    o.glideX = 0f
+                    o.glideY = 0f
+                }
+
+                home.invalidate()
+                root.dragOverlay.invalidate()
+            }
+        })
+
+        glideAnimator = a
+        a.start()
+    }
+
+    // ¿El centro del widget arrastrado está sobre otro del mismo tamaño?
+    // Entonces no se reordena: soltarlo ahí lo apila (tryStack)
+    private fun overStackTarget(item: WidgetItem, cx: Float, cy: Float): Boolean {
+        if (item.stack.size > 1 || item.stackLeader >= 0) return false
+
+        for (o in items.values) {
+            if (o === item || o.stackLeader >= 0 || o.page != TODAY_PAGE) continue
+            if (o.cw != item.cw || o.ch != item.ch) continue
+            if (!baseRect(o, glideTmp)) continue
+
+            val insetX = glideTmp.width() * 0.22f
+            val insetY = glideTmp.height() * 0.22f
+
+            val l = glideTmp.left + o.glideX + insetX
+            val r = glideTmp.right + o.glideX - insetX
+            val t = glideTmp.top + o.glideY + insetY
+            val b = glideTmp.bottom + o.glideY - insetY
+
+            if (cx >= l && cx <= r && cy >= t && cy <= b) return true
+        }
+
+        return false
+    }
+
     // Reordena en tiempo real al cruzar a otra casilla. Devuelve el nuevo
     // desplazamiento del widget para mantenerlo exactamente bajo el dedo
     // después de que cambie su posición base en la cuadrícula.
@@ -2307,26 +2635,46 @@ internal class HomeWidgets(
         dx: Float,
         dy: Float
     ): FloatArray? {
-        if (home.currentPage != TODAY_PAGE || item.page != TODAY_PAGE) return null
+        // Fuera de la página de Widgets los demás vuelven a su sitio
+        if (home.currentPage != TODAY_PAGE) {
+            restoreSnapshotLayout()
+            return null
+        }
+
+        if (item.page != TODAY_PAGE) return null
+
+        if (dragSnapId != item.id) beginDragSession(item)
+
         if (!baseRect(item, tmp)) return null
 
         val oldLeft = tmp.left + dx
         val oldTop = tmp.top + dy
 
+        // Sobre otro widget del mismo tamaño se espera: soltar ahí apila
+        val cx = (tmp.left + tmp.right) / 2f + dx
+        val cy = (tmp.top + tmp.bottom) / 2f + dy
+
+        if (overStackTarget(item, cx, cy)) return null
+
         val padX = (home.cellW - home.iconSize) / 2f
         val padY = (home.cellH - home.iconSize - home.dp(18f)) / 2f
 
-        val col = ((tmp.left + dx - home.gridLeft - padX) / home.cellW)
+        val col = ((oldLeft - home.gridLeft - padX) / home.cellW)
             .roundToInt()
             .coerceIn(0, home.cols - item.cw)
 
-        val row = ((tmp.top + dy + home.pageScrollY(TODAY_PAGE) -
+        val row = ((oldTop + home.pageScrollY(TODAY_PAGE) -
             home.gridTop - padY) / home.cellH)
             .roundToInt()
             .coerceIn(0, home.rowsOf(TODAY_PAGE) - item.ch)
 
-        if (col == item.col && row == item.row) return null
-        if (!moveWidgetOnTodayPage(item, col, row)) return null
+        val live = home.store.pages.getOrNull(TODAY_PAGE) ?: return null
+
+        // Si no hay sitio para todos, o algo no cuadra, no se toca nada
+        val next = planTodayLayout(item, col, row) ?: return null
+
+        if (!todayLayoutSound(next, live, item)) return null
+        if (!commitTodayCells(item, live, next)) return null
         if (!baseRect(item, tmp2)) return null
 
         return floatArrayOf(oldLeft - tmp2.left, oldTop - tmp2.top)
@@ -2335,6 +2683,24 @@ internal class HomeWidgets(
     // Suelta un widget arrastrado: se coloca en la casilla más cercana
     // de su misma página si está libre; si no, vuelve a su sitio
     fun dropWidget(item: WidgetItem, dx: Float, dy: Float): Boolean {
+        val ok = dropWidgetCore(item, dx, dy)
+
+        endDragSession()
+
+        // Lo previsto durante el arrastre no se guarda hasta aquí
+        home.store.save()
+
+        layer.invalidate()
+        root.dragOverlay.invalidate()
+        home.invalidate()
+
+        return ok
+    }
+
+    private fun dropWidgetCore(item: WidgetItem, dx: Float, dy: Float): Boolean {
+        // Si el widget salió de la página de Widgets, esta vuelve a como estaba
+        if (home.currentPage != TODAY_PAGE) restoreSnapshotLayout()
+
         if (tryStack(item, dx, dy)) return true
 
         if (!baseRect(item, tmp)) return false
@@ -2367,9 +2733,8 @@ internal class HomeWidgets(
         row: Int,
         page: Int
     ): Boolean {
-        // La página de Widgets necesita un comportamiento de inserción:
-        // al soltar encima de otro widget, el que ya estaba allí se desplaza
-        // a la siguiente posición disponible en vez de bloquear la operación.
+        // La página de Widgets reordena por inserción: los demás widgets se
+        // apartan y conservan su orden (ver planTodayLayout).
         if (page == TODAY_PAGE) {
             return moveWidgetOnTodayPage(item, col, row)
         }
@@ -2423,152 +2788,215 @@ internal class HomeWidgets(
         return true
     }
 
-    // Reordena la página de Widgets como una cuadrícula de inserción:
-    // el widget arrastrado ocupa el destino y los widgets que estaban allí
-    // se recolocan hacia delante, conservando su orden siempre que sea posible.
+    // Disposición de la página de Widgets si item se coloca en (col, fila).
+    // Los demás widgets conservan su orden y se apartan: se vuelven a colocar
+    // uno tras otro, así que arrastrar en vertical recoloca todo solo. Las
+    // pilas viajan enteras con su líder (los miembros no ocupan casillas).
+    // Devuelve null si no cabe todo o si algo no cuadra; entonces no se toca
+    // ninguna posición.
+    private fun planTodayLayout(
+        item: WidgetItem,
+        col: Int,
+        row: Int
+    ): Array<String?>? {
+        val store = home.store
+        val cols = home.cols
+        val rows = home.rowsOf(TODAY_PAGE)
+        val live = store.pages.getOrNull(TODAY_PAGE) ?: return null
+
+        // Se parte de la copia del inicio del arrastre, si la hay
+        val snap = dragSnap
+        val useSnap = snap != null && dragSnapId == item.id &&
+            snap.size == live.size
+
+        val base: Array<String?> = if (useSnap && snap != null) snap else live
+
+        if (base.size < cols * rows) return null
+        if (col < 0 || row < 0) return null
+        if (col + item.cw > cols || row + item.ch > rows) return null
+
+        // Dónde está cada widget en la base: id -> [columna, fila, casillas]
+        val found = LinkedHashMap<Int, IntArray>()
+        val blocked = BooleanArray(base.size)
+
+        for (i in base.indices) {
+            val value = base[i] ?: continue
+            val id = store.widgetIdFromSlot(value)
+
+            if (id == null) {
+                // Lo que no es un widget no se mueve ni se pisa
+                blocked[i] = true
+                continue
+            }
+
+            val f = found[id]
+
+            if (f == null) {
+                found[id] = intArrayOf(i % cols, i / cols, 1)
+            } else {
+                f[2]++
+            }
+        }
+
+        val others = ArrayList<TodayEntry>()
+        var dragged: TodayEntry? = null
+
+        for ((id, f) in found) {
+            val o = items[id] ?: return null
+
+            if (o.stackLeader >= 0 || f[2] != o.cw * o.ch) return null
+
+            val entry = TodayEntry(id, o.cw, o.ch, f[0], f[1])
+
+            if (id == item.id) {
+                dragged = entry
+            } else {
+                others.add(entry)
+            }
+        }
+
+        others.sortWith(compareBy<TodayEntry> { it.row }.thenBy { it.col })
+
+        val targetIdx = row * cols + col
+        val origIdx = dragged?.let { it.row * cols + it.col } ?: -1
+        val insertAt = todayInsertIndex(others, cols, origIdx, targetIdx)
+
+        // Mismo orden que al empezar: todo queda exactamente como estaba
+        if (dragged != null) {
+            var origPos = 0
+
+            for (o in others) {
+                if (o.row * cols + o.col < origIdx) origPos++
+            }
+
+            if (insertAt == origPos) return base.copyOf()
+        }
+
+        val order = ArrayList<TodayEntry>(others)
+
+        order.add(
+            insertAt.coerceIn(0, order.size),
+            TodayEntry(item.id, item.cw, item.ch, col, row)
+        )
+
+        val placed = packTodayOrder(order, cols, rows, blocked) ?: return null
+
+        val next = arrayOfNulls<String>(base.size)
+
+        for (i in base.indices) {
+            val value = base[i]
+
+            if (value != null && store.widgetIdFromSlot(value) == null) {
+                next[i] = value
+            }
+        }
+
+        for (e in order) {
+            val p = placed[e.id] ?: return null
+            val slot = store.widgetSlot(e.id)
+
+            for (yy in p[1] until p[1] + e.ch) {
+                for (xx in p[0] until p[0] + e.cw) {
+                    next[yy * cols + xx] = slot
+                }
+            }
+        }
+
+        return next
+    }
+
+    // Comprobación final antes de escribir: ningún widget se pierde ni
+    // cambia de tamaño, ninguna pila se rompe y el arrastrado está entero
+    private fun todayLayoutSound(
+        next: Array<String?>,
+        live: Array<String?>,
+        item: WidgetItem
+    ): Boolean {
+        val store = home.store
+
+        if (next.size != live.size) return false
+
+        val now = HashMap<Int, Int>()
+
+        for (value in next) {
+            val id = store.widgetIdFromSlot(value) ?: continue
+
+            now[id] = (now[id] ?: 0) + 1
+        }
+
+        for (value in live) {
+            val id = store.widgetIdFromSlot(value) ?: continue
+
+            if (!now.containsKey(id)) return false
+        }
+
+        for ((id, n) in now) {
+            val o = items[id] ?: return false
+
+            if (o.stackLeader >= 0 || n != o.cw * o.ch) return false
+        }
+
+        return now[item.id] == item.cw * item.ch
+    }
+
+    // Aplica una disposición ya validada y desliza los widgets que se
+    // apartan. Devuelve true si algo cambió.
+    private fun commitTodayCells(
+        item: WidgetItem,
+        live: Array<String?>,
+        next: Array<String?>
+    ): Boolean {
+        val pages = home.store.pages
+        val slot = home.store.widgetSlot(item.id)
+        val fromOtherPage = item.page != TODAY_PAGE
+
+        if (!fromOtherPage && next.contentEquals(live)) return false
+
+        val before = glideBegin()
+
+        // Si venía de otra página, deja allí sus casillas
+        if (fromOtherPage) {
+            for (p in pages.indices) {
+                if (p == TODAY_PAGE) continue
+
+                val cells = pages[p]
+
+                for (i in cells.indices) {
+                    if (cells[i] == slot) cells[i] = null
+                }
+            }
+        }
+
+        next.copyInto(live)
+
+        refreshPlacements()
+        home.todayClamp()
+        glideApply(before, item)
+
+        return true
+    }
+
+    // Soltar en la página de Widgets: el widget se coloca en (col, fila) y
+    // los demás se apartan, conservando su orden
     private fun moveWidgetOnTodayPage(
         item: WidgetItem,
         col: Int,
         row: Int
     ): Boolean {
         val store = home.store
-        val pages = store.pages
-        val page = TODAY_PAGE
-        val target = pages.getOrNull(page) ?: return false
-        val cols = home.cols
-        val rows = home.rowsOf(page)
-
-        if (col < 0 || row < 0) return false
-        if (col + item.cw > cols || row + item.ch > rows) return false
+        val live = store.pages.getOrNull(TODAY_PAGE) ?: return false
 
         refreshPlacements()
 
-        data class Placement(
-            val item: WidgetItem,
-            val col: Int,
-            val row: Int
-        )
+        // Sin sitio para todos, se queda la última disposición válida
+        val next = planTodayLayout(item, col, row) ?: return false
 
-        val others = items.values
-            .filter { it !== item && it.stackLeader < 0 && it.page == page }
-            .map { Placement(it, it.col, it.row) }
-            .sortedWith(compareBy<Placement> { it.row }.thenBy { it.col })
+        if (!todayLayoutSound(next, live, item)) return false
 
-        // Trabajamos sobre una copia. Si no hay espacio suficiente, no se
-        // modifica el diseño original ni se pierde ninguna posición.
-        val next = target.copyOf()
-        val movableIds = HashSet<Int>()
-        movableIds.add(item.id)
-        others.forEach { movableIds.add(it.item.id) }
-
-        for (i in next.indices) {
-            val id = store.widgetIdFromSlot(next[i])
-            if (id != null && movableIds.contains(id)) next[i] = null
-        }
-
-        val displacedIcons = LinkedHashSet<String>()
-
-        // En la página Hoy normalmente solo hay widgets. Si hubiera alguna
-        // entrada no-widget en el destino, se conserva y se reubica al final.
-        for (r in row until row + item.ch) {
-            for (c in col until col + item.cw) {
-                val index = r * cols + c
-                val value = next[index] ?: continue
-
-                if (store.isWidgetSlot(value)) {
-                    // Un slot desconocido no debe sobrescribirse.
-                    return false
-                }
-
-                displacedIcons.add(value)
-                next[index] = null
-            }
-        }
-
-        val draggedSlot = store.widgetSlot(item.id)
-
-        fun canPlace(cells: Array<String?>, x: Int, y: Int, widget: WidgetItem): Boolean {
-            if (x < 0 || y < 0 || x + widget.cw > cols || y + widget.ch > rows) {
-                return false
-            }
-
-            for (yy in y until y + widget.ch) {
-                for (xx in x until x + widget.cw) {
-                    if (cells[yy * cols + xx] != null) return false
-                }
-            }
-
-            return true
-        }
-
-        fun put(cells: Array<String?>, x: Int, y: Int, widget: WidgetItem) {
-            val slot = store.widgetSlot(widget.id)
-
-            for (yy in y until y + widget.ch) {
-                for (xx in x until x + widget.cw) {
-                    cells[yy * cols + xx] = slot
-                }
-            }
-        }
-
-        if (!canPlace(next, col, row, item)) return false
-        put(next, col, row, item)
-
-        fun findNearest(widget: WidgetItem, preferredCol: Int, preferredRow: Int): IntArray? {
-            val candidates = ArrayList<IntArray>()
-
-            for (y in 0 until rows) {
-                for (x in 0..(cols - widget.cw)) {
-                    candidates.add(intArrayOf(x, y))
-                }
-            }
-
-            val total = rows * cols
-            val origin = (preferredRow * cols + preferredCol).coerceIn(0, total - 1)
-
-            candidates.sortBy { point ->
-                val index = point[1] * cols + point[0]
-                (index - origin + total) % total
-            }
-
-            for (point in candidates) {
-                if (canPlace(next, point[0], point[1], widget)) return point
-            }
-
-            return null
-        }
-
-        for (placement in others) {
-            val widget = placement.item
-
-            val destination = if (
-                canPlace(next, placement.col, placement.row, widget)
-            ) {
-                intArrayOf(placement.col, placement.row)
-            } else {
-                findNearest(widget, placement.col, placement.row)
-            } ?: return false
-
-            put(next, destination[0], destination[1], widget)
-        }
-
-        // La operación ya está validada: ahora sí se actualizan las casillas.
-        for (cells in pages) {
-            for (i in cells.indices) {
-                if (cells[i] == draggedSlot) cells[i] = null
-            }
-        }
-
-        pages[page] = next
-
-        // Mantiene el comportamiento previo para cualquier entrada ajena a
-        // widgets que pudiera ocupar accidentalmente el área de destino.
-        for (icon in displacedIcons) relocateIcon(icon, page)
+        commitTodayCells(item, live, next)
 
         home.currentPage = store.trimEmptyPages(home.currentPage)
         store.save()
-        refreshPlacements()
-        home.todayClamp()
 
         layer.invalidate()
         root.dragOverlay.invalidate()
@@ -3776,6 +4204,10 @@ internal class HomeWidgets(
                 // Mantener escala 1:1 para que el widget, su etiqueta y el
                 // botón de eliminar conserven exactamente la misma geometría.
                 scale = 1f
+            } else {
+                // Widget que se aparta: se desliza hasta su casilla nueva
+                tx += lead.glideX
+                ty += lead.glideY
             }
 
             if (v.translationX != tx) {
