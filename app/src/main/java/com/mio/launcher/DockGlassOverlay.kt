@@ -28,7 +28,6 @@ private const val WALL_ZOOM = 1.0f
 internal fun HomeView.drawLiquidDock(c: Canvas, shift: Float): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
     if (!c.isHardwareAccelerated) return false
-
     val rs = LiquidGlass.shader ?: return false
     val pages = LiquidGlass.pagesNode ?: return false
     val rect = dockRect
@@ -40,7 +39,6 @@ internal fun HomeView.drawLiquidDock(c: Canvas, shift: Float): Boolean {
         val ti = floor(rect.top - m).toInt()
         val ri = ceil(rect.right + m).toInt()
         val bi = ceil(rect.bottom + m).toInt()
-
         val node = LiquidGlass.glassNode
             ?: RenderNode("glassDock").also { LiquidGlass.glassNode = it }
 
@@ -49,23 +47,17 @@ internal fun HomeView.drawLiquidDock(c: Canvas, shift: Float): Boolean {
         rc.translate(-(li + shift), -ti.toFloat())
 
         val layer = HomeWidgetsRegistry.get(this)?.layer
-        if (
-            layer != null &&
-            layer.visibility == View.VISIBLE &&
-            layer.width > 0 &&
-            layer.alpha > 0.01f
+        if (layer != null && layer.visibility == View.VISIBLE &&
+            layer.width > 0 && layer.alpha > 0.01f
         ) {
             rc.save()
             rc.translate(
                 (layer.left - left).toFloat(),
                 (layer.top - top).toFloat()
             )
-
             if (layer.alpha < 0.999f) {
                 rc.saveLayerAlpha(
-                    0f, 0f,
-                    layer.width.toFloat(),
-                    layer.height.toFloat(),
+                    0f, 0f, layer.width.toFloat(), layer.height.toFloat(),
                     (layer.alpha * 255f).toInt()
                 )
                 layer.draw(rc)
@@ -79,15 +71,12 @@ internal fun HomeView.drawLiquidDock(c: Canvas, shift: Float): Boolean {
         rc.drawRenderNode(pages)
         node.endRecording()
         getLocationOnScreen(LiquidGlass.loc)
-
         rs.setFloatUniform("size", rect.width(), rect.height())
         rs.setFloatUniform("inset", rect.left - li, rect.top - ti)
         rs.setFloatUniform(
-            "origin",
-            li + shift + LiquidGlass.loc[0],
+            "origin", li + shift + LiquidGlass.loc[0],
             ti + LiquidGlass.loc[1].toFloat()
         )
-
         node.setRenderEffect(
             RenderEffect.createRuntimeShaderEffect(rs, "content")
         )
@@ -96,7 +85,6 @@ internal fun HomeView.drawLiquidDock(c: Canvas, shift: Float): Boolean {
         val clip = LiquidGlass.clip
         clip.reset()
         clip.addRoundRect(rect, rad, rad, Path.Direction.CW)
-
         c.save()
         c.clipPath(clip)
         c.drawRenderNode(node)
@@ -115,14 +103,20 @@ internal fun HomeView.drawGlassSurface(
     radius: Float
 ): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
-    if (!c.isHardwareAccelerated) return false
-    if (!LiquidGlass.ready()) return false
-
+    if (!c.isHardwareAccelerated || !LiquidGlass.ready()) return false
     val pages = LiquidGlass.pagesNode ?: return false
     val bg = LiquidGlass.bgShader ?: return false
     if (rect.isEmpty || rect.width() < 2f || rect.height() < 2f) return false
 
     return try {
+        val config = LiquidGlass.config
+        val cacheLimit = config.maxCachedSurfaces.coerceAtLeast(1)
+        if (!LiquidGlass.surfaces.containsKey(rect) &&
+            LiquidGlass.surfaces.size >= cacheLimit
+        ) {
+            LiquidGlass.surfaces.clear()
+        }
+
         val surf = LiquidGlass.surfaces.getOrPut(rect) {
             val rs = RuntimeShader(GLASS_AGSL)
             rs.setInputShader("bg", bg)
@@ -130,28 +124,23 @@ internal fun HomeView.drawGlassSurface(
             rs.setFloatUniform("scale", LiquidGlass.bgScale)
             rs.setFloatUniform(
                 "blurR",
-                dp(LiquidGlass.config.surfaceBlurRadiusDp)
+                dp(config.surfaceBlurRadiusDp * config.blurRadiusScale)
             )
-            rs.setFloatUniform(
-                "hairW",
-                dp(LiquidGlass.config.edgeWidthDp)
-            )
+            rs.setFloatUniform("hairW", dp(config.edgeWidthDp))
             LiquidGlass.applyOpticalConfig(rs)
             GlassSurface(RenderNode("glassSurface"), rs)
         }
 
         val rs = surf.shader
         val node = surf.node
-        val config = LiquidGlass.config
         val r = min(radius, min(rect.width(), rect.height()) / 2f)
             .coerceAtLeast(1f)
         val bevel = (r * config.surfaceBevelScale).coerceIn(
-            dp(config.surfaceBevelMinDp),
-            dp(config.surfaceBevelMaxDp)
+            dp(config.surfaceBevelMinDp), dp(config.surfaceBevelMaxDp)
         )
-        val strength = (r * config.surfaceRefractionScale).coerceIn(
-            dp(config.surfaceRefractionMinDp),
-            dp(config.surfaceRefractionMaxDp)
+        val strength = (r * config.surfaceRefractionScale *
+            config.refractionScale).coerceIn(
+            dp(config.surfaceRefractionMinDp), dp(config.surfaceRefractionMaxDp)
         )
 
         val m = dp(24f)
@@ -159,29 +148,22 @@ internal fun HomeView.drawGlassSurface(
         val ti = floor(rect.top - m).toInt()
         val ri = ceil(rect.right + m).toInt()
         val bi = ceil(rect.bottom + m).toInt()
-
         node.setPosition(li, ti, ri, bi)
         val rc = node.beginRecording()
         rc.translate(-li.toFloat(), -ti.toFloat())
 
         val layer = HomeWidgetsRegistry.get(this)?.layer
-        if (
-            layer != null &&
-            layer.visibility == View.VISIBLE &&
-            layer.width > 0 &&
-            layer.alpha > 0.01f
+        if (layer != null && layer.visibility == View.VISIBLE &&
+            layer.width > 0 && layer.alpha > 0.01f
         ) {
             rc.save()
             rc.translate(
                 (layer.left - left).toFloat(),
                 (layer.top - top).toFloat()
             )
-
             if (layer.alpha < 0.999f) {
                 rc.saveLayerAlpha(
-                    0f, 0f,
-                    layer.width.toFloat(),
-                    layer.height.toFloat(),
+                    0f, 0f, layer.width.toFloat(), layer.height.toFloat(),
                     (layer.alpha * 255f).toInt()
                 )
                 layer.draw(rc)
@@ -195,18 +177,15 @@ internal fun HomeView.drawGlassSurface(
         rc.drawRenderNode(pages)
         node.endRecording()
         getLocationOnScreen(LiquidGlass.loc)
-
         rs.setFloatUniform("size", rect.width(), rect.height())
         rs.setFloatUniform("inset", rect.left - li, rect.top - ti)
         rs.setFloatUniform(
-            "origin",
-            li + LiquidGlass.loc[0].toFloat(),
+            "origin", li + LiquidGlass.loc[0].toFloat(),
             ti + LiquidGlass.loc[1].toFloat()
         )
         rs.setFloatUniform("radius", r)
         rs.setFloatUniform("bevel", bevel)
         rs.setFloatUniform("strength", strength)
-
         node.setRenderEffect(
             RenderEffect.createRuntimeShaderEffect(rs, "content")
         )
@@ -214,7 +193,6 @@ internal fun HomeView.drawGlassSurface(
         val clip = LiquidGlass.clip
         clip.reset()
         clip.addRoundRect(rect, r, r, Path.Direction.CW)
-
         c.save()
         c.clipPath(clip)
         c.drawRenderNode(node)
@@ -250,7 +228,6 @@ internal class DockGlassOverlay(
     fun detach() {
         if (!attached) return
         attached = false
-
         if (home.viewTreeObserver.isAlive) {
             home.viewTreeObserver.removeOnPreDrawListener(preDrawListener)
         }
@@ -259,7 +236,6 @@ internal class DockGlassOverlay(
 
     private fun syncWallpaper() {
         if (!attached || activity.isFinishing) return
-
         if (!offsetsSet) {
             val token = home.windowToken
             if (token != null) {
@@ -275,30 +251,23 @@ internal class DockGlassOverlay(
         val now = System.currentTimeMillis()
         if (now - lastCheck < 2000L) return
         lastCheck = now
-
         try {
             val id = WallpaperManager.getInstance(activity)
                 .getWallpaperId(WallpaperManager.FLAG_SYSTEM)
-            if (id != lastWallpaperId && lastWallpaperId != -2) {
-                loadWallpaper()
-            }
+            if (id != lastWallpaperId && lastWallpaperId != -2) loadWallpaper()
         } catch (_: Throwable) {
         }
     }
 
     private fun loadWallpaper() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-
         try {
             val wm = WallpaperManager.getInstance(activity)
             lastWallpaperId = wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM)
             val d = wm.drawable
-
             if (d == null) {
                 Toast.makeText(
-                    activity,
-                    "Cristal: fondo no disponible",
-                    Toast.LENGTH_LONG
+                    activity, "Cristal: fondo no disponible", Toast.LENGTH_LONG
                 ).show()
                 return
             }
@@ -319,18 +288,15 @@ internal class DockGlassOverlay(
             val sw = screen.width().toFloat()
             val sh = screen.height().toFloat()
             val scale = maxOf(
-                sw / bmp.width.toFloat(),
-                sh / bmp.height.toFloat()
+                sw / bmp.width.toFloat(), sh / bmp.height.toFloat()
             ) * WALL_ZOOM
-
             val wallX = (bmp.width * scale - sw) * WALL_X_OFFSET
             val wallY = (bmp.height * scale - sh) * 0.5f
 
             LiquidGlass.install(home, bmp, scale, wallX, wallY)
             home.invalidate()
         } catch (e: Throwable) {
-            if (
-                e is SecurityException &&
+            if (e is SecurityException &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                 !Environment.isExternalStorageManager()
             ) {

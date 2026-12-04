@@ -1,10 +1,12 @@
 package com.mio.launcher
 
+internal enum class GlassQualityProfile {
+    LOW, BALANCED, HIGH
+}
+
 /**
- * Central configuration for the Liquid Glass renderer.
- *
- * Defaults intentionally match the values used by the previous renderer,
- * so introducing this configuration does not redesign the current UI.
+ * Central renderer settings. Profiles reduce shader sampling cost on
+ * devices with smaller app heaps while retaining the same surface geometry.
  */
 internal data class LiquidGlassConfig(
     val cornerRadiusDp: Float = 38f,
@@ -13,22 +15,54 @@ internal data class LiquidGlassConfig(
     val dockBlurRadiusDp: Float = 4f,
     val surfaceBlurRadiusDp: Float = 3f,
     val edgeWidthDp: Float = 1.4f,
-
     val saturation: Float = 1.2f,
     val whiteTint: Float = 0.07f,
     val brightBackgroundDarkening: Float = 0.14f,
     val specularStrength: Float = 0.30f,
     val edgeBaseHighlight: Float = 0.08f,
     val edgeDirectionalHighlight: Float = 0.45f,
-
     val surfaceBevelScale: Float = 0.68f,
     val surfaceBevelMinDp: Float = 5f,
     val surfaceBevelMaxDp: Float = 26f,
     val surfaceRefractionScale: Float = 0.37f,
     val surfaceRefractionMinDp: Float = 3f,
-    val surfaceRefractionMaxDp: Float = 14f
+    val surfaceRefractionMaxDp: Float = 14f,
+    val blurSamples: Float = 16f,
+    val blurRadiusScale: Float = 0.90f,
+    val refractionScale: Float = 0.90f,
+    val maxCachedSurfaces: Int = 24
 ) {
     companion object {
         val DEFAULT = LiquidGlassConfig()
+
+        fun forProfile(profile: GlassQualityProfile): LiquidGlassConfig =
+            when (profile) {
+                GlassQualityProfile.LOW -> DEFAULT.copy(
+                    blurSamples = 8f,
+                    blurRadiusScale = 0.72f,
+                    refractionScale = 0.82f,
+                    maxCachedSurfaces = 12
+                )
+                GlassQualityProfile.BALANCED -> DEFAULT.copy(
+                    blurSamples = 16f,
+                    blurRadiusScale = 0.90f,
+                    refractionScale = 0.90f,
+                    maxCachedSurfaces = 24
+                )
+                GlassQualityProfile.HIGH -> DEFAULT.copy(
+                    blurSamples = 24f,
+                    blurRadiusScale = 1f,
+                    refractionScale = 1f,
+                    maxCachedSurfaces = 40
+                )
+            }
+
+        // App heap class is a conservative capability signal, not total RAM.
+        fun detectProfile(memoryClassMb: Int): GlassQualityProfile =
+            when {
+                memoryClassMb < 224 -> GlassQualityProfile.LOW
+                memoryClassMb <= 320 -> GlassQualityProfile.BALANCED
+                else -> GlassQualityProfile.HIGH
+            }
     }
 }

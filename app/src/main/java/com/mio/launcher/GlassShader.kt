@@ -13,13 +13,13 @@ uniform float bevel;
 uniform float strength;
 uniform float blurR;
 uniform float hairW;
-
 uniform float saturation;
 uniform float whiteTint;
 uniform float brightDarkening;
 uniform float specularStrength;
 uniform float edgeBase;
 uniform float edgeDirectional;
+uniform float blurSamples;
 
 float4 sampleScene(float2 p) {
     float4 c = float4(content.eval(p));
@@ -30,12 +30,18 @@ float4 sampleScene(float2 p) {
 float4 blurDisc(float2 p) {
     float4 sum = sampleScene(p);
     float total = 1.0;
+    float samples = clamp(blurSamples, 1.0, 24.0);
+    // Statically bounded loop for AGSL; lower profiles skip unused samples.
     for (int i = 0; i < 24; i++) {
         float fi = float(i) + 1.0;
-        float rad = sqrt(fi / 25.0) * blurR;
-        float ang = fi * 2.39996323;
-        sum += sampleScene(p + float2(cos(ang), sin(ang)) * rad);
-        total += 1.0;
+        if (fi <= samples) {
+            float rad = sqrt(fi / (samples + 1.0)) * blurR;
+            float ang = fi * 2.39996323;
+            sum += sampleScene(
+                p + float2(cos(ang), sin(ang)) * rad
+            );
+            total += 1.0;
+        }
     }
     return sum / total;
 }
@@ -60,14 +66,12 @@ half4 main(float2 p) {
 
     float t = clamp(1.0 - depth / bevel, 0.0, 1.0);
     float k = t * t * (3.0 - 2.0 * t);
-
     float2 shifted = p + n * k * strength;
     float4 col = blurDisc(shifted);
 
     float lum = dot(col.rgb, float3(0.299, 0.587, 0.114));
     col.rgb = mix(float3(lum), col.rgb, saturation);
     col.rgb = mix(col.rgb, float3(1.0), whiteTint);
-
     col.rgb *= 1.0 - brightDarkening * smoothstep(0.55, 1.0, lum);
 
     float2 L = normalize(float2(-0.6, -0.8));
