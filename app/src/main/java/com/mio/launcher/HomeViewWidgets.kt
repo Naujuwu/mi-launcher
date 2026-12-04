@@ -317,9 +317,6 @@ internal class HomeRoot(
 
     private var target: View? = null
 
-    // Fondo de pantalla dibujado por el propio inicio (HomeViewWallpaper.kt)
-    internal val wallpaper = WallpaperBackdropView(ctx)
-
     internal val dragOverlay = object : FrameLayout(ctx) {
         init {
             clipChildren = false
@@ -328,11 +325,8 @@ internal class HomeRoot(
         }
 
         override fun dispatchDraw(canvas: Canvas) {
-            // Los botones de los demás widgets van DEBAJO del widget que se
-            // arrastra; los del propio widget sostenido van encima de él.
-            w.layer.drawOverlayDecorations(canvas, false)
             super.dispatchDraw(canvas)
-            w.layer.drawOverlayDecorations(canvas, true)
+            w.layer.drawOverlayDecorations(canvas)
             w.layer.drawWidgetMenu(canvas)
         }
     }
@@ -366,17 +360,6 @@ internal class HomeRoot(
     }
 
     init {
-        // Lo más al fondo: el wallpaper que refracta el cristal
-        addView(
-            wallpaper,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-
-        LiquidGlass.wallpaperView = wallpaper
-
         // Orden normal: widgets detrás del inicio.
         addView(
             w.layer,
@@ -648,35 +631,8 @@ internal class WidgetLayer(
             plateFill.alpha = (plateFill.alpha * plateA).toInt()
             plateRim.alpha = (rimA * plateA).toInt()
 
-            // Cristal líquido (esta capa va detrás del inicio: solo ve el fondo);
-            // el fundido de la placa se aplica a todo el cristal
-            var plateGlass = false
-
-            if (LiquidGlass.ready()) {
-                val pad = home.dp(10f)
-
-                val plateLayer = c.saveLayerAlpha(
-                    left - pad,
-                    top - pad,
-                    left + width + pad,
-                    top + height + pad,
-                    (255 * plateA).toInt().coerceIn(0, 255)
-                )
-
-                plateGlass = home.drawGlass(
-                    c, left, top, left + width, top + height,
-                    home.iconSize * WIDGET_RADIUS + inf,
-                    home.glassKey(GLASS_KEY_STACK_PLATE),
-                    GLASS_WALLPAPER, 0, path
-                )
-
-                c.restoreToCount(plateLayer)
-            }
-
-            if (!plateGlass) {
-                c.drawPath(path, plateFill)
-                c.drawPath(path, plateRim)
-            }
+            c.drawPath(path, plateFill)
+            c.drawPath(path, plateRim)
 
             plateFill.color = fillColor
             plateRim.alpha = rimA
@@ -1098,6 +1054,7 @@ internal class WidgetLayer(
             // La página se mueve y el widget sigue pegado al dedo
             if (applied != 0f) {
                 dragDy += applied
+                downY = autoY - dragDy
 
                 invalidate()
                 w.root.dragOverlay.invalidate()
@@ -1136,6 +1093,16 @@ internal class WidgetLayer(
                 postOnAnimation(autoScrollRun)
             }
 
+            // En la página Hoy, los widgets se apartan en cuanto el widget
+            // arrastrado cruza a otra posición, no solamente al soltarlo.
+            val rebased = w.previewDragMove(item, dragDx, dragDy)
+            if (rebased != null) {
+                dragDx = rebased[0]
+                dragDy = rebased[1]
+                downX = ev.x - dragDx
+                downY = ev.y - dragDy
+            }
+
             // El widget real se mueve como hijo de dragOverlay; la etiqueta
             // y el botón "−" se dibujan en dispatchDraw de esa misma capa.
             // Hay que invalidar ambas capas en cada fotograma.
@@ -1160,7 +1127,7 @@ internal class WidgetLayer(
     // Las etiquetas y los botones de widgets se dibujan siempre en la capa
     // superior de HomeRoot, nunca detrás de HomeView. Así permanecen visibles
     // y sincronizados durante los cambios de página y el arrastre.
-    internal fun drawOverlayDecorations(c: Canvas, onlyDragged: Boolean) {
+    internal fun drawOverlayDecorations(c: Canvas) {
         val home = w.home
 
         // No dibujar etiquetas ni botones por encima de hojas y diálogos.
@@ -1201,9 +1168,6 @@ internal class WidgetLayer(
             if (abs(shift) >= home.width) continue
 
             val isDragged = item === dragItem && dragging
-
-            if (isDragged != onlyDragged) continue
-
             val dx = if (isDragged) dragDx else 0f
             val dy = if (isDragged) dragDy else 0f
 
@@ -1212,14 +1176,7 @@ internal class WidgetLayer(
             val right = dr.right + shift + dx
             val bottom = dr.bottom + dy
 
-            // Sin etiqueta en el widget destacado ni en la página de Widgets
-            val labelText = if (
-                w.menuLeader === item || item.page == TODAY_PAGE
-            ) {
-                ""
-            } else {
-                w.activeOf(item).label
-            }
+            val labelText = if (w.menuLeader === item) "" else w.activeOf(item).label
 
             val shown = if (labelText.isNotEmpty()) {
                 home.fit(labelText, (right - left) - home.dp(6f))
@@ -1441,15 +1398,7 @@ internal class WidgetLayer(
             Shader.TileMode.CLAMP
         )
 
-        // Cristal líquido; solo desenfoque y tinte (el borde ya lo dibuja la
-        // cápsula)
-        val handleGlass = w.home.drawGlass(
-            c, l, t, r, b, hh,
-            w.home.glassKey(GLASS_KEY_WIDGET_HANDLE),
-            GLASS_FULL, 0, handleShape, false
-        )
-
-        if (!handleGlass) c.drawPath(handleShape, handleFill)
+        c.drawPath(handleShape, handleFill)
 
         // Sombreado suave hacia el borde exterior (abajo a la derecha)
         handleShine.shader = LinearGradient(
@@ -1609,35 +1558,11 @@ internal class WidgetLayer(
         val t = w.menuT
         val sc = 0.9f + 0.1f * t
 
-        // Cristal líquido: se coloca antes de escalar, con el panel ya escalado
-        // respecto al pivote (el canvas escalado lo descolocaría)
-        val px = w.mPivotX
-        val py = w.mPivotY
-
-        val menuGlass = home.drawGlass(
-            c,
-            px + (p.left - px) * sc,
-            py + (p.top - py) * sc,
-            px + (p.right - px) * sc,
-            py + (p.bottom - py) * sc,
-            rad * sc,
-            GLASS_KEY_WIDGET_MENU
-        )
-
         c.save()
         c.scale(sc, sc, w.mPivotX, w.mPivotY)
 
-        if (menuGlass) {
-            // Velo claro encima del cristal para leer el texto oscuro
-            val oldAlpha = w.mGlass.alpha
-
-            w.mGlass.alpha = 170
-            c.drawRoundRect(p, rad, rad, w.mGlass)
-            w.mGlass.alpha = oldAlpha
-        } else {
-            c.drawRoundRect(p, rad, rad, w.mGlass)
-            c.drawRoundRect(p, rad, rad, home.menu.panelBorder)
-        }
+        c.drawRoundRect(p, rad, rad, w.mGlass)
+        c.drawRoundRect(p, rad, rad, home.menu.panelBorder)
 
         // Fila de tamaños
         val sizes = arrayOf(intArrayOf(2, 2), intArrayOf(4, 2), intArrayOf(4, 4))
@@ -1747,30 +1672,6 @@ internal class WidgetLayer(
         )
         val startY = (top + bottom) / 2f - (n - 1) * step / 2f
 
-        // Cápsula de cristal detrás de los puntos (con el mismo fundido)
-        val capW = home.dp(14f)
-        val capPad = home.dp(7f)
-
-        val capLayer = c.saveLayerAlpha(
-            cx - capW - home.dp(10f),
-            startY - capPad - home.dp(10f),
-            cx + capW + home.dp(10f),
-            startY + (n - 1) * step + capPad + home.dp(10f),
-            (255 * alpha).toInt().coerceIn(0, 255)
-        )
-
-        home.drawGlass(
-            c,
-            cx - capW / 2f,
-            startY - capPad,
-            cx + capW / 2f,
-            startY + (n - 1) * step + capPad,
-            capW / 2f,
-            home.glassKey(GLASS_KEY_STACK_DOTS)
-        )
-
-        c.restoreToCount(capLayer)
-
         for (i in 0 until n) {
             dotPaint.color = fade(
                 if (i == cur) 0xF2FFFFFF.toInt() else 0x80FFFFFF.toInt(),
@@ -1789,50 +1690,40 @@ internal class WidgetLayer(
         val cx = left + size * BADGE_OFF
         val cy = top + size * BADGE_OFF
 
-        // Cristal líquido; si no hay, el cristal plano de siempre
-        val badgeGlass = home.drawGlass(
-            c, cx - r, cy - r, cx + r, cy + r, r,
-            home.glassKey(GLASS_KEY_WIDGET_BADGE)
+        // Cristal translúcido, como el "−" de las apps
+        badgeFill.shader = LinearGradient(
+            cx - r,
+            cy - r,
+            cx + r,
+            cy + r,
+            intArrayOf(
+                0x99DDF5FF.toInt(),
+                0x779BBED6.toInt(),
+                0x6684A9C8.toInt()
+            ),
+            null,
+            Shader.TileMode.CLAMP
         )
 
-        if (!badgeGlass) {
-            // Cristal translúcido, como el "−" de las apps
-            badgeFill.shader = LinearGradient(
-                cx - r,
-                cy - r,
-                cx + r,
-                cy + r,
-                intArrayOf(
-                    0x99DDF5FF.toInt(),
-                    0x779BBED6.toInt(),
-                    0x6684A9C8.toInt()
-                ),
-                null,
-                Shader.TileMode.CLAMP
-            )
+        badgeRim.shader = LinearGradient(
+            cx,
+            cy - r,
+            cx,
+            cy + r,
+            intArrayOf(
+                0xF2FFFFFF.toInt(),
+                0xD9E9FFFF.toInt(),
+                0xCCFFFFFF.toInt()
+            ),
+            null,
+            Shader.TileMode.CLAMP
+        )
 
-            badgeRim.shader = LinearGradient(
-                cx,
-                cy - r,
-                cx,
-                cy + r,
-                intArrayOf(
-                    0xF2FFFFFF.toInt(),
-                    0xD9E9FFFF.toInt(),
-                    0xCCFFFFFF.toInt()
-                ),
-                null,
-                Shader.TileMode.CLAMP
-            )
-
-            badgeRim.strokeWidth = home.dp(1.7f)
-            badgeMinus.strokeWidth = home.dp(2.3f)
-
-            c.drawCircle(cx, cy, r, badgeFill)
-            c.drawCircle(cx, cy, r, badgeRim)
-        }
-
+        badgeRim.strokeWidth = home.dp(1.7f)
         badgeMinus.strokeWidth = home.dp(2.3f)
+
+        c.drawCircle(cx, cy, r, badgeFill)
+        c.drawCircle(cx, cy, r, badgeRim)
 
         val half = r * 0.46f
 
@@ -2408,6 +2299,39 @@ internal class HomeWidgets(
 
     // ── Mover y quitar ──
 
+    // Reordena en tiempo real al cruzar a otra casilla. Devuelve el nuevo
+    // desplazamiento del widget para mantenerlo exactamente bajo el dedo
+    // después de que cambie su posición base en la cuadrícula.
+    internal fun previewDragMove(
+        item: WidgetItem,
+        dx: Float,
+        dy: Float
+    ): FloatArray? {
+        if (home.currentPage != TODAY_PAGE || item.page != TODAY_PAGE) return null
+        if (!baseRect(item, tmp)) return null
+
+        val oldLeft = tmp.left + dx
+        val oldTop = tmp.top + dy
+
+        val padX = (home.cellW - home.iconSize) / 2f
+        val padY = (home.cellH - home.iconSize - home.dp(18f)) / 2f
+
+        val col = ((tmp.left + dx - home.gridLeft - padX) / home.cellW)
+            .roundToInt()
+            .coerceIn(0, home.cols - item.cw)
+
+        val row = ((tmp.top + dy + home.pageScrollY(TODAY_PAGE) -
+            home.gridTop - padY) / home.cellH)
+            .roundToInt()
+            .coerceIn(0, home.rowsOf(TODAY_PAGE) - item.ch)
+
+        if (col == item.col && row == item.row) return null
+        if (!moveWidgetOnTodayPage(item, col, row)) return null
+        if (!baseRect(item, tmp2)) return null
+
+        return floatArrayOf(oldLeft - tmp2.left, oldTop - tmp2.top)
+    }
+
     // Suelta un widget arrastrado: se coloca en la casilla más cercana
     // de su misma página si está libre; si no, vuelve a su sitio
     fun dropWidget(item: WidgetItem, dx: Float, dy: Float): Boolean {
@@ -2443,6 +2367,13 @@ internal class HomeWidgets(
         row: Int,
         page: Int
     ): Boolean {
+        // La página de Widgets necesita un comportamiento de inserción:
+        // al soltar encima de otro widget, el que ya estaba allí se desplaza
+        // a la siguiente posición disponible en vez de bloquear la operación.
+        if (page == TODAY_PAGE) {
+            return moveWidgetOnTodayPage(item, col, row)
+        }
+
         val store = home.store
         val pages = store.pages
         val target = pages.getOrNull(page) ?: return false
@@ -2487,6 +2418,160 @@ internal class HomeWidgets(
         store.save()
 
         layer.invalidate()
+        home.invalidate()
+
+        return true
+    }
+
+    // Reordena la página de Widgets como una cuadrícula de inserción:
+    // el widget arrastrado ocupa el destino y los widgets que estaban allí
+    // se recolocan hacia delante, conservando su orden siempre que sea posible.
+    private fun moveWidgetOnTodayPage(
+        item: WidgetItem,
+        col: Int,
+        row: Int
+    ): Boolean {
+        val store = home.store
+        val pages = store.pages
+        val page = TODAY_PAGE
+        val target = pages.getOrNull(page) ?: return false
+        val cols = home.cols
+        val rows = home.rowsOf(page)
+
+        if (col < 0 || row < 0) return false
+        if (col + item.cw > cols || row + item.ch > rows) return false
+
+        refreshPlacements()
+
+        data class Placement(
+            val item: WidgetItem,
+            val col: Int,
+            val row: Int
+        )
+
+        val others = items.values
+            .filter { it !== item && it.stackLeader < 0 && it.page == page }
+            .map { Placement(it, it.col, it.row) }
+            .sortedWith(compareBy<Placement> { it.row }.thenBy { it.col })
+
+        // Trabajamos sobre una copia. Si no hay espacio suficiente, no se
+        // modifica el diseño original ni se pierde ninguna posición.
+        val next = target.copyOf()
+        val movableIds = HashSet<Int>()
+        movableIds.add(item.id)
+        others.forEach { movableIds.add(it.item.id) }
+
+        for (i in next.indices) {
+            val id = store.widgetIdFromSlot(next[i])
+            if (id != null && movableIds.contains(id)) next[i] = null
+        }
+
+        val displacedIcons = LinkedHashSet<String>()
+
+        // En la página Hoy normalmente solo hay widgets. Si hubiera alguna
+        // entrada no-widget en el destino, se conserva y se reubica al final.
+        for (r in row until row + item.ch) {
+            for (c in col until col + item.cw) {
+                val index = r * cols + c
+                val value = next[index] ?: continue
+
+                if (store.isWidgetSlot(value)) {
+                    // Un slot desconocido no debe sobrescribirse.
+                    return false
+                }
+
+                displacedIcons.add(value)
+                next[index] = null
+            }
+        }
+
+        val draggedSlot = store.widgetSlot(item.id)
+
+        fun canPlace(cells: Array<String?>, x: Int, y: Int, widget: WidgetItem): Boolean {
+            if (x < 0 || y < 0 || x + widget.cw > cols || y + widget.ch > rows) {
+                return false
+            }
+
+            for (yy in y until y + widget.ch) {
+                for (xx in x until x + widget.cw) {
+                    if (cells[yy * cols + xx] != null) return false
+                }
+            }
+
+            return true
+        }
+
+        fun put(cells: Array<String?>, x: Int, y: Int, widget: WidgetItem) {
+            val slot = store.widgetSlot(widget.id)
+
+            for (yy in y until y + widget.ch) {
+                for (xx in x until x + widget.cw) {
+                    cells[yy * cols + xx] = slot
+                }
+            }
+        }
+
+        if (!canPlace(next, col, row, item)) return false
+        put(next, col, row, item)
+
+        fun findNearest(widget: WidgetItem, preferredCol: Int, preferredRow: Int): IntArray? {
+            val candidates = ArrayList<IntArray>()
+
+            for (y in 0 until rows) {
+                for (x in 0..(cols - widget.cw)) {
+                    candidates.add(intArrayOf(x, y))
+                }
+            }
+
+            val total = rows * cols
+            val origin = (preferredRow * cols + preferredCol).coerceIn(0, total - 1)
+
+            candidates.sortBy { point ->
+                val index = point[1] * cols + point[0]
+                (index - origin + total) % total
+            }
+
+            for (point in candidates) {
+                if (canPlace(next, point[0], point[1], widget)) return point
+            }
+
+            return null
+        }
+
+        for (placement in others) {
+            val widget = placement.item
+
+            val destination = if (
+                canPlace(next, placement.col, placement.row, widget)
+            ) {
+                intArrayOf(placement.col, placement.row)
+            } else {
+                findNearest(widget, placement.col, placement.row)
+            } ?: return false
+
+            put(next, destination[0], destination[1], widget)
+        }
+
+        // La operación ya está validada: ahora sí se actualizan las casillas.
+        for (cells in pages) {
+            for (i in cells.indices) {
+                if (cells[i] == draggedSlot) cells[i] = null
+            }
+        }
+
+        pages[page] = next
+
+        // Mantiene el comportamiento previo para cualquier entrada ajena a
+        // widgets que pudiera ocupar accidentalmente el área de destino.
+        for (icon in displacedIcons) relocateIcon(icon, page)
+
+        home.currentPage = store.trimEmptyPages(home.currentPage)
+        store.save()
+        refreshPlacements()
+        home.todayClamp()
+
+        layer.invalidate()
+        root.dragOverlay.invalidate()
         home.invalidate()
 
         return true
