@@ -645,8 +645,35 @@ internal class WidgetLayer(
             plateFill.alpha = (plateFill.alpha * plateA).toInt()
             plateRim.alpha = (rimA * plateA).toInt()
 
-            c.drawPath(path, plateFill)
-            c.drawPath(path, plateRim)
+            // Cristal líquido (esta capa va detrás del inicio: solo ve el fondo);
+            // el fundido de la placa se aplica a todo el cristal
+            var plateGlass = false
+
+            if (LiquidGlass.ready()) {
+                val pad = home.dp(10f)
+
+                val plateLayer = c.saveLayerAlpha(
+                    left - pad,
+                    top - pad,
+                    left + width + pad,
+                    top + height + pad,
+                    (255 * plateA).toInt().coerceIn(0, 255)
+                )
+
+                plateGlass = home.drawGlass(
+                    c, left, top, left + width, top + height,
+                    home.iconSize * WIDGET_RADIUS + inf,
+                    home.glassKey(GLASS_KEY_STACK_PLATE),
+                    GLASS_WALLPAPER, 0, path
+                )
+
+                c.restoreToCount(plateLayer)
+            }
+
+            if (!plateGlass) {
+                c.drawPath(path, plateFill)
+                c.drawPath(path, plateRim)
+            }
 
             plateFill.color = fillColor
             plateRim.alpha = rimA
@@ -1179,7 +1206,14 @@ internal class WidgetLayer(
             val right = dr.right + shift + dx
             val bottom = dr.bottom + dy
 
-            val labelText = if (w.menuLeader === item) "" else w.activeOf(item).label
+            // Sin etiqueta en el widget destacado ni en la página de Widgets
+            val labelText = if (
+                w.menuLeader === item || item.page == TODAY_PAGE
+            ) {
+                ""
+            } else {
+                w.activeOf(item).label
+            }
 
             val shown = if (labelText.isNotEmpty()) {
                 home.fit(labelText, (right - left) - home.dp(6f))
@@ -1401,7 +1435,15 @@ internal class WidgetLayer(
             Shader.TileMode.CLAMP
         )
 
-        c.drawPath(handleShape, handleFill)
+        // Cristal líquido; solo desenfoque y tinte (el borde ya lo dibuja la
+        // cápsula)
+        val handleGlass = w.home.drawGlass(
+            c, l, t, r, b, hh,
+            w.home.glassKey(GLASS_KEY_WIDGET_HANDLE),
+            GLASS_FULL, 0, handleShape, false
+        )
+
+        if (!handleGlass) c.drawPath(handleShape, handleFill)
 
         // Sombreado suave hacia el borde exterior (abajo a la derecha)
         handleShine.shader = LinearGradient(
@@ -1561,11 +1603,35 @@ internal class WidgetLayer(
         val t = w.menuT
         val sc = 0.9f + 0.1f * t
 
+        // Cristal líquido: se coloca antes de escalar, con el panel ya escalado
+        // respecto al pivote (el canvas escalado lo descolocaría)
+        val px = w.mPivotX
+        val py = w.mPivotY
+
+        val menuGlass = home.drawGlass(
+            c,
+            px + (p.left - px) * sc,
+            py + (p.top - py) * sc,
+            px + (p.right - px) * sc,
+            py + (p.bottom - py) * sc,
+            rad * sc,
+            GLASS_KEY_WIDGET_MENU
+        )
+
         c.save()
         c.scale(sc, sc, w.mPivotX, w.mPivotY)
 
-        c.drawRoundRect(p, rad, rad, w.mGlass)
-        c.drawRoundRect(p, rad, rad, home.menu.panelBorder)
+        if (menuGlass) {
+            // Velo claro encima del cristal para leer el texto oscuro
+            val oldAlpha = w.mGlass.alpha
+
+            w.mGlass.alpha = 170
+            c.drawRoundRect(p, rad, rad, w.mGlass)
+            w.mGlass.alpha = oldAlpha
+        } else {
+            c.drawRoundRect(p, rad, rad, w.mGlass)
+            c.drawRoundRect(p, rad, rad, home.menu.panelBorder)
+        }
 
         // Fila de tamaños
         val sizes = arrayOf(intArrayOf(2, 2), intArrayOf(4, 2), intArrayOf(4, 4))
@@ -1675,6 +1741,30 @@ internal class WidgetLayer(
         )
         val startY = (top + bottom) / 2f - (n - 1) * step / 2f
 
+        // Cápsula de cristal detrás de los puntos (con el mismo fundido)
+        val capW = home.dp(14f)
+        val capPad = home.dp(7f)
+
+        val capLayer = c.saveLayerAlpha(
+            cx - capW - home.dp(10f),
+            startY - capPad - home.dp(10f),
+            cx + capW + home.dp(10f),
+            startY + (n - 1) * step + capPad + home.dp(10f),
+            (255 * alpha).toInt().coerceIn(0, 255)
+        )
+
+        home.drawGlass(
+            c,
+            cx - capW / 2f,
+            startY - capPad,
+            cx + capW / 2f,
+            startY + (n - 1) * step + capPad,
+            capW / 2f,
+            home.glassKey(GLASS_KEY_STACK_DOTS)
+        )
+
+        c.restoreToCount(capLayer)
+
         for (i in 0 until n) {
             dotPaint.color = fade(
                 if (i == cur) 0xF2FFFFFF.toInt() else 0x80FFFFFF.toInt(),
@@ -1693,40 +1783,50 @@ internal class WidgetLayer(
         val cx = left + size * BADGE_OFF
         val cy = top + size * BADGE_OFF
 
-        // Cristal translúcido, como el "−" de las apps
-        badgeFill.shader = LinearGradient(
-            cx - r,
-            cy - r,
-            cx + r,
-            cy + r,
-            intArrayOf(
-                0x99DDF5FF.toInt(),
-                0x779BBED6.toInt(),
-                0x6684A9C8.toInt()
-            ),
-            null,
-            Shader.TileMode.CLAMP
+        // Cristal líquido; si no hay, el cristal plano de siempre
+        val badgeGlass = home.drawGlass(
+            c, cx - r, cy - r, cx + r, cy + r, r,
+            home.glassKey(GLASS_KEY_WIDGET_BADGE)
         )
 
-        badgeRim.shader = LinearGradient(
-            cx,
-            cy - r,
-            cx,
-            cy + r,
-            intArrayOf(
-                0xF2FFFFFF.toInt(),
-                0xD9E9FFFF.toInt(),
-                0xCCFFFFFF.toInt()
-            ),
-            null,
-            Shader.TileMode.CLAMP
-        )
+        if (!badgeGlass) {
+            // Cristal translúcido, como el "−" de las apps
+            badgeFill.shader = LinearGradient(
+                cx - r,
+                cy - r,
+                cx + r,
+                cy + r,
+                intArrayOf(
+                    0x99DDF5FF.toInt(),
+                    0x779BBED6.toInt(),
+                    0x6684A9C8.toInt()
+                ),
+                null,
+                Shader.TileMode.CLAMP
+            )
 
-        badgeRim.strokeWidth = home.dp(1.7f)
+            badgeRim.shader = LinearGradient(
+                cx,
+                cy - r,
+                cx,
+                cy + r,
+                intArrayOf(
+                    0xF2FFFFFF.toInt(),
+                    0xD9E9FFFF.toInt(),
+                    0xCCFFFFFF.toInt()
+                ),
+                null,
+                Shader.TileMode.CLAMP
+            )
+
+            badgeRim.strokeWidth = home.dp(1.7f)
+            badgeMinus.strokeWidth = home.dp(2.3f)
+
+            c.drawCircle(cx, cy, r, badgeFill)
+            c.drawCircle(cx, cy, r, badgeRim)
+        }
+
         badgeMinus.strokeWidth = home.dp(2.3f)
-
-        c.drawCircle(cx, cy, r, badgeFill)
-        c.drawCircle(cx, cy, r, badgeRim)
 
         val half = r * 0.46f
 

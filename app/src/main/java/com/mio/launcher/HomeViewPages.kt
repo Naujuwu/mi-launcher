@@ -7,6 +7,15 @@ import android.graphics.RenderNode
 import com.mio.launcher.ui.IconRenderer
 import kotlin.math.min
 
+// Desplazamiento horizontal del dock: se va con la última página y, en la
+// página de Widgets, sale por la derecha. Es el mismo que usa drawHome; los
+// "−" del modo edición deben moverse con él.
+internal fun HomeView.dockShift(): Float =
+    min(
+        0f,
+        ((store.pages.size - 1) - currentPage) * width + pageOffset
+    ) + todayDockShift()
+
 internal fun HomeView.drawHome(canvas: Canvas) {
     val libIndex = store.pages.size
 
@@ -227,7 +236,8 @@ internal fun HomeView.drawDragged(c: Canvas) {
             slot,
             dragX - iconSize / 2f,
             dragY - iconSize / 2f - dp(8f),
-            iconSize
+            iconSize,
+            false
         )
     } else {
         val app = apps[slot]

@@ -4,7 +4,6 @@ import android.app.ActivityManager
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Path
-import android.graphics.RectF
 import android.graphics.RenderNode
 import android.graphics.RuntimeShader
 import android.graphics.Shader
@@ -44,7 +43,34 @@ internal object LiquidGlass {
     var wallY = 0f
     var bgScale = 1f
 
-    val surfaces = java.util.IdentityHashMap<RectF, GlassSurface>()
+    // Una superficie de cristal por clave estable (cada sitio de dibujo usa la
+    // suya). Orden de acceso: al llenarse se descarta la menos usada.
+    val surfaces = LinkedHashMap<Int, GlassSurface>(64, 0.75f, true)
+
+    // Lo que hay debajo de las superficies que se dibujan encima del inicio
+    // (widgets + páginas + iconos del dock), grabado una sola vez por
+    // fotograma y compartido por todas ellas.
+    var sceneNode: RenderNode? = null
+    var sceneStamp = -1L
+    var sceneW = 0
+    var sceneH = 0
+
+    // Mientras se graba la escena no se dibuja cristal (evita bucles: la
+    // escena contiene la capa de widgets, que también puede llevar cristal)
+    var recording = false
+
+    fun surface(key: Int, create: () -> GlassSurface): GlassSurface {
+        surfaces[key]?.let { return it }
+
+        val limit = config.maxCachedSurfaces.coerceAtLeast(8)
+
+        while (surfaces.size >= limit) {
+            val eldest = surfaces.keys.iterator().next()
+            surfaces.remove(eldest)
+        }
+
+        return create().also { surfaces[key] = it }
+    }
     val clip = Path()
     val loc = IntArray(2)
 
@@ -138,6 +164,8 @@ internal object LiquidGlass {
         bgShader = null
         wallpaper = null
         surfaces.clear()
+        sceneNode = null
+        sceneStamp = -1L
         wallpaperView?.invalidate()
     }
 }

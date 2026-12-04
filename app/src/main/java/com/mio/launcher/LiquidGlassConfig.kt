@@ -30,7 +30,7 @@ internal data class LiquidGlassConfig(
     val blurSamples: Float = 16f,
     val blurRadiusScale: Float = 0.90f,
     val refractionScale: Float = 0.90f,
-    val maxCachedSurfaces: Int = 24,
+    val maxCachedSurfaces: Int = 96,
 
     // Stage 5: restrained optical dispersion and directional edge lighting.
     // Dispersion is expressed in shader pixels to avoid density-dependent
@@ -50,7 +50,7 @@ internal data class LiquidGlassConfig(
                     blurSamples = 8f,
                     blurRadiusScale = 0.72f,
                     refractionScale = 0.82f,
-                    maxCachedSurfaces = 12,
+                    maxCachedSurfaces = 48,
                     chromaticDispersionPx = 0.30f,
                     fresnelStrength = 0.11f,
                     lightIntensity = 0.62f
@@ -59,13 +59,13 @@ internal data class LiquidGlassConfig(
                     blurSamples = 16f,
                     blurRadiusScale = 0.90f,
                     refractionScale = 0.90f,
-                    maxCachedSurfaces = 24
+                    maxCachedSurfaces = 96
                 )
                 GlassQualityProfile.HIGH -> DEFAULT.copy(
                     blurSamples = 24f,
                     blurRadiusScale = 1f,
                     refractionScale = 1f,
-                    maxCachedSurfaces = 40,
+                    maxCachedSurfaces = 160,
                     chromaticDispersionPx = 0.72f,
                     fresnelStrength = 0.19f,
                     lightIntensity = 0.82f

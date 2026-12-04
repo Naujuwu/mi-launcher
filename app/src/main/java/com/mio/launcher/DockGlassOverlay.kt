@@ -97,70 +97,100 @@ internal fun HomeView.drawLiquidDock(c: Canvas, shift: Float): Boolean {
     }
 }
 
+// Qué ve el cristal por debajo:
+//  GLASS_FULL      widgets + páginas + iconos del dock (para lo que se dibuja
+//                  después de las páginas: menús, avisos, píldoras...)
+//  GLASS_WALLPAPER solo el fondo de pantalla (para lo que se dibuja DENTRO de
+//                  las páginas o de la capa de widgets, donde la escena aún
+//                  no está lista)
+// Claves de cristal por sitio de dibujo. Los que dibujan varias superficies
+// seguidas (badges, tarjetas...) suman un contador a su base.
+internal const val GLASS_KEY_EDIT_BADGE = 0x1000
+internal const val GLASS_KEY_FOLDER = 0x2000
+internal const val GLASS_KEY_LIB_CARD = 0x2100
+internal const val GLASS_KEY_LIB_BAR = 0x2200
+internal const val GLASS_KEY_LIB_X = 0x2201
+internal const val GLASS_KEY_FOLDER_PANEL = 0x2300
+internal const val GLASS_KEY_WS_BAR = 0x2400
+internal const val GLASS_KEY_WS_X = 0x2401
+internal const val GLASS_KEY_ALERT = 0x2500
+internal const val GLASS_KEY_WIDGET_MENU = 0x2600
+internal const val GLASS_KEY_STACK_PLATE = 0x3000
+internal const val GLASS_KEY_STACK_DOTS = 0x3100
+internal const val GLASS_KEY_WIDGET_BADGE = 0x3200
+internal const val GLASS_KEY_WIDGET_HANDLE = 0x3300
+
+internal const val GLASS_FULL = 0
+internal const val GLASS_WALLPAPER = 1
+
 internal fun HomeView.drawGlassSurface(
     c: Canvas,
     rect: RectF,
     radius: Float
-): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
-    if (!c.isHardwareAccelerated || !LiquidGlass.ready()) return false
-    val pages = LiquidGlass.pagesNode ?: return false
-    val bg = LiquidGlass.bgShader ?: return false
-    if (rect.isEmpty || rect.width() < 2f || rect.height() < 2f) return false
+): Boolean = drawGlass(
+    c, rect.left, rect.top, rect.right, rect.bottom, radius,
+    System.identityHashCode(rect)
+)
 
-    return try {
-        val config = LiquidGlass.config
-        val cacheLimit = config.maxCachedSurfaces.coerceAtLeast(1)
-        if (!LiquidGlass.surfaces.containsKey(rect) &&
-            LiquidGlass.surfaces.size >= cacheLimit
-        ) {
-            LiquidGlass.surfaces.clear()
-        }
+// Clave de cristal para sitios que dibujan varias superficies por fotograma
+// (carpetas, tarjetas, placas...): base + contador, que se reinicia en cada
+// fotograma. Así cada superficie visible tiene su propio nodo y el conjunto de
+// claves no crece.
+private var glassKeyStamp = -1L
+private val glassKeyCounts = HashMap<Int, Int>()
 
-        val surf = LiquidGlass.surfaces.getOrPut(rect) {
-            val rs = RuntimeShader(GLASS_AGSL)
-            rs.setInputShader("bg", bg)
-            rs.setFloatUniform("wall", LiquidGlass.wallX, LiquidGlass.wallY)
-            rs.setFloatUniform("scale", LiquidGlass.bgScale)
-            rs.setFloatUniform(
-                "blurR",
-                dp(config.surfaceBlurRadiusDp * config.blurRadiusScale)
-            )
-            rs.setFloatUniform("hairW", dp(config.edgeWidthDp))
-            LiquidGlass.applyOpticalConfig(rs)
-            GlassSurface(RenderNode("glassSurface"), rs)
-        }
+internal fun HomeView.glassKey(base: Int): Int {
+    val stamp = drawingTime
 
-        val rs = surf.shader
-        val node = surf.node
-        val r = min(radius, min(rect.width(), rect.height()) / 2f)
-            .coerceAtLeast(1f)
-        val bevel = (r * config.surfaceBevelScale).coerceIn(
-            dp(config.surfaceBevelMinDp), dp(config.surfaceBevelMaxDp)
-        )
-        val strength = (r * config.surfaceRefractionScale *
-            config.refractionScale).coerceIn(
-            dp(config.surfaceRefractionMinDp), dp(config.surfaceRefractionMaxDp)
-        )
+    if (stamp != glassKeyStamp) {
+        glassKeyStamp = stamp
+        glassKeyCounts.clear()
+    }
 
-        val m = dp(24f)
-        val li = floor(rect.left - m).toInt()
-        val ti = floor(rect.top - m).toInt()
-        val ri = ceil(rect.right + m).toInt()
-        val bi = ceil(rect.bottom + m).toInt()
-        node.setPosition(li, ti, ri, bi)
-        val rc = node.beginRecording()
-        rc.translate(-li.toFloat(), -ti.toFloat())
+    val n = glassKeyCounts[base] ?: 0
 
+    glassKeyCounts[base] = n + 1
+
+    return base + n
+}
+
+// Escena compartida: se graba una vez por fotograma y todas las superficies
+// la reutilizan (antes cada una volvía a grabar los widgets y las páginas).
+private fun HomeView.glassScene(): RenderNode? {
+    val pages = LiquidGlass.pagesNode ?: return null
+
+    val node = LiquidGlass.sceneNode
+        ?: RenderNode("glassScene").also { LiquidGlass.sceneNode = it }
+
+    val stamp = drawingTime
+
+    if (
+        LiquidGlass.sceneStamp == stamp &&
+        LiquidGlass.sceneW == width &&
+        LiquidGlass.sceneH == height
+    ) return node
+
+    node.setPosition(0, 0, width, height)
+
+    val rc = node.beginRecording()
+
+    LiquidGlass.recording = true
+
+    try {
         val layer = HomeWidgetsRegistry.get(this)?.layer
-        if (layer != null && layer.visibility == View.VISIBLE &&
-            layer.width > 0 && layer.alpha > 0.01f
+
+        if (
+            layer != null &&
+            layer.visibility == View.VISIBLE &&
+            layer.width > 0 &&
+            layer.alpha > 0.01f
         ) {
             rc.save()
             rc.translate(
                 (layer.left - left).toFloat(),
                 (layer.top - top).toFloat()
             )
+
             if (layer.alpha < 0.999f) {
                 rc.saveLayerAlpha(
                     0f, 0f, layer.width.toFloat(), layer.height.toFloat(),
@@ -171,44 +201,180 @@ internal fun HomeView.drawGlassSurface(
             } else {
                 layer.draw(rc)
             }
+
             rc.restore()
         }
 
         rc.drawRenderNode(pages)
 
-        // La página de aplicaciones no contiene los iconos del Dock:
-        // estos se dibujan después del cristal. Para que un panel superpuesto
-        // al Dock pueda refractarlos, los añadimos solo a su fuente interna.
-        // La traslación compensa el origen local del RenderNode.
-        if (!todayDockHidden() && RectF.intersects(rect, dockRect)) {
-            // El canvas de grabación ya está trasladado por (-li, -ti).
-            // Los iconos usan coordenadas de la HomeView, así que deben
-            // conservar esa misma transformación para entrar en el RenderNode.
-            drawDockIcons(rc)
+        // Los iconos del dock se dibujan después del cristal del dock y no
+        // están en las páginas: se añaden para que un panel superpuesto al
+        // dock pueda refractarlos.
+        if (!todayDockHidden()) drawDockIcons(rc)
+    } finally {
+        LiquidGlass.recording = false
+        node.endRecording()
+    }
+
+    LiquidGlass.sceneStamp = stamp
+    LiquidGlass.sceneW = width
+    LiquidGlass.sceneH = height
+
+    return node
+}
+
+// Cristal líquido para cualquier superficie. Devuelve false si no se pudo
+// (Android < 13, fondo sin cargar, canvas sin aceleración...): quien llama
+// dibuja entonces su versión plana de siempre.
+//
+//  l,t,r,b  zona de la superficie en coordenadas de la HomeView
+//  radius   radio de las esquinas
+//  key      clave ESTABLE de este sitio de dibujo (cada superficie visible
+//           necesita la suya; no usar coordenadas, que cambian al moverse)
+//  mode     qué ve por debajo (GLASS_FULL / GLASS_WALLPAPER)
+//  solidColor distinto de 0: por debajo hay ese color liso (una hoja blanca)
+//  shape    contorno si no es un rectángulo redondeado (squircle, cápsula...)
+//  edge     false: casi sin bisel ni lente; solo desenfoque y tinte, para
+//           formas cuyo borde ya dibuja quien llama
+//  ox, oy   traslación con la que viene el canvas (página, lista...); l,t,r,b
+//           van en coordenadas del canvas y el cristal se coloca bien igual
+internal fun HomeView.drawGlass(
+    c: Canvas,
+    l: Float,
+    t: Float,
+    r: Float,
+    b: Float,
+    radius: Float,
+    key: Int,
+    mode: Int = GLASS_FULL,
+    solidColor: Int = 0,
+    shape: Path? = null,
+    edge: Boolean = true,
+    ox: Float = 0f,
+    oy: Float = 0f
+): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+    if (!c.isHardwareAccelerated || !LiquidGlass.ready()) return false
+    if (LiquidGlass.recording) return false
+
+    val bg = LiquidGlass.bgShader ?: return false
+
+    val w = r - l
+    val h = b - t
+
+    // Zona en coordenadas de la HomeView (el canvas puede venir trasladado
+    // por ox, oy: desplazamiento de página o de lista)
+    val gl = l + ox
+    val gt = t + oy
+    val gr = r + ox
+    val gb = b + oy
+
+    if (w < 2f || h < 2f) return false
+
+    return try {
+        val config = LiquidGlass.config
+
+        val surf = LiquidGlass.surface(key) {
+            val rs = RuntimeShader(GLASS_AGSL)
+
+            rs.setInputShader("bg", bg)
+            rs.setFloatUniform("wall", LiquidGlass.wallX, LiquidGlass.wallY)
+            rs.setFloatUniform("scale", LiquidGlass.bgScale)
+            rs.setFloatUniform("hairW", dp(config.edgeWidthDp))
+
+            LiquidGlass.applyOpticalConfig(rs)
+
+            GlassSurface(RenderNode("glassSurface"), rs)
+        }
+
+        val rs = surf.shader
+        val node = surf.node
+
+        val rad = min(radius, min(w, h) / 2f).coerceAtLeast(1f)
+
+        var bevel = (rad * config.surfaceBevelScale).coerceIn(
+            dp(config.surfaceBevelMinDp), dp(config.surfaceBevelMaxDp)
+        )
+
+        var strength = (rad * config.surfaceRefractionScale *
+            config.refractionScale).coerceIn(
+            dp(config.surfaceRefractionMinDp),
+            dp(config.surfaceRefractionMaxDp)
+        )
+
+        if (!edge) {
+            bevel = dp(3f)
+            strength = dp(1.5f)
+        }
+
+        val blurR = dp(config.surfaceBlurRadiusDp * config.blurRadiusScale)
+
+        // Las superficies pequeñas (botones) usan menos muestras de desenfoque
+        val samples = if (min(w, h) < dp(48f)) {
+            min(config.blurSamples, 8f)
+        } else {
+            config.blurSamples
+        }
+
+        // Margen para que la lente y el desenfoque lean fuera de la superficie
+        val m = strength + blurR + dp(4f)
+
+        val li = floor(gl - m).toInt()
+        val ti = floor(gt - m).toInt()
+        val ri = ceil(gr + m).toInt()
+        val bi = ceil(gb + m).toInt()
+
+        node.setPosition(li, ti, ri, bi)
+
+        val rc = node.beginRecording()
+        rc.translate(-li.toFloat(), -ti.toFloat())
+
+        if (solidColor != 0) {
+            rc.drawColor(solidColor)
+        } else if (mode == GLASS_FULL) {
+            glassScene()?.let { rc.drawRenderNode(it) }
         }
 
         node.endRecording()
+
         getLocationOnScreen(LiquidGlass.loc)
-        rs.setFloatUniform("size", rect.width(), rect.height())
-        rs.setFloatUniform("inset", rect.left - li, rect.top - ti)
+
+        rs.setFloatUniform("size", w, h)
+        rs.setFloatUniform("inset", gl - li, gt - ti)
         rs.setFloatUniform(
-            "origin", li + LiquidGlass.loc[0].toFloat(),
+            "origin",
+            li + LiquidGlass.loc[0].toFloat(),
             ti + LiquidGlass.loc[1].toFloat()
         )
-        rs.setFloatUniform("radius", r)
+        rs.setFloatUniform("radius", rad)
         rs.setFloatUniform("bevel", bevel)
         rs.setFloatUniform("strength", strength)
+        rs.setFloatUniform("blurR", blurR)
+        rs.setFloatUniform("blurSamples", samples)
+
         node.setRenderEffect(
             RenderEffect.createRuntimeShaderEffect(rs, "content")
         )
 
-        val clip = LiquidGlass.clip
-        clip.reset()
-        clip.addRoundRect(rect, r, r, Path.Direction.CW)
         c.save()
-        c.clipPath(clip)
+
+        // El nodo y el recorte van en coordenadas de la HomeView: se deshace
+        // la traslación del canvas
+        if (ox != 0f || oy != 0f) c.translate(-ox, -oy)
+
+        if (shape != null) {
+            c.clipPath(shape)
+        } else {
+            val clip = LiquidGlass.clip
+
+            clip.reset()
+            clip.addRoundRect(gl, gt, gr, gb, rad, rad, Path.Direction.CW)
+            c.clipPath(clip)
+        }
+
         c.drawRenderNode(node)
         c.restore()
+
         true
     } catch (_: Throwable) {
         false

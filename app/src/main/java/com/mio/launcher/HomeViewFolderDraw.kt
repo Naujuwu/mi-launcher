@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import com.mio.launcher.models.AppFolder
 import com.mio.launcher.ui.IconRenderer
 import kotlin.math.max
 import kotlin.math.min
@@ -14,12 +15,32 @@ internal fun HomeView.drawFolderIcon(
     slot: String,
     left: Float,
     top: Float,
-    size: Float
+    size: Float,
+    glass: Boolean = true
 ) {
     val folder = store.getFolderFromSlot(slot) ?: return
     val rect = RectF(left, top, left + size, top + size)
     val radius = size * 0.25f
 
+    // Cristal líquido (se dibuja dentro de las páginas: solo ve el fondo).
+    // Con el canvas escalado (arrastre) no se usa: saldría desplazado.
+    val glassOk = glass && drawGlass(
+        c, left, top, left + size, top + size, size * 0.24f,
+        glassKey(GLASS_KEY_FOLDER), GLASS_WALLPAPER,
+        0, squirclePath(left, top, size)
+    )
+
+    if (!glassOk) drawFolderIconFlat(c, left, top, size)
+
+    drawFolderIconContent(c, folder, left, top, size)
+}
+
+private fun HomeView.drawFolderIconFlat(
+    c: Canvas,
+    left: Float,
+    top: Float,
+    size: Float
+) {
     folderIconBgPaint.shader = LinearGradient(
         left,
         top,
@@ -55,6 +76,15 @@ internal fun HomeView.drawFolderIcon(
         size
     )
 
+}
+
+private fun HomeView.drawFolderIconContent(
+    c: Canvas,
+    folder: AppFolder,
+    left: Float,
+    top: Float,
+    size: Float
+) {
     val padding = size * 0.13f
     val gap = size * 0.055f
     val mini = (size - padding * 2f - gap * 2f) / 3f
@@ -145,7 +175,7 @@ internal fun HomeView.drawOpenFolder(c: Canvas) {
     folderOverlayPaint.alpha = oa
 
     if (p >= 0.999f) {
-        drawOpenFolderBody(c)
+        drawOpenFolderBody(c, true)
         return
     }
 
@@ -177,12 +207,13 @@ internal fun HomeView.drawOpenFolder(c: Canvas) {
         alpha
     )
 
-    drawOpenFolderBody(c)
+    // Con el panel creciendo (canvas escalado) no se usa cristal
+    drawOpenFolderBody(c, false)
 
     c.restoreToCount(outer)
 }
 
-private fun HomeView.drawOpenFolderBody(c: Canvas) {
+private fun HomeView.drawOpenFolderBody(c: Canvas, glass: Boolean) {
     val id = openFolderId ?: return
     val folder = store.folders[id] ?: return
 
@@ -191,32 +222,55 @@ private fun HomeView.drawOpenFolderBody(c: Canvas) {
     folderTitlePaint.textSize = width * 0.083f
     folderLabelPaint.textSize = folderPanel.width() * 0.037f
 
-    folderPanelPaint.shader = LinearGradient(
+    // Panel de cristal líquido; el inicio de detrás está desenfocado, así que
+    // el cristal solo refracta el fondo de pantalla
+    val panelGlass = glass && drawGlass(
+        c,
         folderPanel.left,
         folderPanel.top,
         folderPanel.right,
-        folderPanel.bottom,
-        intArrayOf(
-            0x5CFFFFFF,
-            0x45FFFFFF,
-            0x52FFFFFF
-        ),
-        null,
-        Shader.TileMode.CLAMP
-    )
-
-    c.drawPath(
+        folderPanel.top + folderPanel.width() * 1.07f,
+        folderPanel.width() * 0.2f,
+        GLASS_KEY_FOLDER_PANEL,
+        GLASS_WALLPAPER,
+        0,
         squirclePath(
             folderPanel.left,
             folderPanel.top,
             folderPanel.width(),
             9.0,
             1.07f
-        ),
-        folderPanelPaint
+        )
     )
 
-    folderPanelPaint.shader = null
+    if (!panelGlass) {
+        folderPanelPaint.shader = LinearGradient(
+            folderPanel.left,
+            folderPanel.top,
+            folderPanel.right,
+            folderPanel.bottom,
+            intArrayOf(
+                0x5CFFFFFF,
+                0x45FFFFFF,
+                0x52FFFFFF
+            ),
+            null,
+            Shader.TileMode.CLAMP
+        )
+
+        c.drawPath(
+            squirclePath(
+                folderPanel.left,
+                folderPanel.top,
+                folderPanel.width(),
+                9.0,
+                1.07f
+            ),
+            folderPanelPaint
+        )
+
+        folderPanelPaint.shader = null
+    }
 
     c.drawPath(
         squirclePath(
