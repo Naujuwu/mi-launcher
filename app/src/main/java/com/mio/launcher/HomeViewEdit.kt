@@ -53,12 +53,40 @@ private fun HomeView.drawEditBadge(
     c: Canvas,
     left: Float,
     top: Float,
-    size: Float
+    size: Float,
+    key: Int,
+    ox: Float = 0f
 ) {
     val r = badgeRadius(size)
     val cx = badgeCx(left, size)
     val cy = badgeCy(top, size)
 
+    // Cristal líquido; si no hay, el cristal plano de siempre
+    val glass = drawGlass(c, cx - r, cy - r, cx + r, cy + r, r, key, ox = ox)
+
+    if (!glass) drawEditBadgeFlat(c, cx, cy, r)
+
+    // Símbolo de eliminación
+    val half = r * 0.46f
+
+    menu.badgeMinus.strokeWidth = dp(2.3f)
+    menu.badgeMinus.color = 0xFFFFFFFF.toInt()
+
+    c.drawLine(
+        cx - half,
+        cy,
+        cx + half,
+        cy,
+        menu.badgeMinus
+    )
+}
+
+private fun HomeView.drawEditBadgeFlat(
+    c: Canvas,
+    cx: Float,
+    cy: Float,
+    r: Float
+) {
     // Cristal translúcido con un ligero tono frío
     menu.badgeFill.shader = LinearGradient(
         cx - r,
@@ -93,24 +121,11 @@ private fun HomeView.drawEditBadge(
 
     c.drawCircle(cx, cy, r, menu.badgeFill)
     c.drawCircle(cx, cy, r, menu.badgeRim)
-
-    // Símbolo de eliminación
-    val half = r * 0.46f
-
-    menu.badgeMinus.strokeWidth = dp(2.3f)
-    menu.badgeMinus.color = 0xFFFFFFFF.toInt()
-
-    c.drawLine(
-        cx - half,
-        cy,
-        cx + half,
-        cy,
-        menu.badgeMinus
-    )
 }
 
 internal fun HomeView.drawEditBadges(c: Canvas) {
     if (libOnPage()) return
+
 
     // Páginas visibles
     for (p in (currentPage - 1)..(currentPage + 1)) {
@@ -133,12 +148,20 @@ internal fun HomeView.drawEditBadges(c: Canvas) {
             val top = gridTop + (i / cols) * cellH +
                 (cellH - iconSize - dp(18f)) / 2f
 
-            drawEditBadge(c, left, top, iconSize)
+            drawEditBadge(c, left, top, iconSize, glassKey(GLASS_KEY_EDIT_BADGE))
         }
     }
 
-    // Dock
+    // Dock: los "−" van con él (se va con la última página y sale por la
+    // derecha en la página de Widgets)
     if (libProgress() > 0.01f) return
+
+    val dockDx = dockShift()
+
+    if (dockDx <= -width || dockDx >= width) return
+
+    c.save()
+    c.translate(dockDx, 0f)
 
     for (i in store.dock.indices) {
         val pkg = store.dock[i] ?: continue
@@ -148,8 +171,12 @@ internal fun HomeView.drawEditBadges(c: Canvas) {
         val left = dockLeft + (i + 0.5f) * dockPitch - dockIcon / 2f
         val top = dockRect.centerY() - dockIcon / 2f
 
-        drawEditBadge(c, left, top, dockIcon)
+        drawEditBadge(
+            c, left, top, dockIcon, glassKey(GLASS_KEY_EDIT_BADGE), dockDx
+        )
     }
+
+    c.restore()
 }
 
 // Toque sobre un "−": abre el diálogo de Remove App
@@ -188,6 +215,11 @@ internal fun HomeView.editBadgeTap(x: Float, y: Float): Boolean {
         }
     }
 
+    // El dock se desplaza: el toque se pasa a sus coordenadas
+    val dockDx = dockShift()
+
+    if (dockDx <= -width || dockDx >= width) return false
+
     for (i in store.dock.indices) {
         val pkg = store.dock[i] ?: continue
 
@@ -195,7 +227,7 @@ internal fun HomeView.editBadgeTap(x: Float, y: Float): Boolean {
         val top = dockRect.centerY() - dockIcon / 2f
 
         val d = hypot(
-            x - badgeCx(left, dockIcon),
+            x - dockDx - badgeCx(left, dockIcon),
             y - badgeCy(top, dockIcon)
         )
 
@@ -1117,9 +1149,16 @@ private fun HomeView.wsGlass(
     l: Float,
     t: Float,
     r: Float,
-    b: Float
+    b: Float,
+    key: Int
 ) {
     val ph = b - t
+
+    // Cristal líquido sobre la hoja blanca: lo que hay debajo es el color de
+    // la hoja, no el inicio
+    if (drawGlass(c, l, t, r, b, ph / 2f, key, GLASS_FULL, 0xFFF8F8F9.toInt())) {
+        return
+    }
 
     for (i in 1..8) {
         wsPillShadow.alpha = 7
@@ -1232,7 +1271,7 @@ internal fun HomeView.drawWidgetSheet(c: Canvas) {
         )
 
         WS.xRect.set(width - pl - ph, pt, width - pl, pt + ph)
-        wsGlass(c, WS.xRect.left, pt, WS.xRect.right, pt + ph)
+        wsGlass(c, WS.xRect.left, pt, WS.xRect.right, pt + ph, GLASS_KEY_WS_X)
 
         val cx = WS.xRect.centerX()
         val cy = pt + ph / 2f
@@ -1248,7 +1287,7 @@ internal fun HomeView.drawWidgetSheet(c: Canvas) {
 
     // Barra "Search Widgets"
     WS.pillRect.set(pl, pt, pr, pt + ph)
-    wsGlass(c, pl, pt, pr, pt + ph)
+    wsGlass(c, pl, pt, pr, pt + ph, GLASS_KEY_WS_BAR)
 
     wsText.textSize = dp(19f)
 
