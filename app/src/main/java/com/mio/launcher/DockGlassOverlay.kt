@@ -175,6 +175,18 @@ internal fun HomeView.drawGlassSurface(
         }
 
         rc.drawRenderNode(pages)
+
+        // La página de aplicaciones no contiene los iconos del Dock:
+        // estos se dibujan después del cristal. Para que un panel superpuesto
+        // al Dock pueda refractarlos, los añadimos solo a su fuente interna.
+        // La traslación compensa el origen local del RenderNode.
+        if (!todayDockHidden() && RectF.intersects(rect, dockRect)) {
+            rc.save()
+            rc.translate(li.toFloat(), ti.toFloat())
+            drawDockIcons(rc)
+            rc.restore()
+        }
+
         node.endRecording()
         getLocationOnScreen(LiquidGlass.loc)
         rs.setFloatUniform("size", rect.width(), rect.height())
