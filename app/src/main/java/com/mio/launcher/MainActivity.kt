@@ -22,7 +22,6 @@ class MainActivity : Activity() {
     private lateinit var home: HomeView
     private lateinit var widgets: HomeWidgets
 
-    private var dockGlassOverlay: DockGlassOverlay? = null
     private var appDragOverlay: AppDragOverlayView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -59,14 +58,6 @@ class MainActivity : Activity() {
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
             )
-        }
-
-        // Crear el overlay independiente del Dock.
-        dockGlassOverlay = DockGlassOverlay(
-            this,
-            home
-        ).also {
-            it.attach()
         }
 
         ViewCompat.setOnApplyWindowInsetsListener(home) { _, insets ->
@@ -193,9 +184,6 @@ class MainActivity : Activity() {
         appDragOverlay = null
 
         widgets.detach()
-
-        dockGlassOverlay?.detach()
-        dockGlassOverlay = null
 
         super.onDestroy()
     }
