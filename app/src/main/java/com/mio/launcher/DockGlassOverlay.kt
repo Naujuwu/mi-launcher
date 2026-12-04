@@ -47,6 +47,12 @@ internal object DockGlassOverlayRegistry {
 // al fondo real, cambia este número.
 private const val WALL_X_OFFSET = 0.5f
 
+// Zoom extra del fondo (1 = el fondo cubre justo la pantalla). El fondo ahora
+// lo dibuja el propio inicio (HomeViewWallpaper.kt) con esta misma medida, así
+// que el cristal y el fondo siempre coinciden; si quieres ver más o menos
+// zoom del wallpaper, cambia este número.
+private const val WALL_ZOOM = 1.0f
+
 private const val GLASS_AGSL = """
 uniform shader content;
 uniform shader bg;
@@ -141,6 +147,11 @@ internal object LiquidGlass {
     var pagesNode: RenderNode? = null
     var glassNode: RenderNode? = null
 
+    // El fondo que dibuja el inicio y el cristal refracta: misma imagen,
+    // misma escala y mismo desplazamiento
+    var wallpaper: Bitmap? = null
+    var wallpaperView: View? = null
+
     // Datos del fondo para crear los shaders de las demás superficies
     var bgShader: BitmapShader? = null
     var wallX = 0f
@@ -200,6 +211,9 @@ internal object LiquidGlass {
         this.wallX = wallX
         this.wallY = wallY
         bgScale = scale
+        wallpaper = bmp
+
+        wallpaperView?.invalidate()
 
         // Hay fondo nuevo: las superficies se vuelven a crear con él
         surfaces.clear()
@@ -210,7 +224,10 @@ internal object LiquidGlass {
         pagesNode = null
         glassNode = null
         bgShader = null
+        wallpaper = null
         surfaces.clear()
+
+        wallpaperView?.invalidate()
     }
 }
 
@@ -543,7 +560,7 @@ internal class DockGlassOverlay(
             val scale = maxOf(
                 sw / bmp.width.toFloat(),
                 sh / bmp.height.toFloat()
-            )
+            ) * WALL_ZOOM
 
             val wallX = (bmp.width * scale - sw) * WALL_X_OFFSET
             val wallY = (bmp.height * scale - sh) * 0.5f

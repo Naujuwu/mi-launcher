@@ -317,6 +317,9 @@ internal class HomeRoot(
 
     private var target: View? = null
 
+    // Fondo de pantalla dibujado por el propio inicio (HomeViewWallpaper.kt)
+    internal val wallpaper = WallpaperBackdropView(ctx)
+
     internal val dragOverlay = object : FrameLayout(ctx) {
         init {
             clipChildren = false
@@ -360,6 +363,17 @@ internal class HomeRoot(
     }
 
     init {
+        // Lo más al fondo: el wallpaper que refracta el cristal
+        addView(
+            wallpaper,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        LiquidGlass.wallpaperView = wallpaper
+
         // Orden normal: widgets detrás del inicio.
         addView(
             w.layer,
