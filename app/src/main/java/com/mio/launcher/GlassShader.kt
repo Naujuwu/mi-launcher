@@ -113,3 +113,46 @@ half4 main(float2 p) {
     return half4(half3(clamp(col.rgb, 0.0, 1.0)), 1.0);
 }
 """
+
+// Botón redondo de cristal (el "−" del modo edición). No lee lo que hay
+// debajo: es una cuenta de cristal clara, con tinte frío, luz en el borde y
+// un filo fino, que se graba UNA vez y se reutiliza en todos los botones.
+// La salida va premultiplicada.
+internal const val GLASS_BEAD_AGSL = """
+uniform float2 size;
+uniform float radius;
+uniform float hair;
+uniform float2 lightDir;
+
+half4 main(float2 p) {
+    float2 c = size * 0.5;
+    float2 d = p - c;
+    float dist = length(d);
+    float depth = radius - dist;
+
+    // Cobertura con borde suave de un píxel
+    float cover = clamp(depth + 0.5, 0.0, 1.0);
+
+    float2 n = dist > 0.001 ? d / dist : float2(0.0, 0.0);
+    float2 L = normalize(lightDir);
+
+    // 0 en el centro, 1 en el borde
+    float t = clamp(1.0 - depth / (radius * 0.55), 0.0, 1.0);
+
+    float lit = max(dot(n, L), 0.0) + 0.55 * max(dot(n, -L), 0.0);
+    float band = pow(t, 3.0);
+
+    // Interior casi transparente con un velo frío; luz fuerte en el borde
+    float a = 0.20 + 0.50 * band * lit + 0.10 * t * t;
+
+    // Filo fino en el contorno
+    float line = 1.0 - smoothstep(0.0, hair, depth);
+    a = max(a, line * 0.85);
+
+    a = clamp(a, 0.0, 1.0) * cover;
+
+    float3 col = mix(float3(0.80, 0.91, 1.0), float3(1.0), band);
+
+    return half4(half3(col * a), half(a));
+}
+"""
