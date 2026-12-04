@@ -42,11 +42,18 @@ internal fun HomeView.drawGlass(
     tint: Int = 0,
     path: Path? = null,
     clipContent: Boolean = true,
-    ox: Float = 0f
+    ox: Float = 0f,
+    oy: Float = 0f
 ): Boolean = false
 
 internal fun HomeView.drawGlassSurface(
     c: Canvas,
     rect: RectF,
     radius: Float
+): Boolean = false
+
+// El dock con cristal real todavía no está cableado: false → se dibuja el dock plano.
+internal fun HomeView.drawLiquidDock(
+    c: Canvas,
+    shift: Float
 ): Boolean = false
