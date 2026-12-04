@@ -181,10 +181,10 @@ internal fun HomeView.drawGlassSurface(
         // al Dock pueda refractarlos, los añadimos solo a su fuente interna.
         // La traslación compensa el origen local del RenderNode.
         if (!todayDockHidden() && RectF.intersects(rect, dockRect)) {
-            rc.save()
-            rc.translate(li.toFloat(), ti.toFloat())
+            // El canvas de grabación ya está trasladado por (-li, -ti).
+            // Los iconos usan coordenadas de la HomeView, así que deben
+            // conservar esa misma transformación para entrar en el RenderNode.
             drawDockIcons(rc)
-            rc.restore()
         }
 
         node.endRecording()
