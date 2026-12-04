@@ -328,8 +328,11 @@ internal class HomeRoot(
         }
 
         override fun dispatchDraw(canvas: Canvas) {
+            // Los botones de los demás widgets van DEBAJO del widget que se
+            // arrastra; los del propio widget sostenido van encima de él.
+            w.layer.drawOverlayDecorations(canvas, false)
             super.dispatchDraw(canvas)
-            w.layer.drawOverlayDecorations(canvas)
+            w.layer.drawOverlayDecorations(canvas, true)
             w.layer.drawWidgetMenu(canvas)
         }
     }
@@ -1157,7 +1160,7 @@ internal class WidgetLayer(
     // Las etiquetas y los botones de widgets se dibujan siempre en la capa
     // superior de HomeRoot, nunca detrás de HomeView. Así permanecen visibles
     // y sincronizados durante los cambios de página y el arrastre.
-    internal fun drawOverlayDecorations(c: Canvas) {
+    internal fun drawOverlayDecorations(c: Canvas, onlyDragged: Boolean) {
         val home = w.home
 
         // No dibujar etiquetas ni botones por encima de hojas y diálogos.
@@ -1198,6 +1201,9 @@ internal class WidgetLayer(
             if (abs(shift) >= home.width) continue
 
             val isDragged = item === dragItem && dragging
+
+            if (isDragged != onlyDragged) continue
+
             val dx = if (isDragged) dragDx else 0f
             val dy = if (isDragged) dragDy else 0f
 
