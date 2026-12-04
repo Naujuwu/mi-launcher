@@ -124,11 +124,15 @@ internal fun HomeView.drawPage(
         val col = i % cols
         val row = i / cols
 
-        val cx = offX + gridLeft + (col + 0.5f) * cellW
+        // Icono que se aparta para hacer sitio a un widget: se desliza
+        val g = IconGlide.map[slot]
+
+        val cx = offX + gridLeft + (col + 0.5f) * cellW + (g?.get(0) ?: 0f)
 
         val top = gridTop +
             row * cellH +
-            (cellH - iconSize - dp(18f)) / 2f
+            (cellH - iconSize - dp(18f)) / 2f +
+            (g?.get(1) ?: 0f)
 
         drawSlot(
             c,
