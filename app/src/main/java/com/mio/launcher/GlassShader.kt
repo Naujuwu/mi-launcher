@@ -20,6 +20,10 @@ uniform float specularStrength;
 uniform float edgeBase;
 uniform float edgeDirectional;
 uniform float blurSamples;
+uniform float2 lightDir;
+uniform float lightIntensity;
+uniform float dispersion;
+uniform float fresnelStrength;
 
 float4 sampleScene(float2 p) {
     float4 c = float4(content.eval(p));
@@ -64,24 +68,47 @@ half4 main(float2 p) {
         n = float2(0.0, s.y);
     }
 
-    float t = clamp(1.0 - depth / bevel, 0.0, 1.0);
+    float t = clamp(1.0 - depth / max(bevel, 1.0), 0.0, 1.0);
     float k = t * t * (3.0 - 2.0 * t);
     float2 shifted = p + n * k * strength;
     float4 col = blurDisc(shifted);
+
+    // Chromatic dispersion is limited to the bevel band. It uses two
+    // additional scene reads only where the glass edge is optically active.
+    float edgeDispersion = pow(t, 2.0) *
+        (1.0 - smoothstep(bevel * 0.30, bevel, depth));
+    if (edgeDispersion > 0.015 && dispersion > 0.0) {
+        float2 split = n * dispersion * edgeDispersion;
+        float4 redSample = sampleScene(shifted + split);
+        float4 blueSample = sampleScene(shifted - split);
+        float amount = edgeDispersion * 0.32;
+        col.r = mix(col.r, redSample.r, amount);
+        col.b = mix(col.b, blueSample.b, amount);
+    }
 
     float lum = dot(col.rgb, float3(0.299, 0.587, 0.114));
     col.rgb = mix(float3(lum), col.rgb, saturation);
     col.rgb = mix(col.rgb, float3(1.0), whiteTint);
     col.rgb *= 1.0 - brightDarkening * smoothstep(0.55, 1.0, lum);
 
-    float2 L = normalize(float2(-0.6, -0.8));
-    float lit = max(dot(n, L), 0.0) +
-        0.55 * max(dot(n, -L), 0.0);
+    float2 L = normalize(lightDir);
+    float frontLight = max(dot(n, L), 0.0);
+    float backLight = max(dot(n, -L), 0.0);
+    float lit = frontLight + 0.55 * backLight;
     float band = pow(t, 4.0);
-    col.rgb += float3(specularStrength * band * lit);
+    col.rgb += float3(
+        specularStrength * band * lit * lightIntensity
+    );
+
+    // Fresnel-style rim: strongest at grazing angles, fading into the face.
+    float grazing = pow(1.0 - abs(dot(n, L)), 3.0);
+    float fresnel = grazing * pow(t, 2.2) * fresnelStrength;
+    col.rgb += float3(fresnel * lightIntensity);
 
     float hair = 1.0 - smoothstep(0.0, hairW, depth);
-    col.rgb += float3(hair * (edgeBase + edgeDirectional * lit));
+    col.rgb += float3(
+        hair * (edgeBase + edgeDirectional * lit) * lightIntensity
+    );
 
     return half4(half3(clamp(col.rgb, 0.0, 1.0)), 1.0);
 }

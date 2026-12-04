@@ -61,6 +61,11 @@ internal object LiquidGlass {
 
     fun applyOpticalConfig(shader: RuntimeShader) {
         val c = config
+        val lightLength = kotlin.math.sqrt(
+            c.lightDirectionX * c.lightDirectionX +
+                c.lightDirectionY * c.lightDirectionY
+        ).coerceAtLeast(0.001f)
+
         shader.setFloatUniform("saturation", c.saturation)
         shader.setFloatUniform("whiteTint", c.whiteTint)
         shader.setFloatUniform("brightDarkening", c.brightBackgroundDarkening)
@@ -68,6 +73,14 @@ internal object LiquidGlass {
         shader.setFloatUniform("edgeBase", c.edgeBaseHighlight)
         shader.setFloatUniform("edgeDirectional", c.edgeDirectionalHighlight)
         shader.setFloatUniform("blurSamples", c.blurSamples)
+        shader.setFloatUniform(
+            "lightDir",
+            c.lightDirectionX / lightLength,
+            c.lightDirectionY / lightLength
+        )
+        shader.setFloatUniform("lightIntensity", c.lightIntensity)
+        shader.setFloatUniform("dispersion", c.chromaticDispersionPx)
+        shader.setFloatUniform("fresnelStrength", c.fresnelStrength)
     }
 
     fun install(

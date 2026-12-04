@@ -30,7 +30,16 @@ internal data class LiquidGlassConfig(
     val blurSamples: Float = 16f,
     val blurRadiusScale: Float = 0.90f,
     val refractionScale: Float = 0.90f,
-    val maxCachedSurfaces: Int = 24
+    val maxCachedSurfaces: Int = 24,
+
+    // Stage 5: restrained optical dispersion and directional edge lighting.
+    // Dispersion is expressed in shader pixels to avoid density-dependent
+    // overstatement on high-density displays.
+    val chromaticDispersionPx: Float = 0.55f,
+    val fresnelStrength: Float = 0.16f,
+    val lightDirectionX: Float = -0.6f,
+    val lightDirectionY: Float = -0.8f,
+    val lightIntensity: Float = 0.75f
 ) {
     companion object {
         val DEFAULT = LiquidGlassConfig()
@@ -41,7 +50,10 @@ internal data class LiquidGlassConfig(
                     blurSamples = 8f,
                     blurRadiusScale = 0.72f,
                     refractionScale = 0.82f,
-                    maxCachedSurfaces = 12
+                    maxCachedSurfaces = 12,
+                    chromaticDispersionPx = 0.30f,
+                    fresnelStrength = 0.11f,
+                    lightIntensity = 0.62f
                 )
                 GlassQualityProfile.BALANCED -> DEFAULT.copy(
                     blurSamples = 16f,
@@ -53,7 +65,10 @@ internal data class LiquidGlassConfig(
                     blurSamples = 24f,
                     blurRadiusScale = 1f,
                     refractionScale = 1f,
-                    maxCachedSurfaces = 40
+                    maxCachedSurfaces = 40,
+                    chromaticDispersionPx = 0.72f,
+                    fresnelStrength = 0.19f,
+                    lightIntensity = 0.82f
                 )
             }
 
