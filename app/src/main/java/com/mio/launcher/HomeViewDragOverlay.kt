@@ -7,9 +7,10 @@ import android.view.View
 /**
  * Capa superior exclusiva para la app/carpeta que se está arrastrando.
  *
- * HomeRoot ya mantiene una capa superior para los widgets. Esta vista se añade
- * después de ella, como último hijo de HomeRoot, para que el elemento arrastrado
- * (incluido su botón "−") quede por encima de widgets, etiquetas y controles.
+ * La presencia de dragPkg es la señal autoritativa: drawPage() oculta el
+ * icono original en cuanto este valor deja de ser null. No se debe exigir
+ * además MODE_DRAG, porque un cambio transitorio del modo dejaría el elemento
+ * oculto tanto en HomeView como en esta capa.
  */
 internal class AppDragOverlayView(
     context: Context,
@@ -25,12 +26,11 @@ internal class AppDragOverlayView(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
-        if (home.mode != MODE_DRAG || home.dragPkg == null) return
+        if (home.dragPkg == null) return
 
         home.drawDragged(canvas)
 
-        // Mantener una actualización fluida incluso durante el auto-scroll
-        // y los cambios de página mientras el dedo permanece quieto.
+        // Mantener una actualización fluida durante el arrastre y el auto-scroll.
         postInvalidateOnAnimation()
     }
 }
