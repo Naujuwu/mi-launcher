@@ -4,14 +4,12 @@ import android.app.Activity
 import android.app.WallpaperManager
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.RuntimeShader
-import android.graphics.Shader
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Build
@@ -20,104 +18,12 @@ import android.provider.Settings
 import android.view.View
 import android.view.ViewTreeObserver
 import android.widget.Toast
-import java.util.WeakHashMap
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.min
 
-internal object DockGlassOverlayRegistry {
-    private val active = WeakHashMap<HomeView, Boolean>()
-
-    fun setActive(home: HomeView, value: Boolean) {
-        if (value) active[home] = true else active.remove(home)
-    }
-
-    fun isActive(home: HomeView): Boolean = active[home] == true
-}
-
 private const val WALL_X_OFFSET = 0.5f
 private const val WALL_ZOOM = 1.0f
-
-internal class GlassSurface(
-    val node: RenderNode,
-    val shader: RuntimeShader
-)
-
-internal object LiquidGlass {
-    var shader: RuntimeShader? = null
-    var pagesNode: RenderNode? = null
-    var glassNode: RenderNode? = null
-
-    var wallpaper: Bitmap? = null
-    var wallpaperView: View? = null
-
-    var bgShader: BitmapShader? = null
-    var wallX = 0f
-    var wallY = 0f
-    var bgScale = 1f
-
-    val surfaces = java.util.IdentityHashMap<RectF, GlassSurface>()
-    val clip = Path()
-    val loc = IntArray(2)
-
-    fun ready(): Boolean {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            shader != null
-    }
-
-    fun install(
-        home: HomeView,
-        bmp: Bitmap,
-        scale: Float,
-        wallX: Float,
-        wallY: Float
-    ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-
-        val rs = RuntimeShader(GLASS_AGSL)
-        val bs = BitmapShader(
-            bmp,
-            Shader.TileMode.CLAMP,
-            Shader.TileMode.CLAMP
-        )
-
-        if (Build.VERSION.SDK_INT >= 34) {
-            bs.setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
-        }
-
-        rs.setInputShader("bg", bs)
-        rs.setFloatUniform("wall", wallX, wallY)
-        rs.setFloatUniform("scale", scale)
-        rs.setFloatUniform("radius", home.dp(38f))
-        rs.setFloatUniform("bevel", home.dp(26f))
-        rs.setFloatUniform("strength", home.dp(14f))
-        rs.setFloatUniform("blurR", home.dp(4f))
-        rs.setFloatUniform("hairW", home.dp(1.4f))
-        rs.setFloatUniform("size", 1f, 1f)
-        rs.setFloatUniform("inset", 0f, 0f)
-        rs.setFloatUniform("origin", 0f, 0f)
-
-        shader = rs
-        bgShader = bs
-        this.wallX = wallX
-        this.wallY = wallY
-        bgScale = scale
-        wallpaper = bmp
-
-        wallpaperView?.invalidate()
-        surfaces.clear()
-    }
-
-    fun clear() {
-        shader = null
-        pagesNode = null
-        glassNode = null
-        bgShader = null
-        wallpaper = null
-        surfaces.clear()
-        wallpaperView?.invalidate()
-    }
-}
 
 internal fun HomeView.drawLiquidDock(c: Canvas, shift: Float): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
