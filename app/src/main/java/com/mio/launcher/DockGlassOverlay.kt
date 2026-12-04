@@ -92,7 +92,7 @@ internal fun HomeView.drawLiquidDock(c: Canvas, shift: Float): Boolean {
             RenderEffect.createRuntimeShaderEffect(rs, "content")
         )
 
-        val rad = dp(38f)
+        val rad = dp(LiquidGlass.config.cornerRadiusDp)
         val clip = LiquidGlass.clip
         clip.reset()
         clip.addRoundRect(rect, rad, rad, Path.Direction.CW)
@@ -128,17 +128,31 @@ internal fun HomeView.drawGlassSurface(
             rs.setInputShader("bg", bg)
             rs.setFloatUniform("wall", LiquidGlass.wallX, LiquidGlass.wallY)
             rs.setFloatUniform("scale", LiquidGlass.bgScale)
-            rs.setFloatUniform("blurR", dp(3f))
-            rs.setFloatUniform("hairW", dp(1.4f))
+            rs.setFloatUniform(
+                "blurR",
+                dp(LiquidGlass.config.surfaceBlurRadiusDp)
+            )
+            rs.setFloatUniform(
+                "hairW",
+                dp(LiquidGlass.config.edgeWidthDp)
+            )
+            LiquidGlass.applyOpticalConfig(rs)
             GlassSurface(RenderNode("glassSurface"), rs)
         }
 
         val rs = surf.shader
         val node = surf.node
+        val config = LiquidGlass.config
         val r = min(radius, min(rect.width(), rect.height()) / 2f)
             .coerceAtLeast(1f)
-        val bevel = (r * 0.68f).coerceIn(dp(5f), dp(26f))
-        val strength = (r * 0.37f).coerceIn(dp(3f), dp(14f))
+        val bevel = (r * config.surfaceBevelScale).coerceIn(
+            dp(config.surfaceBevelMinDp),
+            dp(config.surfaceBevelMaxDp)
+        )
+        val strength = (r * config.surfaceRefractionScale).coerceIn(
+            dp(config.surfaceRefractionMinDp),
+            dp(config.surfaceRefractionMaxDp)
+        )
 
         val m = dp(24f)
         val li = floor(rect.left - m).toInt()

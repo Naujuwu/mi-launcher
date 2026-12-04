@@ -27,6 +27,8 @@ internal class GlassSurface(
 )
 
 internal object LiquidGlass {
+    var config: LiquidGlassConfig = LiquidGlassConfig.DEFAULT
+
     var shader: RuntimeShader? = null
     var pagesNode: RenderNode? = null
     var glassNode: RenderNode? = null
@@ -48,6 +50,26 @@ internal object LiquidGlass {
             shader != null
     }
 
+    /**
+     * Applies optical parameters shared by the Dock and other glass surfaces.
+     * Geometry and blur radius remain surface-specific.
+     */
+    fun applyOpticalConfig(shader: RuntimeShader) {
+        val c = config
+        shader.setFloatUniform("saturation", c.saturation)
+        shader.setFloatUniform("whiteTint", c.whiteTint)
+        shader.setFloatUniform(
+            "brightDarkening",
+            c.brightBackgroundDarkening
+        )
+        shader.setFloatUniform("specularStrength", c.specularStrength)
+        shader.setFloatUniform("edgeBase", c.edgeBaseHighlight)
+        shader.setFloatUniform(
+            "edgeDirectional",
+            c.edgeDirectionalHighlight
+        )
+    }
+
     fun install(
         home: HomeView,
         bmp: Bitmap,
@@ -57,6 +79,7 @@ internal object LiquidGlass {
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
 
+        val c = config
         val runtimeShader = RuntimeShader(GLASS_AGSL)
         val backgroundShader = BitmapShader(
             bmp,
@@ -71,14 +94,15 @@ internal object LiquidGlass {
         runtimeShader.setInputShader("bg", backgroundShader)
         runtimeShader.setFloatUniform("wall", wallX, wallY)
         runtimeShader.setFloatUniform("scale", scale)
-        runtimeShader.setFloatUniform("radius", home.dp(38f))
-        runtimeShader.setFloatUniform("bevel", home.dp(26f))
-        runtimeShader.setFloatUniform("strength", home.dp(14f))
-        runtimeShader.setFloatUniform("blurR", home.dp(4f))
-        runtimeShader.setFloatUniform("hairW", home.dp(1.4f))
+        runtimeShader.setFloatUniform("radius", home.dp(c.cornerRadiusDp))
+        runtimeShader.setFloatUniform("bevel", home.dp(c.bevelDp))
+        runtimeShader.setFloatUniform("strength", home.dp(c.refractionDp))
+        runtimeShader.setFloatUniform("blurR", home.dp(c.dockBlurRadiusDp))
+        runtimeShader.setFloatUniform("hairW", home.dp(c.edgeWidthDp))
         runtimeShader.setFloatUniform("size", 1f, 1f)
         runtimeShader.setFloatUniform("inset", 0f, 0f)
         runtimeShader.setFloatUniform("origin", 0f, 0f)
+        applyOpticalConfig(runtimeShader)
 
         shader = runtimeShader
         bgShader = backgroundShader

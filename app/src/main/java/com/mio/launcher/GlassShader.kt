@@ -14,6 +14,13 @@ uniform float strength;
 uniform float blurR;
 uniform float hairW;
 
+uniform float saturation;
+uniform float whiteTint;
+uniform float brightDarkening;
+uniform float specularStrength;
+uniform float edgeBase;
+uniform float edgeDirectional;
+
 float4 sampleScene(float2 p) {
     float4 c = float4(content.eval(p));
     float4 w = float4(bg.eval((p + origin + wall) / scale));
@@ -58,18 +65,19 @@ half4 main(float2 p) {
     float4 col = blurDisc(shifted);
 
     float lum = dot(col.rgb, float3(0.299, 0.587, 0.114));
-    col.rgb = mix(float3(lum), col.rgb, 1.2);
-    col.rgb = mix(col.rgb, float3(1.0), 0.07);
+    col.rgb = mix(float3(lum), col.rgb, saturation);
+    col.rgb = mix(col.rgb, float3(1.0), whiteTint);
 
-    col.rgb *= 1.0 - 0.14 * smoothstep(0.55, 1.0, lum);
+    col.rgb *= 1.0 - brightDarkening * smoothstep(0.55, 1.0, lum);
 
     float2 L = normalize(float2(-0.6, -0.8));
-    float lit = max(dot(n, L), 0.0) + 0.55 * max(dot(n, -L), 0.0);
+    float lit = max(dot(n, L), 0.0) +
+        0.55 * max(dot(n, -L), 0.0);
     float band = pow(t, 4.0);
-    col.rgb += float3(0.30 * band * lit);
+    col.rgb += float3(specularStrength * band * lit);
 
     float hair = 1.0 - smoothstep(0.0, hairW, depth);
-    col.rgb += float3(hair * (0.08 + 0.45 * lit));
+    col.rgb += float3(hair * (edgeBase + edgeDirectional * lit));
 
     return half4(half3(clamp(col.rgb, 0.0, 1.0)), 1.0);
 }
