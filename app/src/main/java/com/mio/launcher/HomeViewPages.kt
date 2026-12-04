@@ -1,9 +1,11 @@
 package com.mio.launcher
 
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.RenderNode
+import android.graphics.Shader
 import com.mio.launcher.ui.IconRenderer
 import kotlin.math.min
 
@@ -62,7 +64,8 @@ internal fun HomeView.drawHome(canvas: Canvas) {
     }
 
     drawFolderTarget(canvas)
-    drawDragged(canvas)
+    // El elemento arrastrado se dibuja en AppDragOverlayView, por encima de
+    // HomeView, los widgets y las decoraciones de la capa superior.
 }
 
 internal fun HomeView.drawPagesLayer(canvas: Canvas, libIndex: Int) {
@@ -230,12 +233,15 @@ internal fun HomeView.drawDragged(c: Canvas) {
         dragY
     )
 
+    val left = dragX - iconSize / 2f
+    val top = dragY - iconSize / 2f - dp(8f)
+
     if (store.isFolderSlot(slot)) {
         drawFolderIcon(
             c,
             slot,
-            dragX - iconSize / 2f,
-            dragY - iconSize / 2f - dp(8f),
+            left,
+            top,
             iconSize,
             false
         )
@@ -243,8 +249,6 @@ internal fun HomeView.drawDragged(c: Canvas) {
         val app = apps[slot]
 
         if (app == null) {
-            // Sin esto el canvas se quedaba escalado y los "−" de edición
-            // (dibujados después) salían agrandados y desplazados
             c.restore()
             return
         }
@@ -253,15 +257,88 @@ internal fun HomeView.drawDragged(c: Canvas) {
 
         c.drawBitmap(
             app.icon,
-            dragX - iconSize / 2f,
-            dragY - iconSize / 2f - dp(8f),
+            left,
+            top,
             iconPaint
         )
 
         iconPaint.alpha = 255
     }
 
+    // El botón "−" pertenece al elemento: se dibuja en el mismo pase y con
+    // la misma escala para que nunca quede detrás de widgets u otros overlays.
+    if (editMode) {
+        drawDraggedEditBadge(c, left, top, iconSize)
+    }
+
     c.restore()
+}
+
+private fun HomeView.drawDraggedEditBadge(
+    c: Canvas,
+    left: Float,
+    top: Float,
+    size: Float
+) {
+    val r = size * 0.19f
+    val cx = left + size * 0.04f
+    val cy = top + size * 0.04f
+
+    val glass = drawGlass(
+        c,
+        cx - r,
+        cy - r,
+        cx + r,
+        cy + r,
+        r,
+        glassKey(GLASS_KEY_EDIT_BADGE)
+    )
+
+    if (!glass) {
+        menu.badgeFill.shader = LinearGradient(
+            cx - r,
+            cy - r,
+            cx + r,
+            cy + r,
+            intArrayOf(
+                0x99DDF5FF.toInt(),
+                0x779BBED6.toInt(),
+                0x6684A9C8.toInt()
+            ),
+            null,
+            Shader.TileMode.CLAMP
+        )
+
+        menu.badgeRim.shader = LinearGradient(
+            cx,
+            cy - r,
+            cx,
+            cy + r,
+            intArrayOf(
+                0xF2FFFFFF.toInt(),
+                0xD9E9FFFF.toInt(),
+                0xCCFFFFFF.toInt()
+            ),
+            null,
+            Shader.TileMode.CLAMP
+        )
+
+        menu.badgeRim.strokeWidth = dp(1.7f)
+        c.drawCircle(cx, cy, r, menu.badgeFill)
+        c.drawCircle(cx, cy, r, menu.badgeRim)
+    }
+
+    menu.badgeMinus.strokeWidth = dp(2.3f)
+    menu.badgeMinus.color = 0xFFFFFFFF.toInt()
+
+    val half = r * 0.46f
+    c.drawLine(
+        cx - half,
+        cy,
+        cx + half,
+        cy,
+        menu.badgeMinus
+    )
 }
 
 // Eventos táctiles

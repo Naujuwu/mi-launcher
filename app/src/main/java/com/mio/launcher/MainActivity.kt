@@ -1,4 +1,3 @@
-
 package com.mio.launcher
 
 import android.app.Activity
@@ -11,7 +10,9 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -22,6 +23,7 @@ class MainActivity : Activity() {
     private lateinit var widgets: HomeWidgets
 
     private var dockGlassOverlay: DockGlassOverlay? = null
+    private var appDragOverlay: AppDragOverlayView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,6 +48,18 @@ class MainActivity : Activity() {
         widgets = HomeWidgets(this, home)
         setContentView(widgets.root)
         widgets.attach()
+
+        // Última capa visual: la app/carpeta sostenida siempre queda encima
+        // de HomeView, los widgets y las decoraciones de dragOverlay.
+        appDragOverlay = AppDragOverlayView(this, home).also {
+            widgets.root.addView(
+                it,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
 
         // Crear el overlay independiente del Dock.
         dockGlassOverlay = DockGlassOverlay(
@@ -171,6 +185,13 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        appDragOverlay?.let {
+            if (::widgets.isInitialized) {
+                widgets.root.removeView(it)
+            }
+        }
+        appDragOverlay = null
+
         widgets.detach()
 
         dockGlassOverlay?.detach()
