@@ -120,7 +120,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
     internal val pillBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = dp(0.7f)
+        strokeWidth = dp(0.9f)
     }
 
     internal val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -806,8 +806,14 @@ class HomeView(internal val act: Activity) : View(act) {
 
         if (w == 0f || h == 0f) return
 
-        val dockH = dockIcon + dp(38f)
-        val dockSide = w * 0.032f
+        // Proporciones medidas sobre el Dock de iOS 27 (en unidades de icono):
+        // margen interior 0,305 en los cuatro lados, alto 1,61 y los iconos
+        // repartidos con el paso de siempre
+        val dockPad = dockIcon * 0.305f
+        val dockH = dockIcon + 2f * dockPad
+        val dockSlot = w * 0.2205f
+        val dockSide = (w / 2f - 2f * dockSlot) +
+            (dockSlot - dockIcon) / 2f - dockPad
         val dockBottom = h - bottomInset - dp(4f)
 
         dockRect.set(
@@ -822,24 +828,30 @@ class HomeView(internal val act: Activity) : View(act) {
             dockRect.top,
             0f,
             dockRect.bottom,
-            0x66FFFFFF,
-            0x40FFFFFF,
+            0x34FFFFFF,
+            0x26FFFFFF,
             Shader.TileMode.CLAMP
         )
 
         dockPitch = w * 0.2205f
         dockLeft = w / 2f - 2f * dockPitch
 
-        pillH = dp(26f)
-        pillTop = dockRect.top - dp(16f) - pillH
+        // Pill de Search: 0,463 del icono de alto, como en iOS 27
+        pillH = dockIcon * 0.463f
+        pillTop = dockRect.top - dp(18f) - pillH
 
         pillBorder.shader = LinearGradient(
             0f,
             pillTop,
             0f,
             pillTop + pillH,
-            0x80FFFFFF.toInt(),
-            0x1AFFFFFF,
+            intArrayOf(
+                0xA6FFFFFF.toInt(),
+                0x30FFFFFF,
+                0x30FFFFFF,
+                0x8CFFFFFF.toInt()
+            ),
+            floatArrayOf(0f, 0.30f, 0.70f, 1f),
             Shader.TileMode.CLAMP
         )
 
