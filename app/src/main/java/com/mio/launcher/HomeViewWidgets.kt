@@ -325,8 +325,17 @@ internal class HomeRoot(
         }
 
         override fun dispatchDraw(canvas: Canvas) {
+            // Paso 1: lo de los demás widgets (etiquetas, puntos, botones)
+            w.layer.drawOverlayDecorations(canvas, false)
+
+            // Paso 2: fondo de pila del widget sujeto
+            w.layer.drawHeldPlate(canvas)
+
+            // Paso 3: la vista del widget sujeto (promovida a esta capa)
             super.dispatchDraw(canvas)
-            w.layer.drawOverlayDecorations(canvas)
+
+            // Paso 4: todo lo del widget sujeto va por encima del resto
+            w.layer.drawOverlayDecorations(canvas, true)
             w.layer.drawWidgetMenu(canvas)
         }
     }
@@ -579,64 +588,101 @@ internal class WidgetLayer(
     }
     private val arcRect = RectF()
 
-    // En modo de edición, las pilas tienen una placa de cristal azul detrás
+    // Widget que el dedo tiene sujeto (arrastrándolo o con su menú abierto):
+    // todo lo suyo se dibuja por encima del resto de la pantalla
+    internal fun heldItem(): WidgetItem? {
+        val d = dragItem
+
+        if (d != null && dragging) return d
+
+        return w.menuLeader
+    }
+
+    // Los widgets no sujetos dibujan aquí su placa de pila (detrás de todo)
     override fun onDraw(c: Canvas) {
         super.onDraw(c)
 
-        val home = w.home
+        val held = heldItem()
 
         for (item in w.items.values) {
-            if (item.stackLeader >= 0 || item.stack.size < 2) continue
-            if (item.view == null || !w.baseRect(item, dr)) continue
+            if (item === held) continue
 
-            // Fuera de edición la placa solo se ve mientras la pila se desliza
-            val sliding = item.scroll != 0f
-
-            if (!home.editMode && !sliding) continue
-
-            val plateA = if (home.editMode) {
-                1f
-            } else {
-                (abs(item.scroll) / home.dp(STACK_GAP_DP)).coerceIn(0f, 1f)
-            }
-
-            val shift = w.pageShift(item)
-
-            if (abs(shift) >= home.width) continue
-
-            val isDragged = item === dragItem && dragging
-            val dx = if (isDragged) dragDx else 0f
-            val dy = if (isDragged) dragDy else 0f
-
-            val inf = home.dp(5f)
-
-            val left = dr.left + shift + dx - inf
-            val top = dr.top + dy - inf
-            val width = dr.width() + inf * 2f
-            val height = dr.height() + inf * 2f
-
-            val path = widgetShape(
-                width,
-                height,
-                home.iconSize * WIDGET_RADIUS + inf
-            )
-
-            path.offset(left, top)
-
-            plateRim.strokeWidth = home.dp(1.2f)
-
-            val fillColor = plateFill.color
-            val rimA = plateRim.alpha
-
-            plateFill.alpha = (plateFill.alpha * plateA).toInt()
-            plateRim.alpha = (rimA * plateA).toInt()
-
-            c.drawPath(path, plateFill)
-            c.drawPath(path, plateRim)
-
-            plateFill.color = fillColor
-            plateRim.alpha = rimA
+            drawStackPlate(c, item)
         }
+    }
+
+    // La placa del widget sujeto se dibuja en la capa superior, justo
+    // debajo de su vista, para que quede encima de cualquier otra cosa
+    internal fun drawHeldPlate(c: Canvas) {
+        val held = heldItem() ?: return
+
+        // Con una hoja o un diálogo encima no se dibuja nada por encima
+        val home = w.home
+
+        if (
+            home.openFolderId != null ||
+            home.widgetSheetOpen ||
+            home.editMenuOpen ||
+            home.renameEdit != null
+        ) return
+
+        drawStackPlate(c, held)
+    }
+
+    // En modo de edición, las pilas tienen una placa de cristal azul detrás
+    private fun drawStackPlate(c: Canvas, item: WidgetItem) {
+        val home = w.home
+
+        if (item.stackLeader >= 0 || item.stack.size < 2) return
+        if (item.view == null || !w.baseRect(item, dr)) return
+
+        // Fuera de edición la placa solo se ve mientras la pila se desliza
+        val sliding = item.scroll != 0f
+
+        if (!home.editMode && !sliding) return
+
+        val plateA = if (home.editMode) {
+            1f
+        } else {
+            (abs(item.scroll) / home.dp(STACK_GAP_DP)).coerceIn(0f, 1f)
+        }
+
+        val shift = w.pageShift(item)
+
+        if (abs(shift) >= home.width) return
+
+        val isDragged = item === dragItem && dragging
+        val dx = if (isDragged) dragDx else 0f
+        val dy = if (isDragged) dragDy else 0f
+
+        val inf = home.dp(5f)
+
+        val left = dr.left + shift + dx - inf
+        val top = dr.top + dy - inf
+        val width = dr.width() + inf * 2f
+        val height = dr.height() + inf * 2f
+
+        val path = widgetShape(
+            width,
+            height,
+            home.iconSize * WIDGET_RADIUS + inf
+        )
+
+        path.offset(left, top)
+
+        plateRim.strokeWidth = home.dp(1.2f)
+
+        val fillColor = plateFill.color
+        val rimA = plateRim.alpha
+
+        plateFill.alpha = (plateFill.alpha * plateA).toInt()
+        plateRim.alpha = (rimA * plateA).toInt()
+
+        c.drawPath(path, plateFill)
+        c.drawPath(path, plateRim)
+
+        plateFill.color = fillColor
+        plateRim.alpha = rimA
     }
 
     private var downX = 0f
@@ -696,6 +742,12 @@ internal class WidgetLayer(
     }
 
     // ── Reparto de toques ──
+
+    // Un widget real (lista, scroll...) pedía que nadie le quitara el gesto y
+    // así un deslizamiento nunca llegaba a la capa: la capa decide siempre
+    // si es toque, deslizamiento o mantener pulsado
+    override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
+    }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         // Con el menú abierto la capa se queda con todos los toques
@@ -1116,8 +1168,12 @@ internal class WidgetLayer(
     // Las etiquetas y los botones de widgets se dibujan siempre en la capa
     // superior de HomeRoot, nunca detrás de HomeView. Así permanecen visibles
     // y sincronizados durante los cambios de página y el arrastre.
-    internal fun drawOverlayDecorations(c: Canvas) {
+    // heldPass = false: widgets no sujetos (van debajo del sujeto);
+    // heldPass = true: solo el widget sujeto (va encima de todo)
+    internal fun drawOverlayDecorations(c: Canvas, heldPass: Boolean) {
         val home = w.home
+
+        val held = heldItem()
 
         // No dibujar etiquetas ni botones por encima de hojas y diálogos.
         if (
@@ -1151,6 +1207,7 @@ internal class WidgetLayer(
 
         for (item in w.items.values) {
             if (item.stackLeader >= 0) continue
+            if ((item === held) != heldPass) continue
             if (item.view == null || !w.baseRect(item, dr)) continue
 
             val shift = w.pageShift(item)
@@ -1165,7 +1222,12 @@ internal class WidgetLayer(
             val right = dr.right + shift + dx
             val bottom = dr.bottom + dy
 
-            val labelText = if (w.menuLeader === item) "" else w.activeOf(item).label
+            // Sin etiquetas en la página de Widgets
+            val labelText = if (w.menuLeader === item || item.page == TODAY_PAGE) {
+                ""
+            } else {
+                w.activeOf(item).label
+            }
 
             val shown = if (labelText.isNotEmpty()) {
                 home.fit(labelText, (right - left) - home.dp(6f))
@@ -2508,15 +2570,21 @@ internal class HomeWidgets(
         menuT = 0f
         menuLeader = item
 
+        // El widget (y todo lo suyo) pasa por encima del resto de la pantalla
+        root.promoteDraggedView(activeOf(item))
+        layer.invalidate()
+
         home.invalidate()
         root.dragOverlay.invalidate()
     }
 
     internal fun closeMenu() {
-        if (menuLeader == null) return
+        val leaving = menuLeader ?: return
 
         menuLeader = null
         menuT = 0f
+
+        root.restoreDraggedView(activeOf(leaving))
 
         home.invalidate()
         layer.invalidate()
