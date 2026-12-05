@@ -257,11 +257,42 @@ internal fun HomeView.drawPill(c: Canvas) {
     }
 }
 
+// Radio del Dock: cápsula casi completa, como el de iOS 26/27 (antes era un
+// rectángulo redondeado de 38 dp que se veía más cuadrado)
+internal fun HomeView.dockCornerRadius(h: Float = dockRect.height()): Float =
+    h / 2f * 0.96f
+
+// Borde de cristal del Dock: línea fina que brilla arriba y abajo y casi
+// desaparece en los laterales; sin las curvas de brillo antiguas (iOS 27
+// quitó los reflejos especulares dinámicos de la pantalla de inicio)
+internal fun HomeView.drawDockRim(c: Canvas, rect: RectF, radius: Float) {
+    val sw = dp(1f)
+    val r = RectF(rect)
+
+    r.inset(sw / 2f, sw / 2f)
+
+    glassPaint.style = Paint.Style.STROKE
+    glassPaint.strokeWidth = sw
+    glassPaint.color = Color.WHITE
+
+    glassPaint.shader = LinearGradient(
+        0f, rect.top, 0f, rect.bottom,
+        intArrayOf(0x99FFFFFF.toInt(), 0x1FFFFFFF, 0x1FFFFFFF, 0x66FFFFFF),
+        floatArrayOf(0f, 0.30f, 0.70f, 1f),
+        Shader.TileMode.CLAMP
+    )
+
+    c.drawRoundRect(r, radius - sw / 2f, radius - sw / 2f, glassPaint)
+
+    glassPaint.shader = null
+    glassPaint.style = Paint.Style.FILL
+}
+
 internal fun HomeView.drawDock(c: Canvas) {
     // Si el overlay está activo, él dibuja el Dock completo.
     if (DockGlassOverlayRegistry.isActive(this)) return
 
-    val rad = dp(38f)
+    val rad = dockCornerRadius()
 
     glassPaint.style = Paint.Style.FILL
     glassPaint.color = Color.WHITE
@@ -276,19 +307,15 @@ internal fun HomeView.drawDock(c: Canvas) {
 
     glassPaint.shader = null
 
+    // strength 0: solo los degradados suaves, sin las líneas curvas
     drawLiquidRefraction(
         c,
         dockRect,
         rad,
-        1f
+        0f
     )
 
-    c.drawRoundRect(
-        dockRect,
-        rad,
-        rad,
-        borderPaint
-    )
+    drawDockRim(c, dockRect, rad)
 
     drawDockIcons(c)
 }
