@@ -48,6 +48,10 @@ internal const val EDIT_HOLD_MS = 1600L
 // Espacio vacío: entra al modo de edición casi de inmediato, como en iOS
 internal const val EDIT_EMPTY_MS = 600L
 
+// En modo de edición, una app solo se arrastra si el dedo estuvo quieto
+// este tiempo; un deslizamiento más rápido cambia de página
+internal const val EDIT_DRAG_ARM_MS = 180L
+
 // Biblioteca: tiempo (desde que tocas) para empezar a arrastrar una app
 internal const val LIB_DRAG_MS = 650L
 
@@ -268,6 +272,7 @@ class HomeView(internal val act: Activity) : View(act) {
     internal var downX = 0f
     internal var downY = 0f
     internal var lastX = 0f
+    internal var pressTime = 0L
     internal var lastY = 0f
 
     internal var pressInDock = false
@@ -378,6 +383,9 @@ class HomeView(internal val act: Activity) : View(act) {
             pressIndex,
             currentPage
         ) ?: return@Runnable
+
+        // Los widgets los gestiona su propia capa (HomeViewWidgets.kt)
+        if (store.isWidgetSlot(pkg)) return@Runnable
 
         if (editMode) {
             startDrag(pkg)
@@ -1045,6 +1053,7 @@ class HomeView(internal val act: Activity) : View(act) {
                 lastY = e.y
 
                 mode = MODE_PRESS
+                pressTime = e.eventTime
 
                 val onLib = libOnPage()
                 val d = if (onLib) -1 else dockCellAt(e.x, e.y)
@@ -1109,7 +1118,13 @@ class HomeView(internal val act: Activity) : View(act) {
                                     currentPage
                                 )
 
-                                if (p != null) {
+                                // Un widget no es una app, y un deslizamiento
+                                // rápido sobre una app cambia de página
+                                if (
+                                    p != null &&
+                                    !store.isWidgetSlot(p) &&
+                                    e.eventTime - pressTime >= EDIT_DRAG_ARM_MS
+                                ) {
                                     startDrag(p)
                                     return true
                                 }
@@ -1207,7 +1222,11 @@ class HomeView(internal val act: Activity) : View(act) {
                             currentPage
                         )
 
-                        if (slot != null && !editMode) {
+                        if (
+                            slot != null &&
+                            !store.isWidgetSlot(slot) &&
+                            !editMode
+                        ) {
                             activateSlot(slot)
                         } else if (
                             slot == null &&
