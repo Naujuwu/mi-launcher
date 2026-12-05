@@ -137,15 +137,19 @@ internal fun HomeView.drawEditBadges(c: Canvas) {
         }
     }
 
-    // Dock
+    // Dock (sale de la pantalla junto con la página de Widgets)
     if (libProgress() > 0.01f) return
+
+    val dockShift = todayDockShift()
+
+    if (dockShift >= width) return
 
     for (i in store.dock.indices) {
         val pkg = store.dock[i] ?: continue
 
         if (pkg == dragPkg) continue
 
-        val left = dockLeft + (i + 0.5f) * dockPitch - dockIcon / 2f
+        val left = dockLeft + (i + 0.5f) * dockPitch - dockIcon / 2f + dockShift
         val top = dockRect.centerY() - dockIcon / 2f
 
         drawEditBadge(c, left, top, dockIcon)
@@ -187,6 +191,9 @@ internal fun HomeView.editBadgeTap(x: Float, y: Float): Boolean {
             }
         }
     }
+
+    // En la página de Widgets el dock no está
+    if (todayDockHidden()) return false
 
     for (i in store.dock.indices) {
         val pkg = store.dock[i] ?: continue
