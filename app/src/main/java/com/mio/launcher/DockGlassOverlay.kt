@@ -152,13 +152,13 @@ internal class DockGlassOverlay(
         window.setBackgroundDrawable(
             GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                setColor(0x38FFFFFF)
+                setColor(0x2AFFFFFF)
                 cornerRadius = home.dockCornerRadius()
             }
         )
 
         window.setBackgroundBlurRadius(
-            home.dp(28f).toInt()
+            home.dp(14f).toInt()
         )
 
         window.clearFlags(

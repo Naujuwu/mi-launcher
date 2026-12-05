@@ -137,10 +137,14 @@ internal fun HomeView.drawPill(c: Canvas) {
     val n = store.pages.size - 1
     val label = "Search"
 
+    // Medidas del pill de iOS 27 en unidades de su alto: icono 0,30,
+    // hueco 0,18, margen lateral 0,44 y texto 0,41
+    searchText.textSize = pillH * 0.41f
+
     val tw = searchText.measureText(label)
-    val iconW = dp(11f)
-    val gap = dp(5f)
-    val padH = dp(24f)
+    val iconW = pillH * 0.30f
+    val gap = pillH * 0.18f
+    val padH = pillH * 0.88f
 
     val searchW = iconW + gap + tw + padH
     val dotGap = dp(10f)
@@ -167,7 +171,7 @@ internal fun HomeView.drawPill(c: Canvas) {
 
     glassPaint.style = Paint.Style.FILL
     glassPaint.shader = null
-    glassPaint.color = 0x20FFFFFF
+    glassPaint.color = 0x1CFFFFFF
 
     c.drawRoundRect(
         pillRect,
@@ -180,7 +184,7 @@ internal fun HomeView.drawPill(c: Canvas) {
         c,
         pillRect,
         radius,
-        0.85f
+        0f
     )
 
     val outline = RectF(pillRect)
@@ -208,7 +212,7 @@ internal fun HomeView.drawPill(c: Canvas) {
             "magnifyingglass",
             startX + iconW / 2f,
             cy,
-            dp(12f),
+            pillH * 0.46f,
             magPaint.color,
             255,
             0.075f,
@@ -260,13 +264,13 @@ internal fun HomeView.drawPill(c: Canvas) {
 // Radio del Dock: cápsula casi completa, como el de iOS 26/27 (antes era un
 // rectángulo redondeado de 38 dp que se veía más cuadrado)
 internal fun HomeView.dockCornerRadius(h: Float = dockRect.height()): Float =
-    h / 2f * 0.96f
+    h * 0.42f
 
 // Borde de cristal del Dock: línea fina que brilla arriba y abajo y casi
 // desaparece en los laterales; sin las curvas de brillo antiguas (iOS 27
 // quitó los reflejos especulares dinámicos de la pantalla de inicio)
 internal fun HomeView.drawDockRim(c: Canvas, rect: RectF, radius: Float) {
-    val sw = dp(1f)
+    val sw = dp(1.2f)
     val r = RectF(rect)
 
     r.inset(sw / 2f, sw / 2f)
@@ -277,8 +281,8 @@ internal fun HomeView.drawDockRim(c: Canvas, rect: RectF, radius: Float) {
 
     glassPaint.shader = LinearGradient(
         0f, rect.top, 0f, rect.bottom,
-        intArrayOf(0x99FFFFFF.toInt(), 0x1FFFFFFF, 0x1FFFFFFF, 0x66FFFFFF),
-        floatArrayOf(0f, 0.30f, 0.70f, 1f),
+        intArrayOf(0xB8FFFFFF.toInt(), 0x38FFFFFF, 0x30FFFFFF, 0x99FFFFFF.toInt()),
+        floatArrayOf(0f, 0.25f, 0.75f, 1f),
         Shader.TileMode.CLAMP
     )
 
@@ -306,14 +310,6 @@ internal fun HomeView.drawDock(c: Canvas) {
     )
 
     glassPaint.shader = null
-
-    // strength 0: solo los degradados suaves, sin las líneas curvas
-    drawLiquidRefraction(
-        c,
-        dockRect,
-        rad,
-        0f
-    )
 
     drawDockRim(c, dockRect, rad)
 
