@@ -79,16 +79,16 @@ class HomeView(internal val act: Activity) : View(act) {
 
     internal val iconPx = (resources.displayMetrics.widthPixels * 0.16f).toInt()
     internal val iconSize = iconPx.toFloat()
-    internal val dockIcon = iconSize * 1.06f
+    internal val dockIcon = iconSize
 
     internal val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     internal val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
-        textSize = iconSize * 0.19f
-        typeface = SfFont.regular()
-        letterSpacing = 0.01f
+        textSize = iconSize * 0.20f
+        typeface = SfFont.medium()
+        letterSpacing = 0.05f
         setShadowLayer(dp(2f), 0f, dp(0.5f), 0x73000000)
     }
 
@@ -108,6 +108,7 @@ class HomeView(internal val act: Activity) : View(act) {
         color = Color.WHITE
         textSize = dp(11f)
         typeface = SfFont.medium()
+        letterSpacing = 0.04f
         setShadowLayer(dp(2f), 0f, dp(0.5f), 0x73000000)
     }
 
@@ -809,12 +810,14 @@ class HomeView(internal val act: Activity) : View(act) {
         // Proporciones medidas sobre el Dock de iOS 27 (en unidades de icono):
         // margen interior 0,305 en los cuatro lados, alto 1,61 y los iconos
         // repartidos con el paso de siempre
-        val dockPad = dockIcon * 0.305f
+        val dockPad = dockIcon * 0.353f
         val dockH = dockIcon + 2f * dockPad
         val dockSlot = w * 0.2205f
         val dockSide = (w / 2f - 2f * dockSlot) +
             (dockSlot - dockIcon) / 2f - dockPad
-        val dockBottom = h - bottomInset - dp(4f)
+        // En iOS el Dock queda a 0,0314 del ancho del borde inferior (sobre
+        // el indicador de inicio), no por encima de la zona de gestos
+        val dockBottom = h - minOf(bottomInset + dp(4f), w * 0.0314f)
 
         dockRect.set(
             dockSide,
@@ -828,8 +831,8 @@ class HomeView(internal val act: Activity) : View(act) {
             dockRect.top,
             0f,
             dockRect.bottom,
-            0x34FFFFFF,
-            0x26FFFFFF,
+            0x3CFFFFFF,
+            0x2CFFFFFF,
             Shader.TileMode.CLAMP
         )
 
@@ -837,7 +840,7 @@ class HomeView(internal val act: Activity) : View(act) {
         dockLeft = w / 2f - 2f * dockPitch
 
         // Pill de Search: 0,463 del icono de alto, como en iOS 27
-        pillH = dockIcon * 0.463f
+        pillH = dockIcon * 0.461f
         pillTop = dockRect.top - dp(18f) - pillH
 
         pillBorder.shader = LinearGradient(
