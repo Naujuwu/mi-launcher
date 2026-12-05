@@ -171,7 +171,7 @@ internal fun HomeView.drawPill(c: Canvas) {
 
     glassPaint.style = Paint.Style.FILL
     glassPaint.shader = null
-    glassPaint.color = 0x1CFFFFFF
+    glassPaint.color = 0x26FFFFFF
 
     c.drawRoundRect(
         pillRect,
@@ -261,15 +261,60 @@ internal fun HomeView.drawPill(c: Canvas) {
     }
 }
 
-// Radio del Dock: cápsula casi completa, como el de iOS 26/27 (antes era un
-// rectángulo redondeado de 38 dp que se veía más cuadrado)
+// Radio del Dock cuando se dibuja con una ventana de blur (la máscara del
+// blur solo admite esquinas circulares)
 internal fun HomeView.dockCornerRadius(h: Float = dockRect.height()): Float =
-    h * 0.42f
+    h * 0.40f
+
+// Forma del Dock de iOS: extremos casi completos pero alargados (el alto
+// entero es curva y en horizontal la curva se extiende ~1,75 veces más),
+// como en la captura de iOS real
+internal fun dockShapePath(rect: RectF): Path {
+    val b = rect.height() / 2f
+    val a = minOf(b * 1.75f, rect.width() / 2f)
+    val e = 0.92
+
+    val cx = floatArrayOf(rect.right - a, rect.right - a, rect.left + a, rect.left + a)
+    val cy = floatArrayOf(rect.top + b, rect.bottom - b, rect.bottom - b, rect.top + b)
+    val a0 = doubleArrayOf(-Math.PI / 2, 0.0, Math.PI / 2, Math.PI)
+
+    val path = Path()
+    var first = true
+
+    for (k in 0 until 4) {
+        for (i in 0..24) {
+            val t = a0[k] + (Math.PI / 2) * i / 24
+            val co = Math.cos(t)
+            val si = Math.sin(t)
+
+            val px = (cx[k] + Math.signum(co) * Math.pow(Math.abs(co), e) * a).toFloat()
+            val py = (cy[k] + Math.signum(si) * Math.pow(Math.abs(si), e) * b).toFloat()
+
+            if (first) {
+                path.moveTo(px, py)
+                first = false
+            } else {
+                path.lineTo(px, py)
+            }
+        }
+    }
+
+    path.close()
+
+    return path
+}
 
 // Borde de cristal del Dock: línea fina que brilla arriba y abajo y casi
 // desaparece en los laterales; sin las curvas de brillo antiguas (iOS 27
-// quitó los reflejos especulares dinámicos de la pantalla de inicio)
-internal fun HomeView.drawDockRim(c: Canvas, rect: RectF, radius: Float) {
+// quitó los reflejos especulares dinámicos de la pantalla de inicio).
+// elliptical = true usa la forma alargada de iOS; false, esquinas circulares
+// (las del blur de ventana)
+internal fun HomeView.drawDockRim(
+    c: Canvas,
+    rect: RectF,
+    radius: Float,
+    elliptical: Boolean = false
+) {
     val sw = dp(1.2f)
     val r = RectF(rect)
 
@@ -286,7 +331,11 @@ internal fun HomeView.drawDockRim(c: Canvas, rect: RectF, radius: Float) {
         Shader.TileMode.CLAMP
     )
 
-    c.drawRoundRect(r, radius - sw / 2f, radius - sw / 2f, glassPaint)
+    if (elliptical) {
+        c.drawPath(dockShapePath(r), glassPaint)
+    } else {
+        c.drawRoundRect(r, radius - sw / 2f, radius - sw / 2f, glassPaint)
+    }
 
     glassPaint.shader = null
     glassPaint.style = Paint.Style.FILL
@@ -296,22 +345,15 @@ internal fun HomeView.drawDock(c: Canvas) {
     // Si el overlay está activo, él dibuja el Dock completo.
     if (DockGlassOverlayRegistry.isActive(this)) return
 
-    val rad = dockCornerRadius()
-
     glassPaint.style = Paint.Style.FILL
     glassPaint.color = Color.WHITE
     glassPaint.shader = dockShader
 
-    c.drawRoundRect(
-        dockRect,
-        rad,
-        rad,
-        glassPaint
-    )
+    c.drawPath(dockShapePath(dockRect), glassPaint)
 
     glassPaint.shader = null
 
-    drawDockRim(c, dockRect, rad)
+    drawDockRim(c, dockRect, 0f, true)
 
     drawDockIcons(c)
 }
