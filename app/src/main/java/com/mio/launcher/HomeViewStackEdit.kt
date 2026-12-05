@@ -635,9 +635,36 @@ private class StackEditor(
             plusRect.set(pm, topY, pm + pw, topY + ph)
             checkRect.set(nw - pm - pw, topY, nw - pm, topY + ph)
 
-            // Tamaño de las tarjetas: como el widget de la pila
+            // Tamaño de las tarjetas: como el widget de la pila. Se mide el
+            // rectángulo real del widget en su página (baseRect); lastW y
+            // lastH solo son el plan B, porque pueden valer -1 o estar
+            // desfasados (widget oculto, recién añadido, página que no es
+            // la actual) y entonces la tarjeta salía con otra proporción
             val l = leaderNow()
-            val wide = (l?.cw ?: 2) >= 4
+
+            var rw = 0f
+            var rh = 0f
+
+            if (l != null && w.baseRect(l, tmp)) {
+                rw = tmp.width()
+                rh = tmp.height()
+            }
+
+            if ((rw <= 1f || rh <= 1f) && l != null &&
+                l.lastW > 0 && l.lastH > 0
+            ) {
+                rw = l.lastW.toFloat()
+                rh = l.lastH.toFloat()
+            }
+
+            if (rw <= 1f || rh <= 1f) {
+                rw = (l?.cw ?: 2).toFloat()
+                rh = (l?.ch ?: 2).toFloat()
+            }
+
+            // Ancho = 4 columnas (4x2, 4x4) o cualquier widget claramente
+            // apaisado: usa el contenedor grande de iOS
+            val wide = (l?.cw ?: 2) >= 4 || rw / rh >= 1.3f
 
             // El contenedor siempre va centrado en el mismo punto; el de los
             // widgets anchos (4x2 y 4x4) es más grande, como en iOS
@@ -656,11 +683,7 @@ private class StackEditor(
             boxPath.reset()
             boxPath.addRoundRect(box, boxRad, boxRad, Path.Direction.CW)
 
-            val ratio = if (l != null && l.lastW > 0 && l.lastH > 0) {
-                l.lastH.toFloat() / l.lastW.toFloat()
-            } else {
-                1f
-            }
+            val ratio = rh / rw
 
             cardW = (if (wide) 888f else 487f) * s
             cardH = cardW * ratio
