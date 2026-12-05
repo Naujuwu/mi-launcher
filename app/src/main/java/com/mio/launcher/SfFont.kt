@@ -289,7 +289,7 @@ internal object SfSymbols {
 /**
  * Fuente SF Pro como texto por defecto del launcher.
  *
- * Usa assets/fonts/SFProRegular.ttf y assets/fonts/SF Pro - Semibold.ttf.
+ * Usa assets/fonts/SF-Pro.ttf (variable) y assets/fonts/SF-Pro-Text-Semibold.otf.
  * Si algún archivo falta o falla, cae a la fuente del sistema.
  *
  * Uso:  SfFont.init(context)  (una vez, en MainActivity)
@@ -297,8 +297,8 @@ internal object SfSymbols {
  */
 internal object SfFont {
 
-    private const val REGULAR_ASSET = "fonts/SFProRegular.ttf"
-    private const val SEMIBOLD_ASSET = "fonts/SF Pro - Semibold.ttf"
+    private const val REGULAR_ASSET = "fonts/SF-Pro.ttf"
+    private const val SEMIBOLD_ASSET = "fonts/SF-Pro-Text-Semibold.otf"
 
     @Volatile
     private var regularTf: Typeface? = null
@@ -309,13 +309,22 @@ internal object SfFont {
     @Volatile
     private var mediumTf: Typeface? = null
 
+    private fun variable(assets: android.content.res.AssetManager, weight: Int): Typeface? =
+        try {
+            Typeface.Builder(assets, REGULAR_ASSET)
+                .setFontVariationSettings("'wght' $weight")
+                .build()
+        } catch (e: Throwable) {
+            null
+        }
+
     fun init(context: Context) {
         val assets = context.applicationContext.assets
 
         if (regularTf == null) {
-            regularTf = try {
+            regularTf = variable(assets, 400) ?: try {
                 Typeface.createFromAsset(assets, REGULAR_ASSET)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 null
             }
         }
@@ -323,19 +332,13 @@ internal object SfFont {
         if (semiboldTf == null) {
             semiboldTf = try {
                 Typeface.createFromAsset(assets, SEMIBOLD_ASSET)
-            } catch (e: Exception) {
-                null
+            } catch (e: Throwable) {
+                variable(assets, 600)
             }
         }
 
         if (mediumTf == null) {
-            val base = regularTf
-
-            mediumTf = if (base != null && android.os.Build.VERSION.SDK_INT >= 28) {
-                Typeface.create(base, 500, false)
-            } else {
-                base
-            }
+            mediumTf = variable(assets, 500) ?: regularTf
         }
     }
 
