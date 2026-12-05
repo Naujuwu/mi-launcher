@@ -831,8 +831,8 @@ class HomeView(internal val act: Activity) : View(act) {
             dockRect.top,
             0f,
             dockRect.bottom,
+            0x4CFFFFFF,
             0x3CFFFFFF,
-            0x2CFFFFFF,
             Shader.TileMode.CLAMP
         )
 
