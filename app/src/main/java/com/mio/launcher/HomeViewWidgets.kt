@@ -2327,7 +2327,7 @@ internal class HomeWidgets(
             val rows = home.rowsOf(p)
 
             for (row in 0..(rows - ch)) {
-                for (col in 0..(cols - cw)) {
+                for (col in 0..(cols - cw) step colStep(cw)) {
                     var free = true
 
                     for (r in 0 until ch) {
@@ -2360,9 +2360,12 @@ internal class HomeWidgets(
         val padX = (home.cellW - home.iconSize) / 2f
         val padY = (home.cellH - home.iconSize - home.dp(18f)) / 2f
 
-        val col = ((tmp.left + dx - home.gridLeft - padX) / home.cellW)
-            .roundToInt()
-            .coerceIn(0, home.cols - item.cw)
+        val col = snapCol(
+            item.cw,
+            ((tmp.left + dx - home.gridLeft - padX) / home.cellW)
+                .roundToInt()
+                .coerceIn(0, home.cols - item.cw)
+        )
 
         // tmp ya incluye el desplazamiento de la página de origen; la fila se
         // calcula sobre la página donde se suelta
@@ -2392,6 +2395,7 @@ internal class HomeWidgets(
 
         if (col < 0 || row < 0) return false
         if (col + item.cw > cols || row + item.ch > home.rowsOf(page)) return false
+        if (col != snapCol(item.cw, col)) return false
 
         val slot = store.widgetSlot(item.id)
 
@@ -2783,14 +2787,14 @@ internal class HomeWidgets(
         }
 
         var page = oldPage
-        var col = leader.col.coerceIn(0, cols - ncw)
+        var col = snapCol(ncw, leader.col.coerceIn(0, cols - ncw))
         var row = leader.row.coerceIn(0, rows - nch)
 
         if (!fits(cells, col, row)) {
             var found = false
 
             loop@ for (r in 0..(rows - nch)) {
-                for (c in 0..(cols - ncw)) {
+                for (c in 0..(cols - ncw) step colStep(ncw)) {
                     if (fits(cells, c, r)) {
                         col = c
                         row = r
@@ -2832,11 +2836,103 @@ internal class HomeWidgets(
 
         refreshPlacements()
 
+        // Los widgets de abajo suben a tapar el hueco
+        compactToday()
+
         if (page != home.currentPage) home.animateToPage(page)
 
         layer.invalidate()
         home.invalidate()
     }
+
+    // Página de Widgets: los widgets suben para tapar los huecos que dejan
+    // al achicarlos o quitarlos. Mantienen su orden de lectura (fila y columna)
+    internal fun compactToday() {
+        val store = home.store
+        val cells = store.pages.getOrNull(TODAY_PAGE) ?: return
+        val cols = home.cols
+
+        if (cols <= 0) return
+
+        val rows = cells.size / cols
+
+        refreshPlacements()
+
+        val lead = items.values
+            .filter { it.stackLeader < 0 && it.page == TODAY_PAGE }
+            .sortedWith(compareBy({ it.row }, { it.col }))
+
+        if (lead.isEmpty()) return
+
+        val old = cells.copyOf()
+
+        for (i in cells.indices) {
+            if (store.isWidgetSlot(cells[i])) cells[i] = null
+        }
+
+        var changed = false
+
+        for (wi in lead) {
+            var done = false
+
+            loop@ for (r in 0..(rows - wi.ch)) {
+                for (c in 0..(cols - wi.cw) step colStep(wi.cw)) {
+                    var free = true
+
+                    for (rr in 0 until wi.ch) {
+                        for (cc in 0 until wi.cw) {
+                            if (cells[(r + rr) * cols + c + cc] != null) free = false
+                        }
+                    }
+
+                    if (!free) continue
+
+                    val slot = store.widgetSlot(wi.id)
+
+                    for (rr in 0 until wi.ch) {
+                        for (cc in 0 until wi.cw) {
+                            cells[(r + rr) * cols + c + cc] = slot
+                        }
+                    }
+
+                    if (r != wi.row || c != wi.col) changed = true
+
+                    done = true
+                    break@loop
+                }
+            }
+
+            if (!done) {
+                // No cabe todo: se deja la página como estaba
+                for (i in cells.indices) cells[i] = old[i]
+
+                return
+            }
+        }
+
+        if (!changed) return
+
+        store.save()
+        saveMeta()
+
+        refreshPlacements()
+        home.todayClamp()
+
+        layer.invalidate()
+        home.invalidate()
+    }
+
+    // Un widget de 2 columnas solo puede ir en el lado izquierdo o derecho,
+    // nunca en el medio
+    private fun snapCol(cw: Int, col: Int): Int {
+        val cols = home.cols
+
+        if (cw >= cols) return 0
+
+        return if (col < cols / 2) 0 else cols / 2
+    }
+
+    private fun colStep(cw: Int): Int = if (cw >= home.cols) 1 else home.cols / 2
 
     // ── Pilas ──
 
@@ -3065,6 +3161,9 @@ internal class HomeWidgets(
 
     internal fun removeWidget(item: WidgetItem) {
         dropItem(item)
+
+        // Los widgets de abajo suben a tapar el hueco
+        compactToday()
 
         val store = home.store
 
