@@ -46,6 +46,18 @@ internal class DockGlassOverlay(
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
 
+            // Borde de cristal (el fondo y el blur los pone la ventana)
+            home.drawDockRim(
+                canvas,
+                android.graphics.RectF(
+                    0f,
+                    0f,
+                    home.dockRect.width(),
+                    home.dockRect.height()
+                ),
+                home.dockCornerRadius()
+            )
+
             canvas.save()
             canvas.translate(
                 -home.dockRect.left,
@@ -141,7 +153,7 @@ internal class DockGlassOverlay(
             GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 setColor(0x38FFFFFF)
-                cornerRadius = home.dp(38f)
+                cornerRadius = home.dockCornerRadius()
             }
         )
 
