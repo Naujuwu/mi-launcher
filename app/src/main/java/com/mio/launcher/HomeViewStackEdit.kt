@@ -35,6 +35,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -634,17 +635,26 @@ private class StackEditor(
             plusRect.set(pm, topY, pm + pw, topY + ph)
             checkRect.set(nw - pm - pw, topY, nw - pm, topY + ph)
 
-            val boxTop = nh * 0.3286f
+            // Tamaño de las tarjetas: como el widget de la pila
+            val l = leaderNow()
+            val wide = (l?.cw ?: 2) >= 4
 
-            box.set(152f * s, boxTop, 1028f * s, boxTop + 876f * s)
+            // El contenedor siempre va centrado en el mismo punto; el de los
+            // widgets anchos (4x2 y 4x4) es más grande, como en iOS
+            val boxCy = nh * 0.3286f + 438f * s
+            val boxW = (if (wide) 1030f else 876f) * s
+            val boxH = (if (wide) 1031f else 876f) * s
+
+            box.set(
+                nw / 2f - boxW / 2f,
+                boxCy - boxH / 2f,
+                nw / 2f + boxW / 2f,
+                boxCy + boxH / 2f
+            )
 
             boxRad = 150f * s
             boxPath.reset()
             boxPath.addRoundRect(box, boxRad, boxRad, Path.Direction.CW)
-
-            // Tamaño de las tarjetas: como el widget de la pila
-            val l = leaderNow()
-            val wide = (l?.cw ?: 2) >= 4
 
             val ratio = if (l != null && l.lastW > 0 && l.lastH > 0) {
                 l.lastH.toFloat() / l.lastW.toFloat()
@@ -652,19 +662,22 @@ private class StackEditor(
                 1f
             }
 
-            cardW = (if (wide) 700f else 487f) * s
+            cardW = (if (wide) 888f else 487f) * s
             cardH = cardW * ratio
 
-            val maxH = 540f * s
+            val maxH = (if (wide) 640f else 540f) * s
 
             if (cardH > maxH) {
                 cardH = maxH
                 cardW = cardH / ratio
             }
 
-            cardRad = cardW * 0.205f
-            padTop = 194f * s
-            pitch = cardH + 105f * s
+            // Mismo radio de esquina para todos los tamaños
+            cardRad = min(100f * s, 0.25f * min(cardW, cardH))
+
+            // La tarjeta activa queda centrada en el contenedor
+            padTop = (box.height() - cardH) / 2f
+            pitch = cardH + (if (wide) 91f else 105f) * s
 
             circleR = 82f * s
             circleY = max(nh - 476f * s, box.bottom + circleR + 70f * s)
@@ -1004,7 +1017,7 @@ private class StackEditor(
                 0
             }
 
-            val x = box.right + 51f * s
+            val x = box.right + min(51f * s, (width - box.right) / 2f)
             val gap = 52f * s
             val r = 12f * s
             val startY = box.centerY() - (n - 1) * gap / 2f

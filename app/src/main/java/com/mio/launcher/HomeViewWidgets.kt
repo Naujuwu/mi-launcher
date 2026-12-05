@@ -229,6 +229,11 @@ private class WidgetRimDrawable(
 private const val BADGE_R = 0.19f
 private const val BADGE_OFF = 0.04f
 
+// En la página de Widgets no hay etiquetas bajo los widgets: se hacen un
+// poco más grandes y el hueco entre ellos se acorta
+private const val TODAY_SCALE = 1.05f
+private const val TODAY_GAP = 0.11f
+
 // Separación entre widgets de una pila mientras se desliza
 private const val STACK_GAP_DP = 14f
 
@@ -2477,7 +2482,8 @@ internal class HomeWidgets(
 
         if (!baseRect(item, tmp)) return
 
-        val gap = (home.cellH + home.iconSize) * 0.1235f
+        val gap = (home.cellH + home.iconSize) *
+            (if (item.page == TODAY_PAGE) TODAY_GAP else 0.1235f)
         val pop = (1f + 0.8f * gap / tmp.width()).coerceAtMost(1.12f)
 
         val shift = pageShift(item)
@@ -2691,14 +2697,17 @@ internal class HomeWidgets(
     internal fun sizeRect(item: WidgetItem, cw: Int, ch: Int, out: RectF): Boolean {
         if (!baseRect(item, tmp2)) return false
 
-        val small = home.cellH + home.iconSize
-        val gap = small * 0.1235f
+        val base = home.cellH + home.iconSize
+        val today = item.page == TODAY_PAGE
+        val small = if (today) base * TODAY_SCALE else base
+        val gap = base * (if (today) TODAY_GAP else 0.1235f)
         val fullW = 2f * small + gap
 
         val shift = pageShift(item)
 
         val width = if (cw >= 4) fullW else small
-        val height = (ch - 1) * home.cellH + home.iconSize
+        val height = (ch - 1) * home.cellH + home.iconSize +
+            (small - base) * ch / 2f
 
         val left = if (cw >= 4) {
             (home.width - fullW) / 2f + shift
@@ -3455,8 +3464,10 @@ internal class HomeWidgets(
         //  - el 4x2 son dos 2x2 más el hueco, centrado en la pantalla
         //  - el borde superior coincide con el de la fila de iconos y la
         //    altura es (filas - 1) * paso de fila + icono
-        val small = home.cellH + home.iconSize
-        val gap = small * 0.1235f
+        val base = home.cellH + home.iconSize
+        val today = item.page == TODAY_PAGE
+        val small = if (today) base * TODAY_SCALE else base
+        val gap = base * (if (today) TODAY_GAP else 0.1235f)
         val fullW = 2f * small + gap
 
         val left = (home.width - fullW) / 2f + item.col * (small + gap) / 2f
@@ -3464,7 +3475,8 @@ internal class HomeWidgets(
             home.pageScrollY(item.page)
 
         val width = if (item.cw >= 4) fullW else small
-        val height = (item.ch - 1) * home.cellH + home.iconSize
+        val height = (item.ch - 1) * home.cellH + home.iconSize +
+            (small - base) * item.ch / 2f
 
         out.set(left, top, left + width, top + height)
 
