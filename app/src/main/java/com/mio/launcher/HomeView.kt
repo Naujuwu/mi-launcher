@@ -561,15 +561,13 @@ class HomeView(internal val act: Activity) : View(act) {
         try {
             val wm = WallpaperManager.getInstance(act)
 
-            setLightWallpaper(
-                isLightWallpaper(
-                    wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
-                )
+            applyWallpaperColors(
+                wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
             )
 
             val listener = WallpaperManager.OnColorsChangedListener { colors, which ->
                 if ((which and WallpaperManager.FLAG_SYSTEM) != 0) {
-                    setLightWallpaper(isLightWallpaper(colors))
+                    applyWallpaperColors(colors)
                 }
             }
 
@@ -595,9 +593,11 @@ class HomeView(internal val act: Activity) : View(act) {
         wallpaperListener = null
     }
 
-    private fun isLightWallpaper(colors: WallpaperColors?): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return false
-        if (colors == null) return false
+    // Brillo del wallpaper (0 = oscuro, 1 = muy claro) a partir de sus
+    // colores dominantes
+    private fun wallpaperLuma(colors: WallpaperColors?): Float {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return 0f
+        if (colors == null) return 0f
 
         val primary = ColorUtils.calculateLuminance(
             colors.primaryColor.toArgb()
@@ -607,18 +607,39 @@ class HomeView(internal val act: Activity) : View(act) {
             ColorUtils.calculateLuminance(it.toArgb())
         } ?: primary
 
-        // Muy claro: luminancia media alta entre los colores dominantes
-        return (primary * 0.7 + secondary * 0.3) > 0.6
+        val tertiary = colors.tertiaryColor?.let {
+            ColorUtils.calculateLuminance(it.toArgb())
+        } ?: secondary
+
+        return (primary * 0.5 + secondary * 0.3 + tertiary * 0.2).toFloat()
     }
 
-    private fun setLightWallpaper(light: Boolean) {
-        if (light == lightWallpaper) return
+    // La sombra de las etiquetas crece de forma continua con el brillo del
+    // wallpaper. Antes era un interruptor (solo con wallpaper muy claro) y
+    // con fondos medios, azules o con blanco, la etiqueta quedaba sin
+    // contraste y "mezclada" con el fondo
+    private fun applyWallpaperColors(colors: WallpaperColors?) {
+        val luma = wallpaperLuma(colors)
 
-        lightWallpaper = light
+        // 0 hasta luma 0,25 y 1 desde luma 0,70 (con curva suave)
+        val x = ((luma - 0.25f) / 0.45f).coerceIn(0f, 1f)
+        val t = x * x * (3f - 2f * x)
 
-        val radius = if (light) dp(3.5f) else dp(2f)
-        val dy = if (light) dp(1f) else dp(0.5f)
-        val color = if (light) 0xB3000000.toInt() else 0x73000000
+        setLabelShadow(t)
+    }
+
+    private var labelShadowT = -1f
+
+    private fun setLabelShadow(t: Float) {
+        if (abs(t - labelShadowT) < 0.02f) return
+
+        labelShadowT = t
+        lightWallpaper = t > 0.6f
+
+        val radius = dp(2.2f + 2.0f * t)
+        val dy = dp(0.6f + 0.6f * t)
+        val alpha = (0x78 + (0xC0 - 0x78) * t).toInt()
+        val color = Color.argb(alpha, 0, 0, 0)
 
         shadowRadius = radius
         shadowDy = dy
@@ -786,7 +807,7 @@ class HomeView(internal val act: Activity) : View(act) {
         if (w == 0f || h == 0f) return
 
         val dockH = dockIcon + dp(38f)
-        val dockSide = w * 0.026f
+        val dockSide = w * 0.032f
         val dockBottom = h - bottomInset - dp(4f)
 
         dockRect.set(
