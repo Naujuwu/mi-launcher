@@ -1109,7 +1109,10 @@ class HomeView(internal val act: Activity) : View(act) {
                                     currentPage
                                 )
 
-                                if (p != null) {
+                                // Un widget no se arrastra desde aquí (lo hace su
+                                // capa): deslizar sobre él desplaza la página de
+                                // Widgets o cambia de página, como en el espacio vacío
+                                if (p != null && !store.isWidgetSlot(p)) {
                                     startDrag(p)
                                     return true
                                 }
