@@ -562,6 +562,31 @@ class LayoutStore(
 
         full[fullIndex] = Pair(full[fullIndex].first, hidden)
 
+        rebuildPages(full)
+
+        return true
+    }
+
+    /**
+     * Mueve la página `from` a la posición `to` (posiciones de
+     * fullIconPages()). Las páginas ocultas conservan su estado.
+     */
+    fun movePage(from: Int, to: Int): Boolean {
+        val full = fullIconPages()
+
+        if (from < 0 || from >= full.size) return false
+        if (to < 0 || to >= full.size) return false
+        if (from == to) return true
+
+        val item = full.removeAt(from)
+        full.add(to, item)
+
+        rebuildPages(full)
+
+        return true
+    }
+
+    private fun rebuildPages(full: List<Pair<Array<String?>, Boolean>>) {
         val today = pages[0]
 
         pages.clear()
@@ -575,8 +600,6 @@ class LayoutStore(
                 pages.add(full[i].first)
             }
         }
-
-        return true
     }
 
     // ¿Está este widget en una página oculta? (no hay que borrarlo)
