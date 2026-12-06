@@ -484,11 +484,13 @@ class HomeView(internal val act: Activity) : View(act) {
         super.onAttachedToWindow()
         NotifService.onChanged = { invalidate() }
         watchWallpaper()
+        watchInstalls()
     }
 
     override fun onDetachedFromWindow() {
         NotifService.onChanged = null
         unwatchWallpaper()
+        unwatchInstalls()
         super.onDetachedFromWindow()
     }
 
@@ -778,6 +780,9 @@ class HomeView(internal val act: Activity) : View(act) {
                 appIcon(ri, pm)
             )
         }
+
+        // Apps que la tienda está descargando: icono provisional con progreso
+        addInstallPlaceholders(fresh)
 
         apps.clear()
         apps.putAll(fresh)
