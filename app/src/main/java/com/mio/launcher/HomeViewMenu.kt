@@ -27,6 +27,9 @@ internal const val MENU_RENAME = 5
 internal const val MENU_REMOVE_FOLDER = 6
 internal const val MENU_ADDHOME = 7
 internal const val MENU_LOCK = 8
+internal const val MENU_PRIORITIZE = 9
+internal const val MENU_CANCEL_DL = 10
+internal const val MENU_SHARE = 11
 
 // Fila de tamaños del menú (estilo iOS 26): la app y sus widgets
 internal const val SZ_APP = 0
@@ -317,6 +320,17 @@ internal fun HomeView.openAppMenu(
         list.add(MenuItem("Rename", MENU_RENAME))
         list.add(MenuItem("Edit Home Screen", MENU_EDIT))
         list.add(MenuItem("Remove Folder", MENU_REMOVE_FOLDER))
+    } else if (isAppDownloading(pkg)) {
+        // App descargándose o actualizándose: menú de iOS para ese caso
+        list.add(MenuItem("Prioritize Download", MENU_PRIORITIZE))
+        list.add(MenuItem("Cancel Download", MENU_CANCEL_DL))
+
+        if (!inLibrary) {
+            list.add(MenuItem("Edit Home Screen", MENU_EDIT))
+        }
+
+        list.add(MenuItem("Share App", MENU_SHARE))
+        list.add(MenuItem(lockLabel(pkg), MENU_LOCK))
     } else {
         list.addAll(menuShortcuts(pkg))
 
@@ -357,7 +371,17 @@ internal fun HomeView.openAppMenu(
 
     var sizeH = 0f
 
-    if (withSizes && !inLibrary && !fromFolder && !store.isFolderSlot(pkg)) {
+    val downloading = !store.isFolderSlot(pkg) && list.any {
+        it.kind == MENU_PRIORITIZE
+    }
+
+    if (
+        withSizes &&
+        !downloading &&
+        !inLibrary &&
+        !fromFolder &&
+        !store.isFolderSlot(pkg)
+    ) {
         val avail = HomeWidgetsRegistry.get(this)?.sizesFor(pkg)
 
         if (avail != null && avail.any { it }) {
@@ -630,6 +654,12 @@ private fun HomeView.menuTap(x: Float, y: Float) {
         }
 
         MENU_LOCK -> toggleAppLock(pkg)
+
+        MENU_PRIORITIZE -> prioritizeDownload(pkg)
+
+        MENU_CANCEL_DL -> cancelDownload(pkg)
+
+        MENU_SHARE -> shareApp(pkg)
 
         MENU_UNHIDE -> libUnhide(pkg)
 
@@ -1203,6 +1233,18 @@ internal fun HomeView.drawAppMenu(c: Canvas) {
 
             MENU_LOCK -> {
                 SfSymbols.draw(c, "faceid", ix, cy, dp(21f), glyphColor)
+            }
+
+            MENU_PRIORITIZE -> {
+                drawPrioritizeGlyph(c, ix, cy, glyphColor)
+            }
+
+            MENU_CANCEL_DL -> {
+                SfSymbols.draw(c, "xmark", ix, cy, dp(17f), glyphColor)
+            }
+
+            MENU_SHARE -> {
+                SfSymbols.draw(c, "square.and.arrow.up", ix, cy, dp(20f), glyphColor)
             }
         }
 
