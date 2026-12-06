@@ -460,7 +460,10 @@ internal class HomeRoot(
         }
 
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-            target = if (w.menuLeader != null || w.wantsTouch(ev.x, ev.y)) {
+            // Las pills van siempre primero: da igual qué haya debajo
+            target = if (w.pillCovers(ev.x, ev.y)) {
+                w.home
+            } else if (w.menuLeader != null || w.wantsTouch(ev.x, ev.y)) {
                 w.layer
             } else {
                 w.home
@@ -3585,7 +3588,7 @@ internal class HomeWidgets(
     // Las pills (editar, Done, puntos de página / Search) se dibujan encima de
     // los widgets: si el dedo cae sobre una, el toque es de HomeView aunque
     // haya un widget debajo
-    private fun pillCovers(x: Float, y: Float): Boolean {
+    internal fun pillCovers(x: Float, y: Float): Boolean {
         val m = home.dp(8f)
 
         fun hit(r: RectF): Boolean =
