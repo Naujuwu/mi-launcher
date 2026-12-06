@@ -1547,19 +1547,6 @@ internal class WidgetLayer(
         editMove(ev)
     }
 
-    private val glyphFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF111111.toInt()
-        style = Paint.Style.FILL
-    }
-
-    private val glyphThin = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF111111.toInt()
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-    }
-
-    private val glyphRect = RectF()
-
     private fun fitMenuText(text: String, p: Paint, maxW: Float): String {
         if (p.measureText(text) <= maxW) return text
 
@@ -1570,43 +1557,6 @@ internal class WidgetLayer(
         }
 
         return t + "…"
-    }
-
-    // Icono de tamaño: 0 pequeño, 1 mediano, 2 grande
-    private fun drawSizeGlyph(c: Canvas, cx: Float, cy: Float, i: Int) {
-        val home = w.home
-
-        val gw = home.dp(if (i == 0) 19f else if (i == 1) 31f else 26f)
-        val gh = home.dp(if (i == 0) 19f else if (i == 1) 18f else 29f)
-
-        glyphRect.set(cx - gw / 2f, cy - gh / 2f, cx + gw / 2f, cy + gh / 2f)
-
-        glyphThin.strokeWidth = home.dp(1.8f)
-
-        c.drawRoundRect(glyphRect, home.dp(4.5f), home.dp(4.5f), glyphThin)
-
-        c.drawCircle(
-            glyphRect.left + home.dp(5.5f),
-            glyphRect.top + home.dp(5.5f),
-            home.dp(1.9f),
-            glyphFill
-        )
-
-        val lines = if (i == 0) 0 else if (i == 1) 1 else 3
-
-        glyphThin.strokeWidth = home.dp(1.4f)
-
-        for (k in 0 until lines) {
-            val y = glyphRect.bottom - home.dp(4.5f) - k * home.dp(3.6f)
-
-            c.drawLine(
-                glyphRect.left + home.dp(4.5f),
-                y,
-                glyphRect.right - home.dp(4.5f),
-                y,
-                glyphThin
-            )
-        }
     }
 
     // Menú de cristal que sale al mantener pulsado un widget o una pila:
@@ -1626,23 +1576,15 @@ internal class WidgetLayer(
         c.drawRoundRect(p, rad, rad, w.mGlass)
         c.drawRoundRect(p, rad, rad, home.menu.panelBorder)
 
-        // Fila de tamaños
-        val sizes = arrayOf(intArrayOf(2, 2), intArrayOf(4, 2), intArrayOf(4, 4))
-
-        for (i in 0 until 3) {
-            val b = w.mSizeBtns[i]
-            val selected = leader.cw == sizes[i][0] && leader.ch == sizes[i][1]
-
-            if (selected) {
-                val r = home.dp(14f)
-
-                glyphFill.color = 0x594F8FE8
-                c.drawRoundRect(b, r, r, glyphFill)
-                glyphFill.color = 0xFF111111.toInt()
-            }
-
-            drawSizeGlyph(c, b.centerX(), b.centerY(), i)
+        // Fila de tamaños (con la app primero, si el widget tiene app)
+        val selKind = when {
+            leader.cw == 2 && leader.ch == 2 -> SZ_SMALL
+            leader.cw == 4 && leader.ch == 2 -> SZ_MEDIUM
+            leader.cw == 4 && leader.ch == 4 -> SZ_LARGE
+            else -> -1
         }
+
+        home.drawSizeRow(c, w.mSizeBtns, w.mSizeKinds, selKind)
 
         // Opciones
         for (i in w.mRows.indices) {
@@ -1867,7 +1809,11 @@ internal class HomeWidgets(
     internal var menuLeader: WidgetItem? = null
     internal var menuT = 0f
     internal val mPanel = RectF()
-    internal val mSizeBtns = Array(3) { RectF() }
+    internal val mSizeBtns = ArrayList<RectF>()
+    internal val mSizeKinds = ArrayList<Int>()
+
+    // App del widget del menú (si tiene): su botón convierte el widget en app
+    internal var mMenuApp: String? = null
     internal val mRows = ArrayList<RectF>()
     internal val mKinds = ArrayList<Int>()
     internal val mLabels = ArrayList<String>()
@@ -2181,25 +2127,56 @@ internal class HomeWidgets(
 
     // El añadido pasa por varias pantallas del sistema (permiso y
     // configuración), así que se apunta qué se estaba añadiendo
-    private fun savePending(id: Int, cw: Int, ch: Int) {
-        prefs.edit()
+    private fun savePending(
+        id: Int,
+        cw: Int,
+        ch: Int,
+        from: String? = null,
+        fromPage: Int = -1,
+        fromIdx: Int = -1
+    ) {
+        val e = prefs.edit()
             .putInt("wPendId", id)
             .putInt("wPendCw", cw)
             .putInt("wPendCh", ch)
-            .apply()
+
+        // Si el widget sustituye a un icono, se recuerda cuál (y dónde estaba)
+        if (from != null) {
+            e.putString("wPendFrom", from)
+                .putInt("wPendFromPage", fromPage)
+                .putInt("wPendFromIdx", fromIdx)
+        } else {
+            e.remove("wPendFrom")
+                .remove("wPendFromPage")
+                .remove("wPendFromIdx")
+        }
+
+        e.apply()
     }
 
     private fun pendingId(): Int = prefs.getInt("wPendId", -1)
 
     private fun clearPending() {
-        prefs.edit().remove("wPendId").apply()
+        prefs.edit()
+            .remove("wPendId")
+            .remove("wPendFrom")
+            .remove("wPendFromPage")
+            .remove("wPendFromIdx")
+            .apply()
     }
 
     private fun toast(msg: String) {
         Toast.makeText(act, msg, Toast.LENGTH_SHORT).show()
     }
 
-    fun addFromProvider(info: AppWidgetProviderInfo, cw: Int, ch: Int) {
+    fun addFromProvider(
+        info: AppWidgetProviderInfo,
+        cw: Int,
+        ch: Int,
+        from: String? = null,
+        fromPage: Int = -1,
+        fromIdx: Int = -1
+    ) {
         val id = try {
             host.allocateAppWidgetId()
         } catch (e: Throwable) {
@@ -2212,7 +2189,14 @@ internal class HomeWidgets(
         }
 
         // Tamaños como en iOS: pequeño 2x2, mediano 4x2 y grande 4x4
-        savePending(id, if (cw <= 2) 2 else 4, if (ch <= 2) 2 else 4)
+        savePending(
+            id,
+            if (cw <= 2) 2 else 4,
+            if (ch <= 2) 2 else 4,
+            from,
+            fromPage,
+            fromIdx
+        )
 
         val bound = try {
             mgr.bindAppWidgetIdIfAllowed(id, info.profile, info.provider, null)
@@ -2308,27 +2292,49 @@ internal class HomeWidgets(
         val cw = prefs.getInt("wPendCw", 2)
         val ch = prefs.getInt("wPendCh", 2)
 
+        val from = prefs.getString("wPendFrom", null)
+        val fromPage = prefs.getInt("wPendFromPage", -1)
+        val fromIdx = prefs.getInt("wPendFromIdx", -1)
+
         clearPending()
 
         if (home.loaded) {
-            finishAdd(id, cw, ch)
+            finishAdd(id, cw, ch, from, fromPage, fromIdx)
         } else {
             // La actividad se recreó: se coloca cuando HomeView ya cargó
-            deferred = { finishAdd(id, cw, ch) }
+            deferred = { finishAdd(id, cw, ch, from, fromPage, fromIdx) }
         }
     }
 
-    private fun finishAdd(id: Int, cw: Int, ch: Int) {
+    private fun finishAdd(
+        id: Int,
+        cw: Int,
+        ch: Int,
+        from: String? = null,
+        fromPage: Int = -1,
+        fromIdx: Int = -1
+    ) {
         val store = home.store
-        val spot = findSpot(cw, ch)
         val slot = store.widgetSlot(id)
 
-        val cells = store.pages[spot[0]]
+        // Si viene de un icono, ocupa su sitio (o el más cercano de su página)
+        val placed = if (from != null) {
+            placeOverIcon(slot, from, fromPage, fromIdx, cw, ch)
+        } else {
+            null
+        }
 
-        for (r in 0 until ch) {
-            for (c in 0 until cw) {
-                cells[(spot[2] + r) * home.cols + spot[1] + c] = slot
+        val spot: IntArray = placed ?: run {
+            val free = findSpot(cw, ch)
+            val cells = store.pages[free[0]]
+
+            for (r in 0 until ch) {
+                for (c in 0 until cw) {
+                    cells[(free[2] + r) * home.cols + free[1] + c] = slot
+                }
             }
+
+            free
         }
 
         val item = WidgetItem(id, cw, ch)
@@ -2354,6 +2360,225 @@ internal class HomeWidgets(
         }
 
         home.invalidate()
+
+        // La app que se volvió widget deja de estar en el inicio (sigue en la
+        // biblioteca); si tenía más copias en el inicio, se respetan
+        if (from != null && !appStillOnHome(from)) {
+            home.libRemoveFromHome(from)
+        }
+    }
+
+    // ── App ↔ widget (menú de pulsación larga) ──
+
+    // Tamaños de widget (0 = 2x2, 1 = 4x2, 2 = 4x4)
+    private fun sizeDims(k: Int): IntArray = when (k) {
+        0 -> intArrayOf(2, 2)
+        1 -> intArrayOf(4, 2)
+        else -> intArrayOf(4, 4)
+    }
+
+    private fun providersOf(pkg: String): List<AppWidgetProviderInfo> {
+        return try {
+            mgr.getInstalledProvidersForPackage(pkg, null)
+        } catch (e: Throwable) {
+            emptyList()
+        }
+    }
+
+    // Tamaño de origen del widget, agrupado como en el selector (2 o 4)
+    private fun baseSize(info: AppWidgetProviderInfo): IntArray {
+        val d = act.resources.displayMetrics.density
+
+        var cw = ((info.minWidth / d + 30f) / 70f).toInt()
+        var ch = ((info.minHeight / d + 30f) / 70f).toInt()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (info.targetCellWidth > 0) cw = info.targetCellWidth
+            if (info.targetCellHeight > 0) ch = info.targetCellHeight
+        }
+
+        return intArrayOf(if (cw <= 2) 2 else 4, if (ch <= 2) 2 else 4)
+    }
+
+    private fun supportsSize(info: AppWidgetProviderInfo, k: Int): Boolean {
+        val b = baseSize(info)
+        val d = sizeDims(k)
+
+        if (d[0] < b[0] || d[1] < b[1]) return false
+
+        val horiz = (info.resizeMode and AppWidgetProviderInfo.RESIZE_HORIZONTAL) != 0
+        val vert = (info.resizeMode and AppWidgetProviderInfo.RESIZE_VERTICAL) != 0
+
+        if (d[0] > b[0] && !horiz) return false
+        if (d[1] > b[1] && !vert) return false
+
+        return true
+    }
+
+    // Qué tamaños (2x2, 4x2, 4x4) ofrece la app con sus widgets
+    internal fun sizesFor(pkg: String): BooleanArray {
+        val out = BooleanArray(3)
+
+        for (info in providersOf(pkg)) {
+            for (k in 0 until 3) {
+                if (supportsSize(info, k)) out[k] = true
+            }
+        }
+
+        return out
+    }
+
+    private fun pickProvider(pkg: String, k: Int): AppWidgetProviderInfo? {
+        val d = sizeDims(k)
+        val list = providersOf(pkg).filter { supportsSize(it, k) }
+
+        return list.firstOrNull {
+            val b = baseSize(it)
+
+            b[0] == d[0] && b[1] == d[1]
+        } ?: list.firstOrNull()
+    }
+
+    // El icono de la app se convierte en un widget del tamaño elegido
+    internal fun convertAppToWidget(pkg: String, page: Int, idx: Int, k: Int) {
+        val info = pickProvider(pkg, k)
+
+        if (info == null) {
+            toast("Esta app no tiene widgets de ese tamaño")
+            return
+        }
+
+        val d = sizeDims(k)
+
+        addFromProvider(info, d[0], d[1], pkg, page, idx)
+    }
+
+    private fun appStillOnHome(pkg: String): Boolean {
+        val store = home.store
+
+        for (p in store.pages) if (p.contains(pkg)) return true
+        for (h in store.hiddenPages) if (h.cells.contains(pkg)) return true
+        if (store.dock.contains(pkg)) return true
+        for (f in store.folders.values) if (f.apps.contains(pkg)) return true
+
+        return false
+    }
+
+    // Coloca el widget donde estaba el icono. Los iconos de debajo se apartan;
+    // otros widgets no se pisan. Devuelve [página, col, fila] o null
+    private fun placeOverIcon(
+        slot: String,
+        pkg: String,
+        page: Int,
+        idx: Int,
+        cw: Int,
+        ch: Int
+    ): IntArray? {
+        val store = home.store
+        val cells = store.pages.getOrNull(page) ?: return null
+
+        if (page == TODAY_PAGE || idx !in cells.indices || cells[idx] != pkg) {
+            return null
+        }
+
+        val cols = home.cols
+        val rows = home.rowsOf(page)
+
+        val ic = idx % cols
+        val ir = idx / cols
+
+        var bestCol = -1
+        var bestRow = -1
+        var best = Int.MAX_VALUE
+
+        for (row in 0..(rows - ch)) {
+            for (col in 0..(cols - cw)) {
+                if (col != snapCol(cw, col)) continue
+
+                var ok = true
+
+                for (r in 0 until ch) {
+                    for (c in 0 until cw) {
+                        if (store.isWidgetSlot(cells[(row + r) * cols + col + c])) {
+                            ok = false
+                        }
+                    }
+                }
+
+                if (!ok) continue
+
+                val dc = maxOf(0, col - ic, ic - (col + cw - 1))
+                val dr = maxOf(0, row - ir, ir - (row + ch - 1))
+
+                val score = (dc + dr) * 1000 + abs(row - ir) * 10 + abs(col - ic)
+
+                if (score < best) {
+                    best = score
+                    bestCol = col
+                    bestRow = row
+                }
+            }
+        }
+
+        if (bestCol < 0) return null
+
+        // El icono sustituido se va; los demás de la zona se apartan
+        cells[idx] = null
+
+        val displaced = ArrayList<String>()
+
+        for (r in 0 until ch) {
+            for (c in 0 until cw) {
+                val i = (bestRow + r) * cols + bestCol + c
+                val s = cells[i]
+
+                if (s != null) displaced.add(s)
+
+                cells[i] = slot
+            }
+        }
+
+        for (d in displaced) relocateIcon(d, page)
+
+        return intArrayOf(page, bestCol, bestRow)
+    }
+
+    // El widget se convierte en el icono de su app, en su misma casilla
+    internal fun convertWidgetToApp(item: WidgetItem, pkg: String) {
+        val store = home.store
+        val page = item.page
+        val idx = item.row * home.cols + item.col
+
+        dropItem(item)
+
+        val cells = store.pages.getOrNull(page)
+
+        if (page != TODAY_PAGE && cells != null && idx in cells.indices && cells[idx] == null) {
+            cells[idx] = pkg
+        } else {
+            // En la página de Widgets no caben iconos: va al primer hueco libre
+            relocateIcon(pkg, 1)
+
+            toast("La app se añadió a la pantalla de inicio")
+        }
+
+        // Los widgets de abajo suben a tapar el hueco
+        compactToday()
+
+        val wasOnLibrary = home.currentPage >= store.pages.size
+
+        home.currentPage = store.trimEmptyPages(home.currentPage)
+
+        if (wasOnLibrary) home.currentPage = store.pages.size
+
+        store.save()
+        saveMeta()
+
+        layer.invalidate()
+        home.invalidate()
+
+        // Si estaba oculta o fuera del inicio, vuelve a mostrarse
+        home.libAddToHome(pkg)
     }
 
     // Busca un hueco libre: primero en la página actual, luego en las demás
@@ -2495,7 +2720,7 @@ internal class HomeWidgets(
     }
 
     // Busca sitio para un icono desplazado por un widget
-    private fun relocateIcon(slot: String, from: Int) {
+    private fun relocateIcon(slot: String, from: Int): Int {
         val pages = home.store.pages
 
         val order = ArrayList<Int>()
@@ -2512,7 +2737,7 @@ internal class HomeWidgets(
             for (i in cells.indices) {
                 if (cells[i] == null) {
                     cells[i] = slot
-                    return
+                    return p
                 }
             }
         }
@@ -2522,6 +2747,8 @@ internal class HomeWidgets(
         fresh[0] = slot
 
         pages.add(fresh)
+
+        return pages.size - 1
     }
 
     // ── Menú contextual ──
@@ -2547,6 +2774,22 @@ internal class HomeWidgets(
 
         val stack = item.stack.size > 1
         val shown = activeOf(item)
+
+        // Un widget suelto de una app instalada también ofrece la app
+        mMenuApp = if (stack) {
+            null
+        } else {
+            providerInfo(shown.id)?.provider?.packageName
+                ?.takeIf { home.apps.containsKey(it) }
+        }
+
+        mSizeKinds.clear()
+
+        if (mMenuApp != null) mSizeKinds.add(SZ_APP)
+
+        mSizeKinds.add(SZ_SMALL)
+        mSizeKinds.add(SZ_MEDIUM)
+        mSizeKinds.add(SZ_LARGE)
 
         mKinds.clear()
         mLabels.clear()
@@ -2596,16 +2839,22 @@ internal class HomeWidgets(
         mPivotY = if (below) top else top + panelH
 
         val inner = panelW - home.dp(24f)
-        val each = inner / 3f
+        val n = mSizeKinds.size
+        val each = inner / n
+        val inset = if (n >= 4) home.dp(4f) else home.dp(8f)
 
-        for (i in 0 until 3) {
+        mSizeBtns.clear()
+
+        for (i in 0 until n) {
             val l = left + home.dp(12f) + i * each
 
-            mSizeBtns[i].set(
-                l + home.dp(8f),
-                top + padV + home.dp(4f),
-                l + each - home.dp(8f),
-                top + padV + sizeH - home.dp(4f)
+            mSizeBtns.add(
+                RectF(
+                    l + inset,
+                    top + padV + home.dp(4f),
+                    l + each - inset,
+                    top + padV + sizeH - home.dp(4f)
+                )
             )
         }
 
@@ -2660,14 +2909,22 @@ internal class HomeWidgets(
             return
         }
 
-        val sizes = arrayOf(intArrayOf(2, 2), intArrayOf(4, 2), intArrayOf(4, 4))
+        for (i in mSizeBtns.indices) {
+            if (!mSizeBtns[i].contains(x, y)) continue
 
-        for (i in 0 until 3) {
-            if (mSizeBtns[i].contains(x, y)) {
-                closeMenu()
-                resizeWidget(leader, sizes[i][0], sizes[i][1])
-                return
+            val kind = mSizeKinds[i]
+            val app = mMenuApp
+
+            closeMenu()
+
+            when (kind) {
+                SZ_APP -> if (app != null) convertWidgetToApp(leader, app)
+                SZ_SMALL -> resizeWidget(leader, 2, 2)
+                SZ_MEDIUM -> resizeWidget(leader, 4, 2)
+                SZ_LARGE -> resizeWidget(leader, 4, 4)
             }
+
+            return
         }
 
         for (i in mRows.indices) {

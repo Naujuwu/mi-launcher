@@ -28,6 +28,12 @@ internal const val MENU_REMOVE_FOLDER = 6
 internal const val MENU_ADDHOME = 7
 internal const val MENU_LOCK = 8
 
+// Fila de tamaños del menú (estilo iOS 26): la app y sus widgets
+internal const val SZ_APP = 0
+internal const val SZ_SMALL = 1
+internal const val SZ_MEDIUM = 2
+internal const val SZ_LARGE = 3
+
 // Botones del diálogo de Remove App
 internal const val ALERT_DELETE = 0
 internal const val ALERT_OFFHOME = 1
@@ -69,6 +75,14 @@ internal class MenuState(density: Float) {
 
     // La app del menú está dentro de una carpeta abierta
     var fromFolder = false
+
+    // Casilla de la app en las páginas de inicio (para convertirla en widget)
+    var srcPage = -1
+    var srcIndex = -1
+
+    // Fila de tamaños: app + widgets que ofrece la app
+    val sizeBtns = ArrayList<RectF>()
+    val sizeKinds = ArrayList<Int>()
 
     // Diálogo de Remove App (estilo iOS)
     var alert = false
@@ -256,7 +270,11 @@ internal fun HomeView.openHomeMenu(pkg: String) {
         r.set(cx - iconSize / 2f, top, cx + iconSize / 2f, top + iconSize)
     }
 
-    openAppMenu(pkg, r, false, !pressInDock)
+    openAppMenu(pkg, r, false, !pressInDock, withSizes = !pressInDock)
+
+    // Casilla de origen: el widget que se elija ocupará su sitio
+    menu.srcPage = if (pressInDock) -1 else currentPage
+    menu.srcIndex = if (pressInDock) -1 else pressIndex
 }
 
 // Menú de una app dentro de una carpeta abierta
@@ -289,7 +307,8 @@ internal fun HomeView.openAppMenu(
     icon: RectF,
     inLibrary: Boolean,
     showLabel: Boolean,
-    fromFolder: Boolean = false
+    fromFolder: Boolean = false,
+    withSizes: Boolean = false
 ) {
     val list = ArrayList<MenuItem>()
 
@@ -329,12 +348,34 @@ internal fun HomeView.openAppMenu(
     menu.alertWide = false
     menu.alertAction = null
     menu.icon.set(icon)
+    menu.srcPage = -1
+    menu.srcIndex = -1
+
+    // Fila de tamaños: solo si la app ofrece widgets (la app primero)
+    menu.sizeKinds.clear()
+    menu.sizeBtns.clear()
+
+    var sizeH = 0f
+
+    if (withSizes && !inLibrary && !fromFolder && !store.isFolderSlot(pkg)) {
+        val avail = HomeWidgetsRegistry.get(this)?.sizesFor(pkg)
+
+        if (avail != null && avail.any { it }) {
+            menu.sizeKinds.add(SZ_APP)
+
+            for (k in 0 until 3) {
+                if (avail[k]) menu.sizeKinds.add(k + 1)
+            }
+
+            sizeH = dp(62f)
+        }
+    }
 
     // Medidas del menú de iOS: filas de 43 dp, ~62 % del ancho
     val rowH = dp(43f)
     val padV = dp(9.5f)
     val panelW = min(width * 0.62f, dp(280f))
-    val panelH = rowH * list.size + padV * 2f
+    val panelH = rowH * list.size + padV * 2f + sizeH
     val margin = dp(16f)
 
     // Justo debajo del icono (tapa un poco la etiqueta), o encima si no cabe
@@ -381,6 +422,27 @@ internal fun HomeView.openAppMenu(
         val y = top + padV + i * rowH
 
         menu.rows.add(RectF(left, y, left + panelW, y + rowH))
+    }
+
+    // Botones de la fila de tamaños, debajo de las opciones
+    if (menu.sizeKinds.isNotEmpty()) {
+        val n = menu.sizeKinds.size
+        val each = (panelW - dp(24f)) / n
+        val inset = if (n >= 4) dp(4f) else dp(8f)
+        val rowsBottom = top + padV + rowH * list.size
+
+        for (i in 0 until n) {
+            val l = left + dp(12f) + i * each
+
+            menu.sizeBtns.add(
+                RectF(
+                    l + inset,
+                    rowsBottom + dp(4f),
+                    l + each - inset,
+                    rowsBottom + sizeH - dp(4f)
+                )
+            )
+        }
     }
 
     menu.open = true
@@ -482,6 +544,25 @@ private fun HomeView.menuTap(x: Float, y: Float) {
     var picked = -1
 
     if (menu.panel.contains(x, y)) {
+        // Fila de tamaños: la app se queda como está o se vuelve widget
+        for (i in menu.sizeBtns.indices) {
+            if (!menu.sizeBtns[i].contains(x, y)) continue
+
+            val kind = menu.sizeKinds[i]
+            val p = menu.pkg
+            val page = menu.srcPage
+            val idx = menu.srcIndex
+
+            closeAppMenu()
+
+            if (kind != SZ_APP && p != null) {
+                HomeWidgetsRegistry.get(this)
+                    ?.convertAppToWidget(p, page, idx, kind - 1)
+            }
+
+            return
+        }
+
         for (i in menu.rows.indices) {
             if (menu.rows[i].contains(x, y)) picked = i
         }
@@ -1132,6 +1213,117 @@ internal fun HomeView.drawAppMenu(c: Canvas) {
             row.left + dp(62f),
             cy - (fm.ascent + fm.descent) / 2f,
             tp
+        )
+    }
+
+    // Fila de tamaños: la app aparece seleccionada
+    if (menu.sizeKinds.isNotEmpty()) {
+        drawSizeRow(c, menu.sizeBtns, menu.sizeKinds, SZ_APP)
+    }
+}
+
+// ───────────── Fila de tamaños (la comparten el menú de apps y el de widgets) ─────────────
+
+private val szStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFF111111.toInt()
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+}
+
+private val szFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFF111111.toInt()
+    style = Paint.Style.FILL
+}
+
+private val szHighlight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0x1F000000
+}
+
+private val szRect = RectF()
+
+// Dibuja los botones; `selected` es el SZ_* que lleva el fondo gris
+internal fun HomeView.drawSizeRow(
+    c: Canvas,
+    btns: List<RectF>,
+    kinds: List<Int>,
+    selected: Int
+) {
+    for (i in btns.indices) {
+        val b = btns[i]
+        val kind = kinds.getOrNull(i) ?: continue
+
+        if (kind == selected) {
+            val r = dp(14f)
+
+            c.drawRoundRect(b, r, r, szHighlight)
+        }
+
+        if (kind == SZ_APP) {
+            drawAppGlyph(c, b.centerX(), b.centerY())
+        } else {
+            drawSizeGlyph(c, b.centerX(), b.centerY(), kind - 1)
+        }
+    }
+}
+
+// Icono de la app: cuadrícula 2x2 con el primer cuadro relleno
+private fun HomeView.drawAppGlyph(c: Canvas, cx: Float, cy: Float) {
+    val cell = dp(11f)
+    val gap = dp(4f)
+    val total = cell * 2f + gap
+    val rad = dp(3.5f)
+
+    szStroke.strokeWidth = dp(1.8f)
+
+    val half = szStroke.strokeWidth / 2f
+
+    for (r in 0 until 2) {
+        for (col in 0 until 2) {
+            val l = cx - total / 2f + col * (cell + gap)
+            val t = cy - total / 2f + r * (cell + gap)
+
+            if (r == 0 && col == 0) {
+                szRect.set(l, t, l + cell, t + cell)
+                c.drawRoundRect(szRect, rad, rad, szFill)
+            } else {
+                szRect.set(l + half, t + half, l + cell - half, t + cell - half)
+                c.drawRoundRect(szRect, rad, rad, szStroke)
+            }
+        }
+    }
+}
+
+// Icono de tamaño: 0 pequeño, 1 mediano, 2 grande
+private fun HomeView.drawSizeGlyph(c: Canvas, cx: Float, cy: Float, i: Int) {
+    val gw = dp(if (i == 0) 19f else if (i == 1) 31f else 26f)
+    val gh = dp(if (i == 0) 19f else if (i == 1) 18f else 29f)
+
+    szRect.set(cx - gw / 2f, cy - gh / 2f, cx + gw / 2f, cy + gh / 2f)
+
+    szStroke.strokeWidth = dp(1.8f)
+
+    c.drawRoundRect(szRect, dp(4.5f), dp(4.5f), szStroke)
+
+    c.drawCircle(
+        szRect.left + dp(5.5f),
+        szRect.top + dp(5.5f),
+        dp(1.9f),
+        szFill
+    )
+
+    val lines = if (i == 2) 3 else 1
+
+    szStroke.strokeWidth = dp(1.4f)
+
+    for (k in 0 until lines) {
+        val y = szRect.bottom - dp(4.5f) - k * dp(3.6f)
+
+        c.drawLine(
+            szRect.left + dp(4.5f),
+            y,
+            szRect.right - dp(4.5f),
+            y,
+            szStroke
         )
     }
 }
