@@ -1238,6 +1238,7 @@ private fun HomeView.drawLibraryOverview(
             val r = RectF(l, t, l + icon, t + icon)
 
             c.drawBitmap(app.icon, null, r, iconPaint)
+            drawInstallOverlay(c, pkg, r.left, r.top, r.width())
             lib.hits.add(LibHit(r, LIB_APP, pkg))
         }
 

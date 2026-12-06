@@ -5,11 +5,21 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
 import android.content.pm.PackageInstaller
+import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.widget.Toast
+import com.mio.launcher.models.AppItem
+import com.mio.launcher.ui.IconRenderer
+import java.util.Collections
+import java.util.IdentityHashMap
+import java.util.concurrent.Executor
 
 // Apps que se están descargando o actualizando: su menú es el de iOS
 // (Prioritize Download, Cancel Download, Edit Home Screen, Share App y
@@ -19,6 +29,225 @@ import android.widget.Toast
 // sistema las expone como sesiones del instalador de paquetes. Un launcher
 // predeterminado puede verlas; si no lo es, el sistema niega el acceso y la
 // app simplemente se trata como una app normal.
+
+// ───────────── Estado de las descargas ─────────────
+
+// Una entrada por app con una sesión activa del instalador (descarga o
+// actualización). Se rellena con syncInstalls() y con el callback de
+// sesiones, así que dibujar no hace llamadas al sistema.
+internal object InstallState {
+    class Entry(
+        val pkg: String,
+        val sessionId: Int,
+        var progress: Float,
+        val label: String?,
+        val icon: Bitmap?
+    )
+
+    val byPkg = HashMap<String, Entry>()
+
+    // Iconos provisionales (apps aún no instaladas) que están en `apps`
+    var placeholders: MutableSet<AppItem> =
+        Collections.newSetFromMap(IdentityHashMap())
+
+    var callback: PackageInstaller.SessionCallback? = null
+}
+
+// Lee las sesiones activas. Devuelve true si cambió el conjunto de apps.
+internal fun HomeView.syncInstalls(): Boolean {
+    val before = InstallState.byPkg.keys.toSet()
+    val fresh = HashMap<String, InstallState.Entry>()
+
+    try {
+        val la = act.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+
+        la?.allPackageInstallerSessions?.forEach { s ->
+            val pkg = s.appPackageName ?: return@forEach
+
+            if (pkg == act.packageName) return@forEach
+
+            // Las sesiones paradas y sin progreso suelen ser restos
+            if (!s.isActive && s.progress <= 0f) return@forEach
+
+            fresh[pkg] = InstallState.Entry(
+                pkg,
+                s.sessionId,
+                s.progress,
+                s.appLabel?.toString(),
+                s.appIcon
+            )
+        }
+    } catch (e: Exception) {
+        // Sin permiso (no es el launcher predeterminado): no hay descargas
+    }
+
+    InstallState.byPkg.clear()
+    InstallState.byPkg.putAll(fresh)
+
+    return before != fresh.keys
+}
+
+// Añade a `fresh` un icono provisional por cada app que se está
+// descargando y todavía no está instalada. Al terminar la instalación la
+// app real ocupa la misma casilla (misma clave); si se cancela, desaparece.
+internal fun HomeView.addInstallPlaceholders(fresh: MutableMap<String, AppItem>) {
+    syncInstalls()
+
+    val keep: MutableSet<AppItem> = Collections.newSetFromMap(IdentityHashMap())
+
+    for (e in InstallState.byPkg.values) {
+        if (fresh.containsKey(e.pkg)) continue
+
+        val prev = apps[e.pkg]
+
+        val item = if (prev != null && prev in InstallState.placeholders) {
+            prev
+        } else {
+            AppItem(e.label ?: e.pkg, e.pkg, placeholderIcon(e))
+        }
+
+        fresh[e.pkg] = item
+        keep.add(item)
+    }
+
+    InstallState.placeholders = keep
+}
+
+private fun HomeView.placeholderIcon(e: InstallState.Entry): Bitmap {
+    val d = if (e.icon != null) {
+        BitmapDrawable(resources, e.icon)
+    } else {
+        ColorDrawable(0xFFB9BEC6.toInt())
+    }
+
+    return IconRenderer.roundedIcon(d, iconPx, squircle)
+}
+
+// Reintenta si el usuario está en medio de un gesto
+private fun HomeView.installChanged() {
+    if (mode != MODE_NONE || dragPkg != null) {
+        ui.postDelayed({ installChanged() }, 1000)
+        return
+    }
+
+    if (syncInstalls()) reloadApps()
+
+    invalidate()
+}
+
+internal fun HomeView.watchInstalls() {
+    if (InstallState.callback != null) return
+
+    val la = act.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+        ?: return
+
+    val cb = object : PackageInstaller.SessionCallback() {
+        override fun onCreated(sessionId: Int) = installChanged()
+
+        override fun onBadgingChanged(sessionId: Int) = installChanged()
+
+        override fun onActiveChanged(sessionId: Int, active: Boolean) =
+            installChanged()
+
+        override fun onProgressChanged(sessionId: Int, progress: Float) {
+            val e = InstallState.byPkg.values.firstOrNull {
+                it.sessionId == sessionId
+            }
+
+            if (e == null) {
+                installChanged()
+            } else {
+                e.progress = progress
+                invalidate()
+            }
+        }
+
+        override fun onFinished(sessionId: Int, success: Boolean) {
+            installChanged()
+
+            // El paquete tarda un instante en aparecer como instalado
+            if (success) {
+                ui.postDelayed({
+                    reloadApps()
+                    invalidate()
+                }, 800)
+            }
+        }
+    }
+
+    try {
+        la.registerPackageInstallerSessionCallback(
+            Executor { ui.post(it) },
+            cb
+        )
+
+        InstallState.callback = cb
+    } catch (e: Exception) {
+        // Sin permiso para ver las sesiones
+    }
+}
+
+internal fun HomeView.unwatchInstalls() {
+    val cb = InstallState.callback ?: return
+
+    try {
+        val la = act.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+
+        la?.unregisterPackageInstallerSessionCallback(cb)
+    } catch (e: Exception) {
+        // ya estaba desregistrado
+    }
+
+    InstallState.callback = null
+}
+
+// ───────────── Velo y progreso sobre el icono ─────────────
+
+private val instScrim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0x73000000
+}
+
+private val instRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    color = Color.WHITE
+}
+
+private val instPie = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.FILL
+    color = Color.WHITE
+}
+
+private val instOval = RectF()
+
+// Icono atenuado con un círculo de progreso en el centro, como en iOS
+internal fun HomeView.drawInstallOverlay(
+    c: Canvas,
+    pkg: String,
+    left: Float,
+    top: Float,
+    size: Float
+) {
+    val e = InstallState.byPkg[pkg] ?: return
+    val p = e.progress.coerceIn(0f, 1f)
+
+    c.drawPath(squirclePath(left, top, size), instScrim)
+
+    val cx = left + size / 2f
+    val cy = top + size / 2f
+    val r = size * 0.21f
+
+    instRing.strokeWidth = size * 0.035f
+    c.drawCircle(cx, cy, r, instRing)
+
+    val rr = r - size * 0.065f
+
+    instOval.set(cx - rr, cy - rr, cx + rr, cy + rr)
+
+    // Con progreso 0 queda solo el anillo (en espera)
+    if (p > 0.005f) {
+        c.drawArc(instOval, -90f, 360f * p, true, instPie)
+    }
+}
 
 // Sesión de instalación activa de la app, o null si no hay ninguna
 internal fun HomeView.installSession(pkg: String): PackageInstaller.SessionInfo? {

@@ -138,6 +138,9 @@ internal fun HomeView.drawSlot(
         iconPaint
     )
 
+    // Descargando o actualizándose: velo y círculo de progreso
+    drawInstallOverlay(c, slot, left, top, size)
+
     if (size >= iconSize * 0.8f) {
         drawBadge(c, slot, left, top)
     }
