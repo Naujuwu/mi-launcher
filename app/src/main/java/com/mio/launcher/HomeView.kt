@@ -318,6 +318,11 @@ class HomeView(internal val act: Activity) : View(act) {
 
     // Píldora "Edit" y su menú contextual
     internal val editPillRect = RectF()
+
+    // Gesto sobre las pills de edición: 0 = ninguno, 1 = pincel, 2 = Done
+    internal var editPillTouch = 0
+    internal var editPillDownX = 0f
+    internal var editPillDownY = 0f
     internal val editMenuRect = RectF()
     internal val editMenuRows = ArrayList<RectF>()
     internal var editMenuOpen = false
@@ -1133,6 +1138,10 @@ class HomeView(internal val act: Activity) : View(act) {
 
         // Tocar un punto de página va a esa página; mantener abre la vista
         // Editar páginas
+        // Las pills de edición (pincel y Done) se atienden antes que nada,
+        // con cualquier cosa que haya debajo
+        if (handleEditPillTouch(e)) return true
+
         if (handlePillTouch(e)) return true
 
         when (e.actionMasked) {
