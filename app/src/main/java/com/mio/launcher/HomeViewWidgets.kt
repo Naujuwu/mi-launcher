@@ -2013,6 +2013,9 @@ internal class HomeWidgets(
                 continue
             }
 
+            // Un widget en una página oculta no está roto: solo no se ve
+            if (item.page < 0 && store.hiddenHasWidget(item.id)) continue
+
             if (item.page < 0 || countCells(item) != item.cw * item.ch) {
                 broken.add(item)
             }
@@ -3592,7 +3595,11 @@ internal class HomeWidgets(
 
         // Con una carpeta abierta el fondo se desenfoca y los widgets,
         // que están detrás, se desvanecen
-        val target = if (home.openFolderId != null) 0f else 1f
+        val target = if (
+            home.openFolderId != null ||
+            home.pagesEdit.open ||
+            home.pagesEdit.t > 0.001f
+        ) 0f else 1f
 
         if (shownAlpha != target) {
             shownAlpha += (target - shownAlpha) * 0.4f
@@ -3612,6 +3619,8 @@ internal class HomeWidgets(
         }
 
         val overlayBlocked = home.openFolderId != null ||
+            home.pagesEdit.open ||
+            home.pagesEdit.t > 0.001f ||
             home.menu.open ||
             home.widgetSheetOpen ||
             home.editMenuOpen ||
