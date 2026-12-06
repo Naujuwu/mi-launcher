@@ -519,8 +519,9 @@ internal fun HomeView.handleEditMenuTouch(e: MotionEvent): Boolean {
                 openWidgetSheet()
             }
 
-            EM_CUSTOMIZE,
-            EM_PAGES -> {
+            EM_PAGES -> openPagesEdit()
+
+            EM_CUSTOMIZE -> {
                 Toast.makeText(
                     act,
                     emLabels[picked] + ": próximamente",
