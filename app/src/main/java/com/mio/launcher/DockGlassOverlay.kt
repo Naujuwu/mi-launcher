@@ -141,67 +141,107 @@ internal class DockGlassOverlay(
         showOrUpdate(shift)
     }
 
+    // Valores ya aplicados a la ventana: solo se toca la ventana (y se avisa
+    // al sistema) cuando algo cambia de verdad, no en cada fotograma
+    private var flagsApplied = false
+    private var lastCorner = -1f
+    private var lastBlur = -1
+    private var lastX = Int.MIN_VALUE
+    private var lastY = Int.MIN_VALUE
+    private var lastW = -1
+    private var lastH = -1
+
+    private fun resetApplied() {
+        flagsApplied = false
+        lastCorner = -1f
+        lastBlur = -1
+        lastX = Int.MIN_VALUE
+        lastY = Int.MIN_VALUE
+        lastW = -1
+        lastH = -1
+    }
+
     private fun showOrUpdate(shift: Float) {
         if (!dialog.isShowing) {
             dialog.setContentView(content)
             dialog.setCancelable(false)
             dialog.setCanceledOnTouchOutside(false)
             dialog.show()
+            resetApplied()
         }
 
         val window = dialog.window ?: return
 
-        window.setBackgroundDrawable(
-            GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                setColor(0x38FFFFFF)
-                cornerRadius = home.dockCornerRadius()
-            }
-        )
+        if (!flagsApplied) {
+            flagsApplied = true
 
-        window.setBackgroundBlurRadius(
-            home.dp(24f).toInt()
-        )
+            window.clearFlags(
+                WindowManager.LayoutParams.FLAG_DIM_BEHIND
+            )
 
-        window.clearFlags(
-            WindowManager.LayoutParams.FLAG_DIM_BEHIND
-        )
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            )
 
-        window.addFlags(
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-        )
+            window.setDimAmount(0f)
+        }
 
-        window.setDimAmount(0f)
+        val corner = home.dockCornerRadius()
+
+        if (corner != lastCorner) {
+            lastCorner = corner
+
+            window.setBackgroundDrawable(
+                GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    setColor(0x38FFFFFF)
+                    cornerRadius = corner
+                }
+            )
+        }
+
+        val blur = home.dp(24f).toInt()
+
+        if (blur != lastBlur) {
+            lastBlur = blur
+            window.setBackgroundBlurRadius(blur)
+        }
 
         home.getLocationOnScreen(screenLocation)
 
-        val params = window.attributes
-
-        params.gravity = Gravity.TOP or Gravity.LEFT
-
-        params.x = (
+        val x = (
             screenLocation[0] +
                 home.dockRect.left +
                 shift
             ).toInt()
 
-        params.y = (
+        val y = (
             screenLocation[1] +
                 home.dockRect.top
             ).toInt()
 
-        params.width = home.dockRect.width().toInt()
-        params.height = home.dockRect.height().toInt()
+        val w = home.dockRect.width().toInt()
+        val h = home.dockRect.height().toInt()
 
-        window.attributes = params
+        if (x != lastX || y != lastY || w != lastW || h != lastH) {
+            lastX = x
+            lastY = y
+            lastW = w
+            lastH = h
 
-        window.setLayout(
-            params.width,
-            params.height
-        )
+            val params = window.attributes
+
+            params.gravity = Gravity.TOP or Gravity.LEFT
+            params.x = x
+            params.y = y
+            params.width = w
+            params.height = h
+
+            window.attributes = params
+        }
 
         if (!active) {
             active = true
