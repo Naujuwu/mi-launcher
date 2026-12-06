@@ -6,6 +6,10 @@ import android.app.Activity
 import android.app.WallpaperColors
 import android.app.WallpaperManager
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -29,6 +33,8 @@ import androidx.core.graphics.ColorUtils
 import com.mio.launcher.layout.LayoutStore
 import com.mio.launcher.models.AppItem
 import com.mio.launcher.ui.IconRenderer
+import java.io.File
+import java.io.FileOutputStream
 import kotlin.math.abs
 import kotlin.math.max
 import android.widget.EditText
@@ -769,11 +775,7 @@ class HomeView(internal val act: Activity) : View(act) {
             fresh[pkg] = apps[pkg] ?: AppItem(
                 label,
                 pkg,
-                IconRenderer.roundedIcon(
-                    ri.loadIcon(pm),
-                    iconPx,
-                    squircle
-                )
+                appIcon(ri, pm)
             )
         }
 
@@ -807,6 +809,61 @@ class HomeView(internal val act: Activity) : View(act) {
         }
 
         computeGeometry()
+    }
+
+    // Sello de esta versión del launcher: cada vez que se instala una versión
+    // nueva los iconos guardados se descartan (así los cambios de IconRenderer
+    // siempre se ven)
+    private val buildStamp: Long by lazy {
+        try {
+            act.packageManager.getPackageInfo(act.packageName, 0).lastUpdateTime
+        } catch (e: Throwable) {
+            0L
+        }
+    }
+
+    // Icono ya dibujado de una app: se lee de la caché en disco si existe;
+    // si no, se dibuja (lo costoso) y se guarda para las próximas veces
+    private fun appIcon(ri: ResolveInfo, pm: PackageManager): Bitmap {
+        val pkg = ri.activityInfo.packageName
+
+        val stamp = try {
+            File(ri.activityInfo.applicationInfo.sourceDir).lastModified()
+        } catch (e: Throwable) {
+            0L
+        }
+
+        val dir = File(act.cacheDir, "icons")
+        val file = File(dir, "$pkg@$stamp@$iconPx@$buildStamp.png")
+
+        if (stamp != 0L && file.exists()) {
+            try {
+                BitmapFactory.decodeFile(file.path)?.let { return it }
+            } catch (e: Throwable) {
+                // Archivo dañado: se vuelve a dibujar
+            }
+        }
+
+        val bmp = IconRenderer.roundedIcon(ri.loadIcon(pm), iconPx, squircle)
+
+        if (stamp != 0L) {
+            try {
+                dir.mkdirs()
+
+                // Versiones antiguas del mismo icono
+                dir.listFiles()?.forEach {
+                    if (it.name.startsWith("$pkg@")) it.delete()
+                }
+
+                FileOutputStream(file).use {
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+            } catch (e: Throwable) {
+                // Sin espacio o sin permiso: se sigue sin caché
+            }
+        }
+
+        return bmp
     }
 
     // Geometría
