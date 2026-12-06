@@ -704,8 +704,11 @@ internal fun HomeView.handlePagesEditTouch(e: MotionEvent): Boolean {
 
                     pe.pressKind == 2 -> togglePageHidden(pe.pressIdx)
 
+                    // Tocar una página: se abre al instante y te lleva a ella
+                    pe.pressCard >= 0 -> openPageFromEdit(pe.pressCard)
+
                     // Tocar un espacio vacío: vuelve a donde estabas
-                    pe.pressCard < 0 -> closePagesEdit()
+                    else -> closePagesEdit()
                 }
             }
 
@@ -725,6 +728,30 @@ internal fun HomeView.handlePagesEditTouch(e: MotionEvent): Boolean {
     }
 
     return true
+}
+
+// Cierra la vista Editar páginas y va directamente a la página tocada
+// (idx = posición en la lista completa). Una página oculta no se puede abrir
+private fun HomeView.openPageFromEdit(idx: Int) {
+    val pe = pagesEdit
+    val item = store.fullIconPages().getOrNull(idx) ?: return
+
+    if (item.second) {
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        return
+    }
+
+    val target = store.pages.indexOfFirst { it === item.first }
+
+    if (target < 1) return
+
+    // closePagesEdit() aterriza en la página que haya en curCells
+    pe.onToday = false
+    pe.onLib = false
+    pe.curCells = item.first
+    pe.curIndex = target
+
+    closePagesEdit()
 }
 
 private fun HomeView.togglePageHidden(idx: Int) {

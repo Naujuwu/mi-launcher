@@ -7,14 +7,14 @@ import android.appwidget.AppWidgetHostView
 import android.app.Dialog
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Path
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.Shader
@@ -512,14 +512,13 @@ private class StackEditor(
         private val boxPath = Path()
         private val cardPath = Path()
 
-        // Recorte con antialias: clipPath deja los bordes dentados y las
-        // esquinas se veían "mordidas"; en su lugar se dibuja el contenido en
-        // una capa y se enmascara con la forma (DST_IN)
-        private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.BLACK
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-        }
+        // El bitmap del widget se pinta con un BitmapShader sobre la forma
+        // squircle: el borde sale con antialias y sin capas intermedias
+        private val shaderPaint = Paint(
+            Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG
+        )
+        private val shaderMatrix = Matrix()
+        private val srcRect = RectF()
 
         private var boxRad = 0f
         private var cardW = 0f
@@ -863,13 +862,12 @@ private class StackEditor(
             c.drawPath(boxPath, boxFill)
             c.drawPath(boxPath, boxRim)
 
-            // Las tarjetas se recortan a la caja con antialias
-            val boxLayer = c.saveLayer(box, null)
+            c.save()
+            c.clipPath(boxPath)
 
             for (i in 0 until cardCount()) drawCard(c, i)
 
-            c.drawPath(boxPath, maskPaint)
-            c.restoreToCount(boxLayer)
+            c.restore()
 
             drawDots(c)
 
@@ -940,34 +938,51 @@ private class StackEditor(
             // Widget (recortado con la esquina squircle del widget real)
             squircleInto(cardPath, tmp, cardRad)
 
-            val cardLayer = c.saveLayer(tmp, null)
-
             val bmp = if (sg == null) snaps[id] else null
 
-            if (sg != null) {
-                drawSuggestion(c, sg)
-            } else if (bmp != null && !bmp.isRecycled) {
-                c.drawBitmap(bmp, null, tmp, bmpPaint)
-            } else {
-                c.drawRect(tmp, cardPaint)
+            if (bmp != null && !bmp.isRecycled) {
+                // Widget real: bitmap sobre la forma squircle, con antialias
+                srcRect.set(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat())
+                shaderMatrix.setRectToRect(srcRect, tmp, Matrix.ScaleToFit.FILL)
 
-                val name = w.items[id]?.label.orEmpty().ifEmpty { "Widget" }
-
-                c.drawText(
-                    TextUtils.ellipsize(
-                        name,
-                        android.text.TextPaint(holderText),
-                        cardW * 0.8f,
-                        TextUtils.TruncateAt.END
-                    ).toString(),
-                    tmp.centerX(),
-                    tmp.centerY() + holderText.textSize * 0.35f,
-                    holderText
+                val shader = BitmapShader(
+                    bmp,
+                    Shader.TileMode.CLAMP,
+                    Shader.TileMode.CLAMP
                 )
-            }
 
-            c.drawPath(cardPath, maskPaint)
-            c.restoreToCount(cardLayer)
+                shader.setLocalMatrix(shaderMatrix)
+                shaderPaint.shader = shader
+
+                c.drawPath(cardPath, shaderPaint)
+
+                shaderPaint.shader = null
+            } else {
+                c.save()
+                c.clipPath(cardPath)
+
+                if (sg != null) {
+                    drawSuggestion(c, sg)
+                } else {
+                    c.drawRect(tmp, cardPaint)
+
+                    val name = w.items[id]?.label.orEmpty().ifEmpty { "Widget" }
+
+                    c.drawText(
+                        TextUtils.ellipsize(
+                            name,
+                            android.text.TextPaint(holderText),
+                            cardW * 0.8f,
+                            TextUtils.TruncateAt.END
+                        ).toString(),
+                        tmp.centerX(),
+                        tmp.centerY() + holderText.textSize * 0.35f,
+                        holderText
+                    )
+                }
+
+                c.restore()
+            }
 
             // Botón "−" (o "+" verde en las sugerencias)
             val bx = tmp.left + 18f * s
