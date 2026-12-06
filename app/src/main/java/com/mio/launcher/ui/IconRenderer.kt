@@ -9,6 +9,7 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PathMeasure
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -303,15 +304,12 @@ object IconRenderer {
 
     // ───────────── Luz en las esquinas (iOS 26) ─────────────
 
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
     }
 
-    // Ajustes rápidos del brillo (1f = valor base)
-    private const val CORNER_RIM_STRENGTH = 1f   // filo de luz en el borde
-    private const val CORNER_GLOW_STRENGTH = 1f  // resplandor interior
+    // Ajuste rápido de la luz del borde (1f = valor base; 0.6f más tenue)
+    private const val CORNER_RIM_STRENGTH = 1f
 
     // Posiciones a lo largo de la diagonal (arriba-izq = 0, abajo-der = 1)
     private val rimPos = floatArrayOf(
@@ -319,76 +317,91 @@ object IconRenderer {
         0.66f, 0.80f, 0.92f, 1f
     )
 
-    // Intensidad relativa en cada posición: fuerte solo en las dos esquinas
+    // Intensidad relativa en cada posición: más fuerte en las dos esquinas
+    // y una línea muy tenue en el resto del contorno
     private val rimLevel = floatArrayOf(
-        1.00f, 0.55f, 0.18f, 0f,
-        0f, 0.15f, 0.50f, 0.78f
+        1.00f, 0.60f, 0.26f, 0.14f,
+        0.14f, 0.26f, 0.60f, 0.90f
     )
 
-    private fun rimColors(peak: Float): IntArray {
+    private fun rimColors(tint: Int, peak: Float): IntArray {
+        val rgb = tint and 0x00FFFFFF
         val out = IntArray(rimLevel.size)
         for (i in rimLevel.indices) {
             val a = (rimLevel[i] * peak * 255f).toInt().coerceIn(0, 255)
-            out[i] = (a shl 24) or 0x00FFFFFF
+            out[i] = (a shl 24) or rgb
         }
         return out
     }
 
     /**
-     * Brillo de cristal estilo iOS: un filo de luz fino y un halo suave
-     * pegados al borde, solo en las esquinas superior izquierda e inferior
-     * derecha, más un resplandor tenue hacia dentro. En medio de los lados
-     * casi no hay luz, así que destaca sobre fondos oscuros sin tapar el icono.
-     * [path] ya está colocado en el lienzo; [left]/[top]/[size] son su caja.
+     * Color de la luz del borde: el color medio del contorno del icono,
+     * aclarado. Así el filo es un tono más claro del propio icono y no un
+     * blanco puro que se ve añadido.
+     */
+    private fun rimTint(bmp: Bitmap, path: Path, s: Int): Int {
+        val pm = PathMeasure(path, true)
+        val len = pm.length
+        if (len <= 0f) return 0xFFFFFFFF.toInt()
+
+        val pos = FloatArray(2)
+        val half = s / 2f
+        var sr = 0L
+        var sg = 0L
+        var sb = 0L
+        var n = 0
+        val count = 64
+
+        for (i in 0 until count) {
+            pm.getPosTan(len * i / count, pos, null)
+
+            // un poco hacia dentro para no leer el borde suavizado
+            val x = (pos[0] + (half - pos[0]) * 0.07f).toInt().coerceIn(0, s - 1)
+            val y = (pos[1] + (half - pos[1]) * 0.07f).toInt().coerceIn(0, s - 1)
+
+            val px = bmp.getPixel(x, y)
+            if (Color.alpha(px) < 200) continue
+
+            sr += Color.red(px)
+            sg += Color.green(px)
+            sb += Color.blue(px)
+            n++
+        }
+
+        if (n == 0) return 0xFFFFFFFF.toInt()
+
+        val k = 0.42f // cuánto se acerca al blanco
+        val r = (sr / n + (255 - sr / n) * k).toInt().coerceIn(0, 255)
+        val g = (sg / n + (255 - sg / n) * k).toInt().coerceIn(0, 255)
+        val b = (sb / n + (255 - sb / n) * k).toInt().coerceIn(0, 255)
+
+        return Color.rgb(r, g, b)
+    }
+
+    /**
+     * Luz de cristal estilo iOS, solo en el borde: un filo fino y un halo
+     * muy suave pegados al contorno, más marcados en las esquinas superior
+     * izquierda e inferior derecha. No ilumina el interior del icono.
+     * [path] ya está colocado en el lienzo; [left]/[top]/[size] son su caja;
+     * [tint] es el color de la luz (por defecto blanco).
      */
     fun cornerLight(
         c: Canvas,
         path: Path,
         left: Float,
         top: Float,
-        size: Float
+        size: Float,
+        tint: Int = 0xFFFFFFFF.toInt()
     ) {
         c.save()
         c.clipPath(path)
 
-        val g = CORNER_GLOW_STRENGTH
         val r = CORNER_RIM_STRENGTH
 
-        // Resplandor suave hacia dentro desde las dos esquinas
-        glowPaint.shader = RadialGradient(
-            left + size * 0.07f,
-            top + size * 0.07f,
-            size * 0.56f,
-            intArrayOf(
-                ((0x22 * g).toInt() shl 24) or 0x00FFFFFF,
-                ((0x0A * g).toInt() shl 24) or 0x00FFFFFF,
-                0x00FFFFFF
-            ),
-            floatArrayOf(0f, 0.45f, 1f),
-            Shader.TileMode.CLAMP
-        )
-
-        c.drawRect(left, top, left + size, top + size, glowPaint)
-
-        glowPaint.shader = RadialGradient(
-            left + size * 0.93f,
-            top + size * 0.93f,
-            size * 0.46f,
-            intArrayOf(
-                ((0x16 * g).toInt() shl 24) or 0x00FFFFFF,
-                ((0x06 * g).toInt() shl 24) or 0x00FFFFFF,
-                0x00FFFFFF
-            ),
-            floatArrayOf(0f, 0.45f, 1f),
-            Shader.TileMode.CLAMP
-        )
-
-        c.drawRect(left, top, left + size, top + size, glowPaint)
-
-        // Filo de luz: tres pasadas (halo ancho -> halo medio -> línea fina).
-        // El recorte deja ver solo la mitad interior de cada trazo.
-        val widths = floatArrayOf(0.080f, 0.046f, 0.022f)
-        val peaks = floatArrayOf(0.20f, 0.38f, 0.62f)
+        // Dos pasadas: halo suave y línea fina. El recorte deja ver solo la
+        // mitad interior del trazo, justo en el borde.
+        val widths = floatArrayOf(0.044f, 0.020f)
+        val peaks = floatArrayOf(0.20f, 0.52f)
 
         for (i in widths.indices) {
             rimPaint.strokeWidth = size * widths[i]
@@ -398,7 +411,7 @@ object IconRenderer {
                 top,
                 left + size,
                 top + size,
-                rimColors((peaks[i] * r).coerceAtMost(1f)),
+                rimColors(tint, (peaks[i] * r).coerceAtMost(1f)),
                 rimPos,
                 Shader.TileMode.CLAMP
             )
@@ -406,7 +419,6 @@ object IconRenderer {
             c.drawPath(path, rimPaint)
         }
 
-        glowPaint.shader = null
         rimPaint.shader = null
 
         c.restore()
@@ -450,10 +462,8 @@ object IconRenderer {
     }
 
     /**
-     * Volumen de cristal: solo aclara, nunca oscurece. Una luz suave desde
-     * arriba y un brillo interior difuminado en todo el contorno, para que
-     * el borde se vea grueso y suave. La luz de las esquinas se dibuja
-     * después y queda por encima.
+     * Volumen de cristal: solo aclara, nunca oscurece. Una luz muy leve
+     * desde arriba. La luz del borde (cornerLight) se dibuja después.
      */
     private fun depthShading(c: Canvas, path: Path, size: Float) {
         c.save()
@@ -464,7 +474,7 @@ object IconRenderer {
             0f,
             0f,
             size * 0.55f,
-            0x16FFFFFF,
+            0x0AFFFFFF,
             0x00FFFFFF,
             Shader.TileMode.CLAMP
         )
@@ -472,17 +482,6 @@ object IconRenderer {
         c.drawRect(0f, 0f, size, size * 0.55f, depthPaint)
 
         depthPaint.shader = null
-
-        edgePaint.strokeWidth = size * 0.07f
-        edgePaint.color = 0x16FFFFFF
-        edgePaint.maskFilter = BlurMaskFilter(
-            size * 0.035f,
-            BlurMaskFilter.Blur.NORMAL
-        )
-
-        c.drawPath(path, edgePaint)
-
-        edgePaint.maskFilter = null
 
         c.restore()
     }
@@ -623,7 +622,7 @@ object IconRenderer {
         depthShading(oc, sq, s.toFloat())
 
         // Luz en las esquinas, como en iOS 26 (queda por encima del volumen)
-        cornerLight(oc, sq, 0f, 0f, s.toFloat())
+        cornerLight(oc, sq, 0f, 0f, s.toFloat(), rimTint(composed, sq, s))
 
         composed.recycle()
         return out
