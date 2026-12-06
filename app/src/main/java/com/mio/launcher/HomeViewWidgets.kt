@@ -1927,6 +1927,48 @@ internal class HomeWidgets(
         return true
     }
 
+    // Dibuja el widget (o el activo de su pila) tal como se ve, con su forma
+    // real, para la miniatura de "Editar páginas". Las coordenadas son las de
+    // la página (el llamador ya aplicó la escala de la miniatura)
+    internal fun drawThumb(
+        c: Canvas,
+        id: Int,
+        left: Float,
+        top: Float,
+        w: Float,
+        h: Float
+    ) {
+        val lead = items[id]
+
+        val shown = if (lead != null && lead.stack.size > 1) {
+            items[lead.stack.getOrNull(lead.active) ?: id] ?: lead
+        } else {
+            lead
+        }
+
+        val shape = widgetShape(w, h, home.iconSize * WIDGET_RADIUS)
+
+        c.save()
+        c.translate(left, top)
+        c.clipPath(shape)
+
+        val v = shown?.view
+
+        if (v != null && v.width > 0 && v.height > 0) {
+            c.scale(w / v.width, h / v.height)
+
+            try {
+                v.draw(c)
+            } catch (e: Exception) {
+                // Si el widget no se puede dibujar queda su silueta
+            }
+        } else {
+            c.drawColor(0xB8FFFFFF.toInt())
+        }
+
+        c.restore()
+    }
+
     fun detach() {
         if (attached) {
             attached = false

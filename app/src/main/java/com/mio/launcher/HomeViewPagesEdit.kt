@@ -1,18 +1,22 @@
 package com.mio.launcher
 
 import android.animation.ValueAnimator
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
+import java.util.IdentityHashMap
 import kotlin.math.abs
 
-// Estado de la vista "Editar páginas" (se abre manteniendo pulsados los
-// puntos de página) y del gesto sobre la pill de puntos
+// Estado de la vista "Editar páginas" (se abre con "Edit Pages" del menú de
+// edición o manteniendo pulsados los puntos de página) y del gesto sobre la
+// pill de puntos
 internal class PagesEditState {
     var open = false
 
@@ -39,12 +43,30 @@ internal class PagesEditState {
     // Toques dentro de la vista
     var pressKind = 0 // 1 = Done, 2 = check de una página
     var pressIdx = -1
+    var pressCard = -1
     var dragged = false
+    var downX = 0f
     var downY = 0f
     var lastY = 0f
 
+    // Reordenar páginas arrastrando una tarjeta
+    var dragging = false
+    var dragFrom = -1
+    var dragTo = -1
+    var dragX = 0f
+    var dragY = 0f
+    var grabDx = 0f
+    var grabDy = 0f
+    var hold: Runnable? = null
+
+    // Posición animada de cada tarjeta (por página)
+    val pos = IdentityHashMap<Array<String?>, FloatArray>()
+
     val doneRect = RectF()
+
+    // Por posición en la lista completa de páginas
     val checkRects = ArrayList<RectF>()
+    val cardRects = ArrayList<RectF>()
 }
 
 private val peCardFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -61,12 +83,18 @@ private val peWidgetFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = Color.WHITE
 }
 
+private val peShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.FILL
+    color = 0x40000000
+}
+
 private val peDonePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = Color.WHITE
+    color = EDIT_PILL_GLYPH
     textAlign = Paint.Align.CENTER
 }
 
 private val peTmp = RectF()
+private val peClip = Path()
 
 // ── Apertura y cierre ──
 
@@ -82,6 +110,8 @@ internal fun HomeView.openPagesEdit() {
 
     pe.open = true
     pe.scroll = 0f
+    pe.dragging = false
+    pe.pos.clear()
     pe.curIndex = currentPage
     pe.curCells = store.pages.getOrNull(currentPage)
     pe.onToday = currentPage == 0
@@ -100,9 +130,12 @@ internal fun HomeView.closePagesEdit() {
     if (!pe.open) return
 
     pe.open = false
+    pe.dragging = false
+
+    pe.hold?.let { ui.removeCallbacks(it) }
 
     // Vuelve a la página en la que estabas (los índices pudieron cambiar
-    // al ocultar o mostrar páginas)
+    // al ocultar, mostrar o reordenar páginas)
     currentPage = when {
         pe.onToday -> 0
 
@@ -174,6 +207,19 @@ internal fun HomeView.drawPagesEdit(c: Canvas, t: Float) {
     val topLimit = editPillTop() + doneH + dp(24f)
     val avail = height - topLimit - dp(40f)
 
+    // Con muchas páginas, arrastrar cerca del borde desplaza la vista
+    if (pe.dragging && content > avail) {
+        val edge = dp(90f)
+
+        if (pe.dragY < topLimit + edge) {
+            pe.scroll += dp(8f)
+        } else if (pe.dragY > height - edge) {
+            pe.scroll -= dp(8f)
+        }
+
+        invalidate()
+    }
+
     val y0: Float
 
     if (content <= avail) {
@@ -184,6 +230,49 @@ internal fun HomeView.drawPagesEdit(c: Canvas, t: Float) {
         pe.minScroll = avail - content
         pe.scroll = pe.scroll.coerceIn(pe.minScroll, 0f)
         y0 = topLimit + pe.scroll
+    }
+
+    val left0 = (w - (2f * cardW + colGap)) / 2f
+    val radius = cardW * 0.17f
+
+    // Esquina de cada hueco de la cuadrícula
+    fun slotLeft(k: Int): Float =
+        if (n == 1) (w - cardW) / 2f else left0 + (k % 2) * (cardW + colGap)
+
+    fun slotTop(k: Int): Float =
+        y0 + (k / 2) * (rowH + rowGap)
+
+    // Orden en pantalla: al arrastrar, la tarjeta cogida ocupa el hueco al
+    // que se soltaría y las demás se apartan
+    val order = ArrayList<Int>()
+
+    for (i in 0 until n) order.add(i)
+
+    if (pe.dragging && pe.dragFrom in 0 until n) {
+        order.remove(pe.dragFrom)
+        order.add(pe.dragTo.coerceIn(0, n - 1), pe.dragFrom)
+    }
+
+    // Hueco más cercano a la tarjeta que se arrastra
+    if (pe.dragging) {
+        val cx = pe.dragX - pe.grabDx + cardW / 2f
+        val cy = pe.dragY - pe.grabDy + cardH / 2f
+
+        var best = pe.dragTo
+        var bestD = Float.MAX_VALUE
+
+        for (k in 0 until n) {
+            val dx = slotLeft(k) + cardW / 2f - cx
+            val dy = slotTop(k) + cardH / 2f - cy
+            val d = dx * dx + dy * dy
+
+            if (d < bestD) {
+                bestD = d
+                best = k
+            }
+        }
+
+        pe.dragTo = best
     }
 
     val layer = c.saveLayerAlpha(
@@ -200,92 +289,92 @@ internal fun HomeView.drawPagesEdit(c: Canvas, t: Float) {
     c.scale(s, s, w / 2f, height / 2f)
 
     pe.checkRects.clear()
-
-    val left0 = (w - (2f * cardW + colGap)) / 2f
-    val radius = cardW * 0.17f
+    pe.cardRects.clear()
 
     for (i in 0 until n) {
-        val cells = full[i].first
-        val hidden = full[i].second
+        pe.checkRects.add(RectF())
+        pe.cardRects.add(RectF())
+    }
 
-        val col = i % 2
-        val row = i / 2
+    var moving = false
+    var dragCells: Array<String?>? = null
+    var dragHidden = false
 
-        val left = if (n == 1) {
-            (w - cardW) / 2f
-        } else {
-            left0 + col * (cardW + colGap)
-        }
+    for (k in 0 until n) {
+        val fullIdx = order[k]
+        val cells = full[fullIdx].first
+        val hidden = full[fullIdx].second
 
-        val top = y0 + row * (rowH + rowGap)
+        val tx = slotLeft(k)
+        val ty = slotTop(k)
 
-        peTmp.set(left, top, left + cardW, top + cardH)
+        // Hit-test por posición final (con la vista quieta, k == fullIdx)
+        if (!pe.dragging) {
+            pe.cardRects[fullIdx].set(tx, ty, tx + cardW, ty + cardH)
 
-        // Tarjeta de cristal
-        peCardFill.color = if (hidden) 0x18FFFFFF else 0x47FFFFFF
-        c.drawRoundRect(peTmp, radius, radius, peCardFill)
+            val ccx = tx + cardW / 2f
+            val ccy = ty + cardH + gapC + circleD / 2f
 
-        peCardRim.strokeWidth = dp(1f)
-        peCardRim.color = if (hidden) 0x40FFFFFF else 0x8CFFFFFF.toInt()
-        c.drawRoundRect(peTmp, radius, radius, peCardRim)
-
-        // Contenido de la página, reducido
-        drawPageThumbnail(
-            c,
-            cells,
-            left,
-            top,
-            cardW,
-            radius,
-            if (hidden) 0.38f else 1f
-        )
-
-        // Check bajo la página
-        val ccx = left + cardW / 2f
-        val ccy = top + cardH + gapC + circleD / 2f
-
-        val hit = RectF(
-            ccx - circleD / 2f - dp(10f),
-            ccy - circleD / 2f - dp(10f),
-            ccx + circleD / 2f + dp(10f),
-            ccy + circleD / 2f + dp(10f)
-        )
-
-        pe.checkRects.add(hit)
-
-        // Con la escala de la animación el área de toque sigue a la tarjeta
-        // (la animación dura 300 ms; el error es de pocos píxeles)
-        peTmp.set(
-            ccx - circleD / 2f,
-            ccy - circleD / 2f,
-            ccx + circleD / 2f,
-            ccy + circleD / 2f
-        )
-
-        peCardFill.color = if (hidden) 0x1FFFFFFF else 0x66FFFFFF
-        c.drawOval(peTmp, peCardFill)
-
-        peCardRim.strokeWidth = dp(1f)
-        peCardRim.color = if (hidden) 0x66FFFFFF else 0xB3FFFFFF.toInt()
-        c.drawOval(peTmp, peCardRim)
-
-        if (!hidden) {
-            SfSymbols.drawFit(
-                c,
-                "checkmark",
-                ccx,
-                ccy,
-                circleD * 0.5f,
-                Color.WHITE,
-                255,
-                0.09f
+            pe.checkRects[fullIdx].set(
+                ccx - circleD / 2f - dp(10f),
+                ccy - circleD / 2f - dp(10f),
+                ccx + circleD / 2f + dp(10f),
+                ccy + circleD / 2f + dp(10f)
             )
         }
+
+        if (pe.dragging && fullIdx == pe.dragFrom) {
+            dragCells = cells
+            dragHidden = hidden
+
+            continue
+        }
+
+        // Las tarjetas se deslizan hasta su hueco
+        val p = pe.pos.getOrPut(cells) { floatArrayOf(tx, ty) }
+
+        p[0] += (tx - p[0]) * 0.35f
+        p[1] += (ty - p[1]) * 0.35f
+
+        if (abs(tx - p[0]) > 0.5f || abs(ty - p[1]) > 0.5f) {
+            moving = true
+        } else {
+            p[0] = tx
+            p[1] = ty
+        }
+
+        drawPageCard(c, cells, hidden, p[0], p[1], cardW, cardH, radius, circleD, gapC, !pe.dragging)
     }
+
+    // Tarjeta arrastrada: sigue al dedo, un poco más grande y con sombra
+    if (pe.dragging && dragCells != null) {
+        val dl = pe.dragX - pe.grabDx
+        val dt = pe.dragY - pe.grabDy
+
+        pe.pos[dragCells] = floatArrayOf(dl, dt)
+
+        val grow = 1.05f
+
+        c.save()
+        c.scale(grow, grow, dl + cardW / 2f, dt + cardH / 2f)
+
+        peTmp.set(dl, dt + dp(6f), dl + cardW, dt + cardH + dp(6f))
+        peShadow.maskFilter = BlurMaskFilter(
+            dp(14f),
+            BlurMaskFilter.Blur.NORMAL
+        )
+        c.drawRoundRect(peTmp, radius, radius, peShadow)
+
+        drawPageCard(c, dragCells, dragHidden, dl, dt, cardW, cardH, radius, circleD, gapC, false)
+
+        c.restore()
+    }
+
+    if (moving) invalidate()
 
     c.restore()
 
-    // Botón Done (misma posición que el de edición)
+    // Botón Done: texto negro, como el resto de menús
     val dw = dp(76f)
     val right = width - dp(EDIT_PILL_MARGIN_DP)
     val dTop = editPillTop()
@@ -297,6 +386,7 @@ internal fun HomeView.drawPagesEdit(c: Canvas, t: Float) {
 
     peDonePaint.typeface = SfFont.bold()
     peDonePaint.textSize = dp(15f)
+    peDonePaint.color = EDIT_PILL_GLYPH
 
     val fm = peDonePaint.fontMetrics
 
@@ -310,13 +400,81 @@ internal fun HomeView.drawPagesEdit(c: Canvas, t: Float) {
     c.restoreToCount(layer)
 }
 
-// Miniatura de una página: sus iconos, carpetas y huecos de widgets
+// Una tarjeta: cristal, miniatura de la página y check debajo
+private fun HomeView.drawPageCard(
+    c: Canvas,
+    cells: Array<String?>,
+    hidden: Boolean,
+    left: Float,
+    top: Float,
+    cardW: Float,
+    cardH: Float,
+    radius: Float,
+    circleD: Float,
+    gapC: Float,
+    showCheck: Boolean
+) {
+    peTmp.set(left, top, left + cardW, top + cardH)
+
+    peCardFill.color = if (hidden) 0x18FFFFFF else 0x47FFFFFF
+    c.drawRoundRect(peTmp, radius, radius, peCardFill)
+
+    peCardRim.strokeWidth = dp(1f)
+    peCardRim.color = if (hidden) 0x40FFFFFF else 0x8CFFFFFF.toInt()
+    c.drawRoundRect(peTmp, radius, radius, peCardRim)
+
+    drawPageThumbnail(
+        c,
+        cells,
+        left,
+        top,
+        cardW,
+        cardH,
+        radius,
+        if (hidden) 0.38f else 1f
+    )
+
+    if (!showCheck) return
+
+    val ccx = left + cardW / 2f
+    val ccy = top + cardH + gapC + circleD / 2f
+
+    peTmp.set(
+        ccx - circleD / 2f,
+        ccy - circleD / 2f,
+        ccx + circleD / 2f,
+        ccy + circleD / 2f
+    )
+
+    peCardFill.color = if (hidden) 0x1FFFFFFF else 0x66FFFFFF
+    c.drawOval(peTmp, peCardFill)
+
+    peCardRim.strokeWidth = dp(1f)
+    peCardRim.color = if (hidden) 0x66FFFFFF else 0xB3FFFFFF.toInt()
+    c.drawOval(peTmp, peCardRim)
+
+    if (!hidden) {
+        SfSymbols.drawFit(
+            c,
+            "checkmark",
+            ccx,
+            ccy,
+            circleD * 0.5f,
+            Color.WHITE,
+            255,
+            0.09f
+        )
+    }
+}
+
+// Miniatura de una página: sus iconos, carpetas y widgets reales
 private fun HomeView.drawPageThumbnail(
     c: Canvas,
     cells: Array<String?>,
     cardLeft: Float,
     cardTop: Float,
     cardW: Float,
+    cardH: Float,
     radius: Float,
     alpha: Float
 ) {
@@ -330,25 +488,24 @@ private fun HomeView.drawPageThumbnail(
         cardLeft,
         cardTop,
         cardLeft + cardW,
-        cardTop + cardW * 1.72f,
+        cardTop + cardH,
         (255 * alpha).toInt().coerceIn(0, 255)
     )
 
-    peTmp.set(cardLeft, cardTop, cardLeft + cardW, cardTop + cardW * 1.72f)
-
     c.save()
 
-    val clip = android.graphics.Path()
-    clip.addRoundRect(peTmp, radius, radius, android.graphics.Path.Direction.CW)
-    c.clipPath(clip)
+    peTmp.set(cardLeft, cardTop, cardLeft + cardW, cardTop + cardH)
+
+    peClip.reset()
+    peClip.addRoundRect(peTmp, radius, radius, Path.Direction.CW)
+    c.clipPath(peClip)
 
     c.translate(cardLeft + padX, cardTop + padTop - gridTop * k)
     c.scale(k, k)
 
-    val padCx = (cellW - iconSize) / 2f
     val padY = (cellH - iconSize - dp(18f)) / 2f
 
-    // Widgets: un recuadro por cada widget (min/max de sus casillas)
+    // Widgets: una caja por cada widget (mínimo y máximo de sus casillas)
     val boxes = HashMap<String, IntArray>()
 
     for (i in cells.indices) {
@@ -367,19 +524,35 @@ private fun HomeView.drawPageThumbnail(
         if (row > b[3]) b[3] = row
     }
 
-    peWidgetFill.alpha = 0xB8
+    val widgets = HomeWidgetsRegistry.get(this)
 
-    for (b in boxes.values) {
-        peTmp.set(
-            gridLeft + b[0] * cellW + padCx,
-            gridTop + b[1] * cellH + padY,
-            gridLeft + b[2] * cellW + padCx + iconSize,
-            gridTop + b[3] * cellH + padY + iconSize
-        )
+    // Misma geometría que HomeWidgets.baseRect para páginas normales
+    val base = cellH + iconSize
+    val gap = base * 0.1235f
+    val fullW = 2f * base + gap
 
-        val r = iconSize * 0.26f
+    for ((slot, b) in boxes) {
+        val id = store.widgetIdFromSlot(slot)
+        val item = if (id != null) widgets?.items?.get(id) else null
 
-        c.drawRoundRect(peTmp, r, r, peWidgetFill)
+        val cw = item?.cw ?: (b[2] - b[0] + 1)
+        val ch = item?.ch ?: (b[3] - b[1] + 1)
+
+        val wl = (width - fullW) / 2f + b[0] * (base + gap) / 2f
+        val wt = gridTop + b[1] * cellH + padY
+        val ww = if (cw >= 4) fullW else base
+        val wh = (ch - 1) * cellH + iconSize
+
+        if (id != null && widgets != null && item != null) {
+            widgets.drawThumb(c, id, wl, wt, ww, wh)
+        } else {
+            peTmp.set(wl, wt, wl + ww, wt + wh)
+
+            val r = iconSize * 0.5f
+
+            peWidgetFill.alpha = 0xB8
+            c.drawRoundRect(peTmp, r, r, peWidgetFill)
+        }
     }
 
     for (i in cells.indices) {
@@ -415,31 +588,85 @@ internal fun HomeView.handlePagesEditTouch(e: MotionEvent): Boolean {
     when (e.actionMasked) {
 
         MotionEvent.ACTION_DOWN -> {
+            pe.downX = e.x
             pe.downY = e.y
             pe.lastY = e.y
             pe.dragged = false
             pe.pressKind = 0
             pe.pressIdx = -1
+            pe.pressCard = -1
 
             if (!pe.open) return true
 
             if (pe.doneRect.contains(e.x, e.y)) {
                 pe.pressKind = 1
-            } else {
-                for (i in pe.checkRects.indices) {
-                    if (pe.checkRects[i].contains(e.x, e.y)) {
-                        pe.pressKind = 2
-                        pe.pressIdx = i
-                        break
+                return true
+            }
+
+            for (i in pe.checkRects.indices) {
+                if (pe.checkRects[i].contains(e.x, e.y)) {
+                    pe.pressKind = 2
+                    pe.pressIdx = i
+                    return true
+                }
+            }
+
+            for (i in pe.cardRects.indices) {
+                if (pe.cardRects[i].contains(e.x, e.y)) {
+                    pe.pressCard = i
+                    break
+                }
+            }
+
+            // Mantener pulsada una tarjeta: se coge para reordenarla
+            if (pe.pressCard >= 0) {
+                val r = Runnable {
+                    val idx = pe.pressCard
+
+                    if (
+                        pe.open &&
+                        !pe.dragged &&
+                        idx >= 0 &&
+                        idx < pe.cardRects.size
+                    ) {
+                        val rect = pe.cardRects[idx]
+
+                        pe.dragging = true
+                        pe.dragFrom = idx
+                        pe.dragTo = idx
+                        pe.dragX = pe.downX
+                        pe.dragY = pe.downY
+                        pe.grabDx = pe.downX - rect.left
+                        pe.grabDy = pe.downY - rect.top
+
+                        performHapticFeedback(
+                            HapticFeedbackConstants.LONG_PRESS
+                        )
+
+                        invalidate()
                     }
                 }
+
+                pe.hold = r
+
+                ui.postDelayed(r, 280L)
             }
         }
 
         MotionEvent.ACTION_MOVE -> {
+            if (pe.dragging) {
+                pe.dragX = e.x
+                pe.dragY = e.y
+
+                invalidate()
+
+                return true
+            }
+
             if (!pe.dragged && abs(e.y - pe.downY) > touchSlop) {
                 pe.dragged = true
                 pe.pressKind = 0
+                pe.hold?.let { ui.removeCallbacks(it) }
             }
 
             if (pe.dragged) {
@@ -453,19 +680,47 @@ internal fun HomeView.handlePagesEditTouch(e: MotionEvent): Boolean {
         }
 
         MotionEvent.ACTION_UP -> {
-            if (!pe.dragged && pe.open) {
-                when (pe.pressKind) {
-                    1 -> closePagesEdit()
+            pe.hold?.let { ui.removeCallbacks(it) }
 
-                    2 -> togglePageHidden(pe.pressIdx)
+            if (pe.dragging) {
+                val from = pe.dragFrom
+                val to = pe.dragTo
+
+                pe.dragging = false
+
+                if (from >= 0 && to >= 0 && from != to) {
+                    store.movePage(from, to)
+                    store.save()
+
+                    currentPage = currentPage.coerceIn(0, store.pages.size)
+                }
+
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+
+                invalidate()
+            } else if (!pe.dragged && pe.open) {
+                when {
+                    pe.pressKind == 1 -> closePagesEdit()
+
+                    pe.pressKind == 2 -> togglePageHidden(pe.pressIdx)
+
+                    // Tocar un espacio vacío: vuelve a donde estabas
+                    pe.pressCard < 0 -> closePagesEdit()
                 }
             }
 
             pe.pressKind = 0
+            pe.pressCard = -1
         }
 
         MotionEvent.ACTION_CANCEL -> {
+            pe.hold?.let { ui.removeCallbacks(it) }
+
+            pe.dragging = false
             pe.pressKind = 0
+            pe.pressCard = -1
+
+            invalidate()
         }
     }
 
