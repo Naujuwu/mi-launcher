@@ -1,6 +1,8 @@
 package com.mio.launcher
 
 import android.app.Notification
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 
@@ -11,6 +13,20 @@ class NotifService : NotificationListenerService() {
         @Volatile var dnd: Boolean = false
         @Volatile var connected: Boolean = false
         var onChanged: (() -> Unit)? = null
+
+        // Descargas de Play Store en curso (leídas de sus notificaciones de
+        // progreso): sirven de respaldo cuando el sistema no deja ver las
+        // sesiones del instalador de paquetes
+        class Download(
+            val label: String,
+            val progress: Float,
+            val icon: Bitmap?
+        )
+
+        @Volatile var downloads: List<Download> = emptyList()
+        var onDownloadsChanged: (() -> Unit)? = null
+
+        const val PLAY_STORE = "com.android.vending"
     }
 
     override fun onListenerConnected() {
@@ -21,7 +37,13 @@ class NotifService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         connected = false
         counts = emptyMap()
+
+        val had = downloads.isNotEmpty()
+        downloads = emptyList()
+
         onChanged?.invoke()
+
+        if (had) onDownloadsChanged?.invoke()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -38,10 +60,20 @@ class NotifService : NotificationListenerService() {
 
     private fun refresh() {
         val map = HashMap<String, Int>()
+        val dl = ArrayList<Download>()
         try {
             val list = activeNotifications ?: emptyArray()
             for (sbn in list) {
                 val flags = sbn.notification.flags
+
+                // Descarga o instalación de Play Store con barra de progreso
+                if (
+                    sbn.packageName == PLAY_STORE &&
+                    (flags and Notification.FLAG_GROUP_SUMMARY) == 0
+                ) {
+                    readDownload(sbn)?.let { dl.add(it) }
+                }
+
                 if ((flags and Notification.FLAG_GROUP_SUMMARY) != 0) continue
                 if ((flags and Notification.FLAG_ONGOING_EVENT) != 0) continue
                 if (!sbn.isClearable) continue
@@ -51,10 +83,72 @@ class NotifService : NotificationListenerService() {
             // el sistema aún no nos conectó
         }
         counts = map
+
+        val hadDownloads = downloads.isNotEmpty()
+        downloads = dl
+
         val f = currentInterruptionFilter
         dnd = f == INTERRUPTION_FILTER_PRIORITY ||
             f == INTERRUPTION_FILTER_NONE ||
             f == INTERRUPTION_FILTER_ALARMS
         onChanged?.invoke()
+
+        if (dl.isNotEmpty() || hadDownloads) onDownloadsChanged?.invoke()
+    }
+
+    private fun readDownload(sbn: StatusBarNotification): Download? {
+        return try {
+            val n = sbn.notification
+            val ex = n.extras ?: return null
+
+            val title = ex.getCharSequence(Notification.EXTRA_TITLE)
+                ?.toString()
+                ?.trim()
+                .orEmpty()
+
+            if (title.isEmpty()) return null
+
+            val max = ex.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
+            val cur = ex.getInt(Notification.EXTRA_PROGRESS, 0)
+            val indeterminate =
+                ex.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
+
+            // Sin barra de progreso no es una descarga
+            if (max <= 0 && !indeterminate) return null
+
+            val progress = if (max > 0 && !indeterminate) {
+                (cur.toFloat() / max).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+
+            var icon: Bitmap? = null
+
+            try {
+                val d = n.getLargeIcon()?.loadDrawable(this)
+
+                if (d != null) {
+                    val w = d.intrinsicWidth.coerceAtLeast(1)
+                    val h = d.intrinsicHeight.coerceAtLeast(1)
+
+                    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+
+                    d.setBounds(0, 0, w, h)
+                    d.draw(Canvas(bmp))
+
+                    icon = bmp
+                }
+            } catch (e: Exception) {
+                // sin icono grande
+            }
+
+            if (icon == null) {
+                icon = ex.get(Notification.EXTRA_LARGE_ICON) as? Bitmap
+            }
+
+            Download(title, progress, icon)
+        } catch (e: Exception) {
+            null
+        }
     }
 }
