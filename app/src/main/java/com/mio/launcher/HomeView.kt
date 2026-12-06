@@ -745,23 +745,24 @@ class HomeView(internal val act: Activity) : View(act) {
         val intent = Intent(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_LAUNCHER)
 
+        // La etiqueta se lee una sola vez por app (antes se leía en cada
+        // comparación del orden, cientos de veces en cada vuelta al inicio)
         val found = pm.queryIntentActivities(intent, 0)
             .filter {
                 it.activityInfo.packageName != act.packageName
             }
-            .sortedBy {
-                it.loadLabel(pm).toString().lowercase()
-            }
+            .map { it to it.loadLabel(pm).toString() }
+            .sortedBy { it.second.lowercase() }
 
         val fresh = LinkedHashMap<String, AppItem>()
 
-        for (ri in found) {
+        for ((ri, label) in found) {
             val pkg = ri.activityInfo.packageName
 
             if (fresh.containsKey(pkg)) continue
 
             fresh[pkg] = apps[pkg] ?: AppItem(
-                ri.loadLabel(pm).toString(),
+                label,
                 pkg,
                 IconRenderer.roundedIcon(
                     ri.loadIcon(pm),
