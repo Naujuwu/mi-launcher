@@ -252,6 +252,9 @@ class HomeView(internal val act: Activity) : View(act) {
     internal var dotsAnimator: ValueAnimator? = null
 
     internal val hideDots = Runnable {
+        // En modo edición los puntos de página se quedan a la vista
+        if (editMode) return@Runnable
+
         animateDots(0f)
     }
 
@@ -269,6 +272,13 @@ class HomeView(internal val act: Activity) : View(act) {
         ViewConfiguration.get(act).scaledTouchSlop.toFloat()
 
     internal var mode = MODE_NONE
+
+    // Vista "Editar páginas" y gesto de la pill de puntos
+    // (HomeViewPagesEdit.kt)
+    internal val pagesEdit = PagesEditState()
+
+    // Para mantener los puntos de página visibles mientras se edita
+    private var lastEditForDots = false
 
     internal var downX = 0f
     internal var downY = 0f
@@ -683,6 +693,8 @@ class HomeView(internal val act: Activity) : View(act) {
     // Botón Home
 
     fun goToFirstPage() {
+        if (pagesEdit.open) closePagesEdit()
+
         if (widgetSheetOpen) closeWidgetSheet()
 
         if (menu.open) closeAppMenu()
@@ -702,6 +714,8 @@ class HomeView(internal val act: Activity) : View(act) {
 
     fun goBack() {
         when {
+            pagesEdit.open -> closePagesEdit()
+
             widgetSheetOpen -> widgetSheetBack()
 
             menu.open -> closeAppMenu()
@@ -939,7 +953,42 @@ class HomeView(internal val act: Activity) : View(act) {
     internal var bgNode: RenderNode? = null
 
     override fun onDraw(canvas: Canvas) {
+        val pt = pagesEdit.t
+
+        if (pt <= 0.001f) {
+            drawMain(canvas)
+            return
+        }
+
         syncStatusBar()
+
+        // La vista Editar páginas sustituye al inicio (con fundido)
+        if (pt < 0.999f) {
+            val layer = canvas.saveLayerAlpha(
+                0f,
+                0f,
+                width.toFloat(),
+                height.toFloat(),
+                (255 * (1f - pt)).toInt().coerceIn(0, 255)
+            )
+
+            drawMain(canvas)
+
+            canvas.restoreToCount(layer)
+        }
+
+        drawPagesEdit(canvas, pt)
+    }
+
+    private fun drawMain(canvas: Canvas) {
+        syncStatusBar()
+
+        // En modo edición la pill muestra los puntos de página (como iOS)
+        if (editMode != lastEditForDots) {
+            lastEditForDots = editMode
+
+            if (editMode) showDots() else scheduleHideDots()
+        }
 
         val folderOpen = openFolderId != null
 
@@ -1058,6 +1107,10 @@ class HomeView(internal val act: Activity) : View(act) {
             return true
         }
 
+        if (pagesEdit.open || pagesEdit.t > 0.01f) {
+            return handlePagesEditTouch(e)
+        }
+
         if (widgetSheetOpen) {
             return handleWidgetSheetTouch(e)
         }
@@ -1076,6 +1129,10 @@ class HomeView(internal val act: Activity) : View(act) {
         if (openFolderId != null) {
             return handleFolderTouch(e)
         }
+
+        // Tocar un punto de página va a esa página; mantener abre la vista
+        // Editar páginas
+        if (handlePillTouch(e)) return true
 
         when (e.actionMasked) {
 
