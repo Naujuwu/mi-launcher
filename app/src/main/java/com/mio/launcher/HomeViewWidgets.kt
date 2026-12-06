@@ -191,14 +191,14 @@ private class WidgetRimDrawable(
         // ellas y desaparece a lo largo de los lados rectos.
         paintA.shader = LinearGradient(
             l, t, r, bt,
-            intArrayOf(0x66FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x33FFFFFF),
+            intArrayOf(0x4AFFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x30FFFFFF),
             floatArrayOf(0f, 0.28f, 0.72f, 1f),
             Shader.TileMode.CLAMP
         )
 
         paintB.shader = LinearGradient(
             r, t, l, bt,
-            intArrayOf(0x33FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x1FFFFFFF),
+            intArrayOf(0x00FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x00FFFFFF),
             floatArrayOf(0f, 0.28f, 0.72f, 1f),
             Shader.TileMode.CLAMP
         )
