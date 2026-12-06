@@ -13,6 +13,8 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.Shader
@@ -510,6 +512,15 @@ private class StackEditor(
         private val boxPath = Path()
         private val cardPath = Path()
 
+        // Recorte con antialias: clipPath deja los bordes dentados y las
+        // esquinas se veían "mordidas"; en su lugar se dibuja el contenido en
+        // una capa y se enmascara con la forma (DST_IN)
+        private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.BLACK
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+        }
+
         private var boxRad = 0f
         private var cardW = 0f
         private var cardH = 0f
@@ -657,7 +668,11 @@ private class StackEditor(
                 rh = l.lastH.toFloat()
             }
 
-            if (rw <= 1f || rh <= 1f) {
+            // Hasta aquí rw y rh son píxeles reales; el plan B de abajo solo
+            // son casillas y no sirve para escalar la esquina
+            val pxOk = rw > 1f && rh > 1f
+
+            if (!pxOk) {
                 rw = (l?.cw ?: 2).toFloat()
                 rh = (l?.ch ?: 2).toFloat()
             }
@@ -680,8 +695,7 @@ private class StackEditor(
             )
 
             boxRad = 150f * s
-            boxPath.reset()
-            boxPath.addRoundRect(box, boxRad, boxRad, Path.Direction.CW)
+            squircleInto(boxPath, box, boxRad)
 
             val ratio = rh / rw
 
@@ -695,8 +709,16 @@ private class StackEditor(
                 cardW = cardH / ratio
             }
 
-            // Mismo radio de esquina para todos los tamaños
-            cardRad = min(100f * s, 0.25f * min(cardW, cardH))
+            // Esquina del widget real (squircle de iOS) escalada igual que la
+            // tarjeta, para que se vea idéntica a la del inicio y no un
+            // redondeo circular de otro tamaño
+            cardRad = if (pxOk && rw > 1f) {
+                home.iconSize * WIDGET_RADIUS * (cardW / rw)
+            } else {
+                77f * s
+            }
+
+            cardRad = min(cardRad, 0.5f * min(cardW, cardH))
 
             // La tarjeta activa queda centrada en el contenedor
             padTop = (box.height() - cardH) / 2f
@@ -809,6 +831,17 @@ private class StackEditor(
             a.start()
         }
 
+        // Rectángulo con esquinas squircle (la misma forma que los widgets del
+        // inicio) colocado en r
+        private fun squircleInto(out: Path, r: RectF, corner: Float) {
+            out.reset()
+            out.addPath(
+                widgetShape(r.width(), r.height(), corner),
+                r.left,
+                r.top
+            )
+        }
+
         // ── Dibujo ──
 
         override fun onDraw(c: Canvas) {
@@ -827,15 +860,16 @@ private class StackEditor(
             c.save()
             c.scale(sc, sc, box.centerX(), box.centerY())
 
-            c.drawRoundRect(box, boxRad, boxRad, boxFill)
-            c.drawRoundRect(box, boxRad, boxRad, boxRim)
+            c.drawPath(boxPath, boxFill)
+            c.drawPath(boxPath, boxRim)
 
-            c.save()
-            c.clipPath(boxPath)
+            // Las tarjetas se recortan a la caja con antialias
+            val boxLayer = c.saveLayer(box, null)
 
             for (i in 0 until cardCount()) drawCard(c, i)
 
-            c.restore()
+            c.drawPath(boxPath, maskPaint)
+            c.restoreToCount(boxLayer)
 
             drawDots(c)
 
@@ -903,12 +937,10 @@ private class StackEditor(
                 (255 * alpha).roundToInt().coerceIn(0, 255)
             )
 
-            // Widget (recortado con esquinas redondeadas)
-            cardPath.reset()
-            cardPath.addRoundRect(tmp, cardRad, cardRad, Path.Direction.CW)
+            // Widget (recortado con la esquina squircle del widget real)
+            squircleInto(cardPath, tmp, cardRad)
 
-            c.save()
-            c.clipPath(cardPath)
+            val cardLayer = c.saveLayer(tmp, null)
 
             val bmp = if (sg == null) snaps[id] else null
 
@@ -934,7 +966,8 @@ private class StackEditor(
                 )
             }
 
-            c.restore()
+            c.drawPath(cardPath, maskPaint)
+            c.restoreToCount(cardLayer)
 
             // Botón "−" (o "+" verde en las sugerencias)
             val bx = tmp.left + 18f * s

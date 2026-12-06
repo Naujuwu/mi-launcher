@@ -87,7 +87,7 @@ private const val WM_EDIT_HOME = 3
 private const val WM_REMOVE = 4
 
 // Tamaño de las esquinas de un widget: proporcional al icono, como en iOS
-private const val WIDGET_RADIUS = 0.515f
+internal const val WIDGET_RADIUS = 0.515f
 
 // Tirador: fracción de la curva de la esquina que se recorta por cada
 // extremo (0 = esquina entera, más alto = tirador más corto)
@@ -111,7 +111,7 @@ private const val WIDGET_SHADOW_DP = 6f
 // n=3: esquinas más redondas que las de los iconos, medidas sobre un iPhone real). Sirve igual para 2x2, 4x2 y 4x4, y el
 // tamaño de las esquinas no cambia con las proporciones. Es convexa, así que
 // se puede usar para recortar la vista del widget
-private fun widgetShape(w: Float, h: Float, corner: Float): Path {
+internal fun widgetShape(w: Float, h: Float, corner: Float): Path {
     val r = minOf(corner, w / 2f, h / 2f)
     val e = 2.0 / 3.0
     val steps = 24
@@ -3582,8 +3582,28 @@ internal class HomeWidgets(
         return found
     }
 
+    // Las pills (editar, Done, puntos de página / Search) se dibujan encima de
+    // los widgets: si el dedo cae sobre una, el toque es de HomeView aunque
+    // haya un widget debajo
+    private fun pillCovers(x: Float, y: Float): Boolean {
+        val m = home.dp(8f)
+
+        fun hit(r: RectF): Boolean =
+            !r.isEmpty &&
+                x >= r.left - m && x <= r.right + m &&
+                y >= r.top - m && y <= r.bottom + m
+
+        if (home.editMode && (hit(home.editPillRect) || hit(home.editDoneRect))) {
+            return true
+        }
+
+        return hit(home.pillRect)
+    }
+
     internal fun wantsTouch(x: Float, y: Float): Boolean {
         if (!interactive()) return false
+
+        if (pillCovers(x, y)) return false
 
         val slack = if (home.editMode) home.iconSize * BADGE_R else 0f
 

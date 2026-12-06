@@ -833,7 +833,7 @@ private fun HomeView.libJumpToIndex(y: Float) {
         ?: return
 
     lib.fling?.cancel()
-    lib.scroll = (sec.y - (libAreaTop() + dp(54f) + dp(8f)))
+    lib.scroll = (sec.y - (libAreaTop() + libBarH() + dp(8f)))
         .coerceIn(0f, lib.maxScroll)
 
     invalidate()
@@ -858,13 +858,31 @@ private fun HomeView.libBaseline(p: Paint, centerY: Float): Float {
     return centerY + lib.tmp.height() / 2f
 }
 
+// Medidas de la barra de búsqueda tomadas de iOS (iPhone de 393 pt de ancho):
+// 1 pt = width / 393
+internal fun HomeView.libU(): Float = width / 393f
+
+// Alto de la barra: 47 pt
+internal fun HomeView.libBarH(): Float = 47f * libU()
+
+// Margen lateral de la barra: 24 pt
+internal fun HomeView.libBarSide(): Float = 24f * libU()
+
+// Borde derecho de la barra: cerrada ocupa todo el ancho; abierta deja
+// sitio a "Cancel" (esquina derecha de la barra a 300 pt)
+internal fun HomeView.libBarRight(expanded: Boolean): Float =
+    if (expanded) width - 93f * libU() else width - libBarSide()
+
+// Izquierda del texto cuando la lista está abierta: 46,7 pt desde la barra
+internal fun HomeView.libBarTextX(): Float = libBarSide() + 46.7f * libU()
+
 internal fun HomeView.libAreaTop(): Float =
     gridTop + (cellH - iconSize - dp(18f)) / 2f
 
 private fun HomeView.libEnsureMasks(areaTop: Float) {
     val bar = libHasBar()
     val holdStart = if (bar) areaTop else topInset * 0.5f
-    val holdEnd = if (bar) areaTop + dp(54f) else topInset + dp(8f)
+    val holdEnd = if (bar) areaTop + libBarH() else topInset + dp(8f)
     val y2 = holdEnd + dp(24f)
 
     if (lib.maskY2 == y2 &&
@@ -1011,49 +1029,52 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
     if (offX <= -width || offX >= width) return
 
     val w = width.toFloat()
-    val side = dp(32f)
+    val u = libU()
+    val side = libBarSide()
     val areaTop = libAreaTop()
     val expanded = lib.open == LIB_ALL
     val field = lib.searchRect
     val cancel = lib.cancelRect
+    val barH = libBarH()
 
-    val fieldRight = if (expanded) {
-        w - side - dp(76f)
-    } else {
-        w - side
-    }
+    val fieldRight = libBarRight(expanded)
 
-    field.set(side, areaTop, fieldRight, areaTop + dp(54f))
+    field.set(side, areaTop, fieldRight, areaTop + barH)
 
     if (expanded) {
+        // "Cancel": 16 pt a la derecha de la barra, 17 pt de texto
         cancel.set(
-            fieldRight + dp(4f),
+            fieldRight + 6f * u,
             areaTop,
-            w - dp(12f),
-            areaTop + dp(54f)
+            w - 15f * u,
+            areaTop + barH
         )
     } else {
         cancel.setEmpty()
     }
 
+    lib.hint.textSize = 17f * u
+
     c.save()
     c.translate(offX, 0f)
 
-    c.drawRoundRect(field, dp(27f), dp(27f), lib.cardTint)
-    c.drawRoundRect(field, dp(27f), dp(27f), lib.card)
-    c.drawRoundRect(field, dp(27f), dp(27f), lib.cardBorder)
+    val rad = barH / 2f
+
+    c.drawRoundRect(field, rad, rad, lib.cardTint)
+    c.drawRoundRect(field, rad, rad, lib.card)
+    c.drawRoundRect(field, rad, rad, lib.cardBorder)
 
     val rowY = field.centerY()
-    val iconSize = dp(19f)
-    val gap = dp(10f)
+    val iconSize = 18f * u
+    val gap = 12f * u
 
     val iconX: Float
     val textX: Float
 
     if (expanded) {
-        // Lista abierta: alineación izquierda como iOS.
-        iconX = field.left + dp(30f)
-        textX = field.left + dp(55f)
+        // Lista abierta: lupa a 17 pt del borde y texto a 46,7 pt
+        iconX = field.left + 17f * u + iconSize / 2f
+        textX = libBarTextX()
     } else {
         // Vista principal: lupa y texto centrados como conjunto.
         val textWidth = lib.hint.measureText("App Library")
@@ -1088,10 +1109,10 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
 
     // Botón "X" blanco dentro de la barra cuando hay texto
     if (expanded && typed) {
-        val r = dp(10f)
-        val cx = field.right - dp(31f)
+        val r = 9f * u
+        val cx = field.right - 24f * u
 
-        lib.clearRect.set(cx - dp(16f), field.top, cx + dp(16f), field.bottom)
+        lib.clearRect.set(cx - 16f * u, field.top, cx + 16f * u, field.bottom)
 
         libClearFill.color = Color.WHITE
         c.drawCircle(cx, rowY, r, libClearFill)
@@ -1111,7 +1132,7 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
     if (expanded) {
         val cancelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = dp(16f)
+            textSize = 17f * u
             textAlign = Paint.Align.CENTER
             typeface = SfFont.regular()
             setShadowLayer(dp(2f), 0f, dp(0.5f), 0x73000000)
@@ -1135,7 +1156,7 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
 }
 
 private fun HomeView.drawLibraryIndex(c: Canvas, w: Float) {
-    val areaTop = libAreaTop() + dp(54f) + dp(26f)
+    val areaTop = libAreaTop() + libBarH() + dp(26f)
     val areaBottom = height - max(bottomInset, libImeBottom()) - dp(26f)
     val area = areaBottom - areaTop
 
@@ -1171,7 +1192,7 @@ private fun HomeView.drawLibraryOverview(
     val gap = dp(16f)
     val cardW = (w - side * 2f - gap) / 2f
     val rowH = cardW + dp(48f)
-    val y = areaTop + dp(54f) + dp(30f)
+    val y = areaTop + libBarH() + dp(30f)
 
     val groups = lib.groups
     val pad = cardW * 0.09f
@@ -1435,7 +1456,7 @@ private fun HomeView.drawLibraryList(c: Canvas, areaTop: Float): Float {
     val textX = side + il + dp(16f)
     val maxText = w - textX - dp(48f)
     val lineEnd = w - dp(44f)
-    var y = areaTop + dp(54f) + dp(20f)
+    var y = areaTop + libBarH() + dp(20f)
     var last = ' '
 
     lib.sections.clear()
@@ -1603,16 +1624,16 @@ internal fun HomeView.libStartSearchInput() {
 
     val host = parent as? ViewGroup ?: return
 
-    val w = width.toFloat()
-    val side = dp(32f)
-    val fieldRight = w - side - dp(76f)
-    val textX = side + dp(55f)
+    val u = libU()
+    val fieldRight = libBarRight(true)
+    val textX = libBarTextX()
 
-    val boxW = (fieldRight - dp(31f) - dp(22f) - textX)
+    // Hueco a la derecha para el botón "X" de borrar
+    val boxW = (fieldRight - 40f * u - textX)
         .toInt()
         .coerceAtLeast(dp(40f).toInt())
 
-    val boxH = dp(54f).toInt()
+    val boxH = libBarH().toInt()
     val boxTop = libAreaTop()
 
     lib.prevSoft = act.window.attributes.softInputMode
@@ -1622,7 +1643,7 @@ internal fun HomeView.libStartSearchInput() {
 
     val edit = EditText(act).apply {
         background = null
-        setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(17f))
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, 17f * u)
         setTextColor(Color.WHITE)
         typeface = SfFont.regular()
         gravity = Gravity.CENTER_VERTICAL or Gravity.START
@@ -1699,7 +1720,7 @@ internal fun HomeView.libStopSearchInput() {
 private fun HomeView.drawLibraryNoResults(c: Canvas, areaTop: Float): Float {
     val w = width.toFloat()
 
-    val topArea = areaTop + dp(54f)
+    val topArea = areaTop + libBarH()
     val bottomArea = height - max(bottomInset, libImeBottom())
     val cy = (topArea + bottomArea) / 2f - dp(10f)
 
@@ -1736,5 +1757,5 @@ private fun HomeView.drawLibraryNoResults(c: Canvas, areaTop: Float): Float {
         libNoSub
     )
 
-    return areaTop + dp(54f)
+    return areaTop + libBarH()
 }
