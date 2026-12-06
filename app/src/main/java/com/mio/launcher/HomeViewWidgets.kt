@@ -237,6 +237,9 @@ private const val TODAY_GAP = 0.11f
 // Separación entre widgets de una pila mientras se desliza
 private const val STACK_GAP_DP = 14f
 
+// Cuánto sobresale la placa de una pila alrededor de su widget
+private const val STACK_PLATE_DP = 3.5f
+
 // ───────────── Datos ─────────────
 
 internal class WidgetItem(
@@ -660,7 +663,7 @@ internal class WidgetLayer(
         val dx = if (isDragged) dragDx else 0f
         val dy = if (isDragged) dragDy else 0f
 
-        val inf = home.dp(5f)
+        val inf = home.dp(STACK_PLATE_DP)
 
         val left = dr.left + shift + dx - inf
         val top = dr.top + dy - inf
@@ -1903,7 +1906,7 @@ internal class HomeWidgets(
 
         if (!baseRect(lead, holeRect)) return false
 
-        val plate = if (lead.stack.size > 1) home.dp(5f) else 0f
+        val plate = if (lead.stack.size > 1) home.dp(STACK_PLATE_DP) else 0f
 
         val shape = widgetShape(
             holeRect.width() + plate * 2f,
@@ -2768,7 +2771,7 @@ internal class HomeWidgets(
     // Cuánto se separa el tirador del borde del widget: centrado sobre el
     // contorno de la placa de la pila, o del propio widget si no es pila
     internal fun handleOutward(item: WidgetItem): Float {
-        val plate = if (item.stack.size > 1) home.dp(5f) else 0f
+        val plate = if (item.stack.size > 1) home.dp(STACK_PLATE_DP) else 0f
 
         // Centro del tirador justo sobre la línea exterior de la placa si es
         // una pila; en un widget suelto, un poco fuera de su borde

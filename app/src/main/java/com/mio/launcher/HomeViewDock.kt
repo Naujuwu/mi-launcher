@@ -236,7 +236,7 @@ internal fun HomeView.drawPill(c: Canvas) {
         )
     }
 
-    if (dotsMix > 0.01f && n > 1) {
+    if (dotsMix > 0.01f && n >= 1) {
         val x0 = cx - ((n - 1) * dotGap) / 2f
 
         val active = Math.round(
