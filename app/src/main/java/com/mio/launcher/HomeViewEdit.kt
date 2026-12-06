@@ -34,12 +34,14 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlin.math.hypot
+import kotlin.math.abs
 
 // Botón "−" de las apps en el modo de edición (Frosted Glass)
 
@@ -2140,4 +2142,80 @@ private fun HomeView.handleDetailTouch(e: MotionEvent): Boolean {
     }
 
     return true
+}
+
+// Toque sobre las pills de edición. Es un gesto propio, independiente de las
+// casillas, carpetas o widgets que haya debajo: si el dedo baja sobre la pill,
+// todo el gesto es de la pill hasta que se suelta
+internal fun HomeView.handleEditPillTouch(e: MotionEvent): Boolean {
+    fun hit(r: RectF, m: Float): Boolean =
+        !r.isEmpty &&
+            e.x >= r.left - m && e.x <= r.right + m &&
+            e.y >= r.top - m && e.y <= r.bottom + m
+
+    when (e.actionMasked) {
+
+        MotionEvent.ACTION_DOWN -> {
+            editPillTouch = 0
+
+            if (!editMode || editMenuOpen) return false
+
+            val m = dp(4f)
+
+            editPillTouch = when {
+                hit(editPillRect, m) -> 1
+                hit(editDoneRect, m) -> 2
+                else -> 0
+            }
+
+            if (editPillTouch == 0) return false
+
+            editPillDownX = e.x
+            editPillDownY = e.y
+
+            ui.removeCallbacks(longPress)
+            ui.removeCallbacks(editHold)
+
+            mode = MODE_NONE
+
+            return true
+        }
+
+        MotionEvent.ACTION_MOVE -> return editPillTouch != 0
+
+        MotionEvent.ACTION_UP -> {
+            val which = editPillTouch
+
+            if (which == 0) return false
+
+            editPillTouch = 0
+
+            val rect = if (which == 1) editPillRect else editDoneRect
+            val slop = ViewConfiguration.get(act).scaledTouchSlop * 2f
+
+            val still = abs(e.x - editPillDownX) <= slop &&
+                abs(e.y - editPillDownY) <= slop
+
+            if (still && hit(rect, dp(12f)) && editMode) {
+                if (which == 1) {
+                    openEditMenu()
+                } else {
+                    editMode = false
+                    invalidate()
+                }
+            }
+
+            return true
+        }
+
+        MotionEvent.ACTION_CANCEL -> {
+            val was = editPillTouch != 0
+
+            editPillTouch = 0
+
+            return was
+        }
+    }
+
+    return false
 }
