@@ -1154,7 +1154,17 @@ class HomeView(internal val act: Activity) : View(act) {
 
                 if (onLib) libTouchDown(e)
 
-                if (d >= 0) {
+                // Las pills de edición van por encima de todo: si hay un
+                // icono, carpeta o widget debajo, el toque es de la pill
+                val onPill = editMode && !onLib && (
+                    editPillRect.contains(e.x, e.y) ||
+                        editDoneRect.contains(e.x, e.y)
+                    )
+
+                if (onPill) {
+                    pressInDock = false
+                    pressIndex = -1
+                } else if (d >= 0) {
                     pressInDock = true
                     pressIndex = d
                 } else {
@@ -1162,17 +1172,21 @@ class HomeView(internal val act: Activity) : View(act) {
                     pressIndex = if (onLib) -1 else gridCellAt(e.x, e.y)
                 }
 
+                editJustEntered = false
+
+                ui.removeCallbacks(longPress)
+                ui.removeCallbacks(editHold)
+
+                if (onPill) return true
+
                 ui.postDelayed(
                     longPress,
                     ViewConfiguration.getLongPressTimeout().toLong()
                 )
 
-                editJustEntered = false
-
                 val emptySpot = !onLib &&
                     pkgAt(pressInDock, pressIndex, currentPage) == null
 
-                ui.removeCallbacks(editHold)
                 ui.postDelayed(
                     editHold,
                     when {
