@@ -26,6 +26,13 @@ class LayoutStore(
     val pages = mutableListOf<Array<String?>>()
     val dock = arrayOfNulls<String>(4)
 
+    // Páginas ocultas de la pantalla de inicio (Editar páginas). No están en
+    // `pages`, así que el resto del Launcher no las ve; `index` es su posición
+    // entre las páginas de apps (0 = la primera, sin contar la de Widgets)
+    class HiddenPage(var index: Int, val cells: Array<String?>)
+
+    val hiddenPages = mutableListOf<HiddenPage>()
+
     val folders = LinkedHashMap<String, AppFolder>()
 
     var firstRun = false
@@ -96,6 +103,30 @@ class LayoutStore(
         // del inicio. No lleva apps ni cuenta en los puntos de página
         if (!prefs.getBoolean("todayPage", false)) {
             pages.add(0, arrayOfNulls(todayPerPage))
+        }
+
+        hiddenPages.clear()
+
+        val savedHidden = prefs.getString("hiddenPages", null)
+
+        if (!savedHidden.isNullOrEmpty()) {
+            for (entry in savedHidden.split(";")) {
+                val bar = entry.indexOf('|')
+
+                if (bar < 0) continue
+
+                val idx = entry.substring(0, bar).toIntOrNull() ?: continue
+                val parts = entry.substring(bar + 1).split(",")
+
+                val arr = arrayOfNulls<String>(perPage)
+
+                for (i in 0 until perPage) {
+                    val v = parts.getOrNull(i)
+                    arr[i] = if (v.isNullOrEmpty()) null else v
+                }
+
+                hiddenPages.add(HiddenPage(idx, arr))
+            }
         }
 
         dock.fill(null)
@@ -170,8 +201,14 @@ class LayoutStore(
             folderArray.put(item)
         }
 
+        val hiddenData = hiddenPages.joinToString(";") { h ->
+            h.index.toString() + "|" +
+                h.cells.joinToString(",") { it ?: "" }
+        }
+
         prefs.edit()
             .putString("pages", pageData)
+            .putString("hiddenPages", hiddenData)
             .putString("dock", dockData)
             .putString("folders", folderArray.toString())
             .putBoolean("todayPage", true)
@@ -220,6 +257,7 @@ class LayoutStore(
         }
 
         pages.forEach { cleanFolderSlots(it) }
+        hiddenPages.forEach { cleanFolderSlots(it.cells) }
         cleanFolderSlots(dock)
 
         // Eliminar carpetas que ya no tienen una posición.
@@ -250,6 +288,7 @@ class LayoutStore(
         }
 
         pages.forEach { cleanApps(it) }
+        hiddenPages.forEach { cleanApps(it.cells) }
         cleanApps(dock)
 
         if (firstRun) {
@@ -485,6 +524,66 @@ class LayoutStore(
         val newPage = arrayOfNulls<String>(perPage)
         newPage[0] = value
         pages.add(newPage)
+    }
+
+    /**
+     * Todas las páginas de apps en su orden original (sin la de Widgets),
+     * cada una con `true` si está oculta.
+     */
+    fun fullIconPages(): MutableList<Pair<Array<String?>, Boolean>> {
+        val full = ArrayList<Pair<Array<String?>, Boolean>>()
+
+        for (i in 1 until pages.size) {
+            full.add(Pair(pages[i], false))
+        }
+
+        for (h in hiddenPages.sortedBy { it.index }) {
+            full.add(
+                h.index.coerceIn(0, full.size),
+                Pair(h.cells, true)
+            )
+        }
+
+        return full
+    }
+
+    /**
+     * Oculta o muestra la página `fullIndex` (posición en fullIconPages()).
+     * Devuelve false si no se puede: siempre queda una página visible.
+     */
+    fun setPageHidden(fullIndex: Int, hidden: Boolean): Boolean {
+        val full = fullIconPages()
+
+        if (fullIndex < 0 || fullIndex >= full.size) return false
+
+        if (full[fullIndex].second == hidden) return true
+
+        if (hidden && full.count { !it.second } <= 1) return false
+
+        full[fullIndex] = Pair(full[fullIndex].first, hidden)
+
+        val today = pages[0]
+
+        pages.clear()
+        pages.add(today)
+        hiddenPages.clear()
+
+        for (i in full.indices) {
+            if (full[i].second) {
+                hiddenPages.add(HiddenPage(i, full[i].first))
+            } else {
+                pages.add(full[i].first)
+            }
+        }
+
+        return true
+    }
+
+    // ¿Está este widget en una página oculta? (no hay que borrarlo)
+    fun hiddenHasWidget(id: Int): Boolean {
+        val slot = widgetSlot(id)
+
+        return hiddenPages.any { h -> h.cells.any { it == slot } }
     }
 
     fun trimEmptyPages(currentPage: Int = 1): Int {
