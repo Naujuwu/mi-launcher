@@ -111,6 +111,13 @@ internal fun HomeView.openPagesEdit() {
     pe.open = true
     pe.scroll = 0f
     pe.dragging = false
+
+    // El gesto de la pill de puntos (mantener pulsado) termina aquí: si
+    // quedara marcado como activo, se tragaría el siguiente MOVE/UP del
+    // inicio y un icono arrastrado se quedaba flotando sin soltarse
+    pe.pillGesture = false
+    pe.pillPress = false
+    pe.pillLongPress?.let { ui.removeCallbacks(it) }
     pe.pos.clear()
     pe.curIndex = currentPage
     pe.curCells = store.pages.getOrNull(currentPage)
@@ -131,6 +138,8 @@ internal fun HomeView.closePagesEdit() {
 
     pe.open = false
     pe.dragging = false
+    pe.pillGesture = false
+    pe.pillPress = false
 
     pe.hold?.let { ui.removeCallbacks(it) }
 
@@ -793,6 +802,11 @@ internal fun HomeView.handlePillTouch(e: MotionEvent): Boolean {
     when (e.actionMasked) {
 
         MotionEvent.ACTION_DOWN -> {
+            // Cada gesto empieza limpio: un estado viejo no puede tragarse
+            // los eventos de un gesto que no es de la pill
+            pe.pillGesture = false
+            pe.pillPress = false
+
             if (
                 pe.open ||
                 dotsMix < 0.5f ||
