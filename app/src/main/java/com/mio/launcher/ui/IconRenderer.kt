@@ -309,9 +309,36 @@ object IconRenderer {
         style = Paint.Style.STROKE
     }
 
+    // Ajustes rápidos del brillo (1f = valor base)
+    private const val CORNER_RIM_STRENGTH = 1f   // filo de luz en el borde
+    private const val CORNER_GLOW_STRENGTH = 1f  // resplandor interior
+
+    // Posiciones a lo largo de la diagonal (arriba-izq = 0, abajo-der = 1)
+    private val rimPos = floatArrayOf(
+        0f, 0.07f, 0.17f, 0.30f,
+        0.66f, 0.80f, 0.92f, 1f
+    )
+
+    // Intensidad relativa en cada posición: fuerte solo en las dos esquinas
+    private val rimLevel = floatArrayOf(
+        1.00f, 0.55f, 0.18f, 0f,
+        0f, 0.15f, 0.50f, 0.78f
+    )
+
+    private fun rimColors(peak: Float): IntArray {
+        val out = IntArray(rimLevel.size)
+        for (i in rimLevel.indices) {
+            val a = (rimLevel[i] * peak * 255f).toInt().coerceIn(0, 255)
+            out[i] = (a shl 24) or 0x00FFFFFF
+        }
+        return out
+    }
+
     /**
-     * Brillo de cristal: resplandor suave en las esquinas superior
-     * izquierda e inferior derecha y un filo de luz en el borde.
+     * Brillo de cristal estilo iOS: un filo de luz fino y un halo suave
+     * pegados al borde, solo en las esquinas superior izquierda e inferior
+     * derecha, más un resplandor tenue hacia dentro. En medio de los lados
+     * casi no hay luz, así que destaca sobre fondos oscuros sin tapar el icono.
      * [path] ya está colocado en el lienzo; [left]/[top]/[size] son su caja.
      */
     fun cornerLight(
@@ -324,48 +351,60 @@ object IconRenderer {
         c.save()
         c.clipPath(path)
 
-        // Resplandor en las esquinas
+        val g = CORNER_GLOW_STRENGTH
+        val r = CORNER_RIM_STRENGTH
+
+        // Resplandor suave hacia dentro desde las dos esquinas
         glowPaint.shader = RadialGradient(
-            left + size * 0.08f,
-            top + size * 0.08f,
-            size * 0.62f,
-            intArrayOf(0x1CFFFFFF, 0x08FFFFFF, 0x00FFFFFF),
-            floatArrayOf(0f, 0.45f, 1f),
-            Shader.TileMode.CLAMP
-        )
-
-        c.drawRect(left, top, left + size, top + size, glowPaint)
-
-        glowPaint.shader = RadialGradient(
-            left + size * 0.94f,
-            top + size * 0.94f,
-            size * 0.50f,
-            intArrayOf(0x10FFFFFF, 0x05FFFFFF, 0x00FFFFFF),
-            floatArrayOf(0f, 0.45f, 1f),
-            Shader.TileMode.CLAMP
-        )
-
-        c.drawRect(left, top, left + size, top + size, glowPaint)
-
-        // Filo de luz en el borde, fuerte en las esquinas y casi nulo en medio
-        rimPaint.strokeWidth = size * 0.026f
-
-        rimPaint.shader = LinearGradient(
-            left,
-            top,
-            left + size,
-            top + size,
+            left + size * 0.07f,
+            top + size * 0.07f,
+            size * 0.56f,
             intArrayOf(
-                0x70FFFFFF.toInt(),
-                0x00FFFFFF,
-                0x00FFFFFF,
-                0x48FFFFFF.toInt()
+                ((0x22 * g).toInt() shl 24) or 0x00FFFFFF,
+                ((0x0A * g).toInt() shl 24) or 0x00FFFFFF,
+                0x00FFFFFF
             ),
-            floatArrayOf(0f, 0.30f, 0.68f, 1f),
+            floatArrayOf(0f, 0.45f, 1f),
             Shader.TileMode.CLAMP
         )
 
-        c.drawPath(path, rimPaint)
+        c.drawRect(left, top, left + size, top + size, glowPaint)
+
+        glowPaint.shader = RadialGradient(
+            left + size * 0.93f,
+            top + size * 0.93f,
+            size * 0.46f,
+            intArrayOf(
+                ((0x16 * g).toInt() shl 24) or 0x00FFFFFF,
+                ((0x06 * g).toInt() shl 24) or 0x00FFFFFF,
+                0x00FFFFFF
+            ),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+        )
+
+        c.drawRect(left, top, left + size, top + size, glowPaint)
+
+        // Filo de luz: tres pasadas (halo ancho -> halo medio -> línea fina).
+        // El recorte deja ver solo la mitad interior de cada trazo.
+        val widths = floatArrayOf(0.080f, 0.046f, 0.022f)
+        val peaks = floatArrayOf(0.20f, 0.38f, 0.62f)
+
+        for (i in widths.indices) {
+            rimPaint.strokeWidth = size * widths[i]
+
+            rimPaint.shader = LinearGradient(
+                left,
+                top,
+                left + size,
+                top + size,
+                rimColors((peaks[i] * r).coerceAtMost(1f)),
+                rimPos,
+                Shader.TileMode.CLAMP
+            )
+
+            c.drawPath(path, rimPaint)
+        }
 
         glowPaint.shader = null
         rimPaint.shader = null
@@ -435,7 +474,7 @@ object IconRenderer {
         depthPaint.shader = null
 
         edgePaint.strokeWidth = size * 0.07f
-        edgePaint.color = 0x24FFFFFF
+        edgePaint.color = 0x16FFFFFF
         edgePaint.maskFilter = BlurMaskFilter(
             size * 0.035f,
             BlurMaskFilter.Blur.NORMAL
