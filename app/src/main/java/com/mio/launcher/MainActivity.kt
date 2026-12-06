@@ -23,6 +23,11 @@ class MainActivity : Activity() {
 
     private var dockGlassOverlay: DockGlassOverlay? = null
 
+    // Las apps solo se vuelven a leer si cambió algún paquete: antes se
+    // releían (y redibujaban) todas al volver de cualquier app
+    private var appsLoaded = false
+    private var changedSeq = 0
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -87,9 +92,42 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
 
-        home.reloadApps()
+        if (appsNeedReload()) home.reloadApps()
+
         widgets.reload()
         checkNotificationAccess()
+    }
+
+    // true la primera vez y cada vez que se instala, actualiza o quita una app
+    private fun appsNeedReload(): Boolean {
+        val pm = packageManager
+
+        if (!appsLoaded) {
+            appsLoaded = true
+
+            // El número se toma antes de cargar para no perder cambios
+            try {
+                changedSeq = pm.getChangedPackages(0)?.sequenceNumber ?: 0
+            } catch (e: Throwable) {
+                changedSeq = 0
+            }
+
+            return true
+        }
+
+        return try {
+            val changed = pm.getChangedPackages(changedSeq)
+
+            if (changed != null) {
+                changedSeq = changed.sequenceNumber
+                true
+            } else {
+                false
+            }
+        } catch (e: Throwable) {
+            // Sin información: se recarga como antes
+            true
+        }
     }
 
     @Deprecated("Resultado de añadir/configurar un widget")
