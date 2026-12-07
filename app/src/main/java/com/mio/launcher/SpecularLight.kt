@@ -184,8 +184,8 @@ internal class SpecularLight(private val home: HomeView) :
             fillPath.addPath(IconRenderer.buildSquircle(size, 5.0))
 
             // Los trazos van por dentro del borde: sin recortar
-            val wHalo = size * 0.044f
-            val wLine = size * 0.020f
+            val wHalo = size * 0.022f
+            val wLine = size * 0.010f
 
             haloPath.reset()
             haloPath.addPath(
