@@ -1283,10 +1283,9 @@ private val szHighlight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 
 private val szRect = RectF()
 
-// Medidas tomadas de la captura de iOS (1080 px de ancho). Todo se escala con
-// el ancho de la pantalla y NO depende de cuántos botones haya en la fila:
-// antes el recuadro gris y los iconos cambiaban entre el menú de 4 opciones y
-// el de 3, y por eso no eran consistentes.
+// Fila de tamaños: todo se escala con el ancho de la pantalla (1080 = 1) y NO
+// depende de cuántos botones haya en la fila, así el menú de apps y el de
+// widgets quedan idénticos
 private const val SZ_REF_W = 1080f
 
 // Recuadro de selección: mismo tamaño para todos los botones
@@ -1294,15 +1293,14 @@ private const val SZ_HL_W = 131f
 private const val SZ_HL_H = 140f
 private const val SZ_HL_R = 36f
 
-// Iconos (tamaño exterior, trazo incluido)
-private const val SZ_APP_BOX = 66f
-private const val SZ_SMALL_W = 55f
-private const val SZ_SMALL_H = 53f
-private const val SZ_MED_W = 86f
-private const val SZ_MED_H = 48f
-private const val SZ_LARGE_W = 72f
-private const val SZ_LARGE_H = 79f
-private const val SZ_STROKE = 4.7f
+// Iconos más pequeños que los de iOS y TODOS apoyados en la misma línea de
+// base: app, pequeño y mediano comparten alto; el grande solo crece hacia
+// arriba. Tamaños exteriores, trazo incluido
+private const val SZ_UNIT = 50f
+private const val SZ_MED_W = 80f
+private const val SZ_LARGE_W = 54f
+private const val SZ_LARGE_H = 64f
+private const val SZ_STROKE = 4f
 
 // Dibuja los botones; `selected` es el SZ_* que lleva el fondo gris
 internal fun HomeView.drawSizeRow(
@@ -1333,20 +1331,24 @@ internal fun HomeView.drawSizeRow(
             c.drawRoundRect(szRect, r, r, szHighlight)
         }
 
+        // Línea de base común para los cuatro iconos
+        val base = b.centerY() + SZ_UNIT * u / 2f
+
         if (kind == SZ_APP) {
-            drawAppGlyph(c, b.centerX(), b.centerY(), u)
+            drawAppGlyph(c, b.centerX(), base, u)
         } else {
-            drawSizeGlyph(c, b.centerX(), b.centerY(), kind - 1, u)
+            drawSizeGlyph(c, b.centerX(), base, kind - 1, u)
         }
     }
 }
 
 // Icono de la app: cuadrícula 2x2 con el primer cuadro relleno
-private fun drawAppGlyph(c: Canvas, cx: Float, cy: Float, u: Float) {
-    val total = SZ_APP_BOX * u
-    val gap = 9f * u
+private fun drawAppGlyph(c: Canvas, cx: Float, base: Float, u: Float) {
+    val total = SZ_UNIT * u
+    val gap = 8f * u
     val cell = (total - gap) / 2f
-    val rad = 9f * u
+    val rad = 8f * u
+    val top = base - total
 
     szStroke.strokeWidth = SZ_STROKE * u
 
@@ -1355,7 +1357,7 @@ private fun drawAppGlyph(c: Canvas, cx: Float, cy: Float, u: Float) {
     for (r in 0 until 2) {
         for (col in 0 until 2) {
             val l = cx - total / 2f + col * (cell + gap)
-            val t = cy - total / 2f + r * (cell + gap)
+            val t = top + r * (cell + gap)
 
             if (r == 0 && col == 0) {
                 szRect.set(l, t, l + cell, t + cell)
@@ -1369,9 +1371,9 @@ private fun drawAppGlyph(c: Canvas, cx: Float, cy: Float, u: Float) {
 }
 
 // Icono de tamaño: 0 pequeño, 1 mediano, 2 grande
-private fun drawSizeGlyph(c: Canvas, cx: Float, cy: Float, i: Int, u: Float) {
-    val ow = (if (i == 0) SZ_SMALL_W else if (i == 1) SZ_MED_W else SZ_LARGE_W) * u
-    val oh = (if (i == 0) SZ_SMALL_H else if (i == 1) SZ_MED_H else SZ_LARGE_H) * u
+private fun drawSizeGlyph(c: Canvas, cx: Float, base: Float, i: Int, u: Float) {
+    val ow = (if (i == 0) SZ_UNIT else if (i == 1) SZ_MED_W else SZ_LARGE_W) * u
+    val oh = (if (i == 2) SZ_LARGE_H else SZ_UNIT) * u
 
     val sw = SZ_STROKE * u
     val half = sw / 2f
@@ -1379,39 +1381,38 @@ private fun drawSizeGlyph(c: Canvas, cx: Float, cy: Float, i: Int, u: Float) {
     // El tamaño exterior incluye el trazo
     szRect.set(
         cx - ow / 2f + half,
-        cy - oh / 2f + half,
+        base - oh + half,
         cx + ow / 2f - half,
-        cy + oh / 2f - half
+        base - half
     )
 
     szStroke.strokeWidth = sw
 
-    c.drawRoundRect(szRect, 12f * u, 12f * u, szStroke)
+    c.drawRoundRect(szRect, 11f * u, 11f * u, szStroke)
 
     c.drawCircle(
-        szRect.left + 14.5f * u,
-        szRect.top + 14.5f * u,
-        5f * u,
+        szRect.left + 12f * u,
+        szRect.top + 12f * u,
+        4.3f * u,
         szFill
     )
 
     val lines = if (i == 2) 3 else 1
 
-    szStroke.strokeWidth = 3.7f * u
+    szStroke.strokeWidth = 3.2f * u
 
     for (k in 0 until lines) {
-        val y = szRect.bottom - 12f * u - k * 9.5f * u
+        val y = szRect.bottom - 10f * u - k * 8f * u
 
         c.drawLine(
-            szRect.left + 12f * u,
+            szRect.left + 10f * u,
             y,
-            szRect.right - 12f * u,
+            szRect.right - 10f * u,
             y,
             szStroke
         )
     }
 }
-
 
 // Botón "Done" para salir del modo de edición
 internal fun HomeView.drawEditDone(c: Canvas) {

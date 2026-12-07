@@ -72,6 +72,9 @@ internal fun HomeView.drawFolderIcon(
             RectF(x, y, x + mini, y + mini),
             folderIconPaint
         )
+
+        // Descargando o actualizando: se ve también con la carpeta cerrada
+        drawInstallOverlay(c, folder.apps[i], x, y, mini)
     }
 
     val total = if (NotifService.dnd) 0 else {
@@ -300,6 +303,9 @@ private fun HomeView.drawOpenFolderBody(c: Canvas) {
                 ),
                 iconPaint
             )
+
+            // Progreso de descarga / actualización dentro de la carpeta
+            drawInstallOverlay(c, pkg, left, top, icon)
 
             drawBadge(c, pkg, left, top, icon)
 
