@@ -174,8 +174,9 @@ class HomeView(internal val act: Activity) : View(act) {
     internal val folderTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textSize = dp(30f)
-        textAlign = Paint.Align.CENTER
-        typeface = SfFont.regular()
+        // Título de carpeta alineado a la izquierda y en negrita (iOS 27)
+        textAlign = Paint.Align.LEFT
+        typeface = SfFont.bold()
         setShadowLayer(dp(8f), 0f, dp(3f), 0x66000000)
     }
 
@@ -205,7 +206,7 @@ class HomeView(internal val act: Activity) : View(act) {
     }
 
     internal val folderOverlayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x66000000
+        color = 0x40000000
     }
 
     internal val folderDotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -1020,6 +1021,11 @@ class HomeView(internal val act: Activity) : View(act) {
 
     internal var bgNode: RenderNode? = null
 
+    // Segundo desenfoque (más fuerte) que se ve solo dentro del panel de la
+    // carpeta abierta; se rehace en cada fotograma (HomeViewFolderDraw.kt)
+    internal var frostNode: RenderNode? = null
+    internal var frostReady = false
+
     override fun onDraw(canvas: Canvas) {
         val pt = pagesEdit.t
 
@@ -1064,6 +1070,8 @@ class HomeView(internal val act: Activity) : View(act) {
         val stackBlur = StackEditState.blur
         val blurBg = folderOpen || stackBlur > 0.01f
 
+        frostReady = false
+
         if (
             blurBg &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -1075,8 +1083,12 @@ class HomeView(internal val act: Activity) : View(act) {
 
             node.setPosition(0, 0, width, height)
 
+            // Con la carpeta abierta el desenfoque crece y baja junto con la
+            // animación (folderProgress), en tiempo real
+            val folderP = folderProgress.coerceIn(0f, 1f)
+
             val blurR = if (folderOpen) {
-                dp(26f)
+                Math.max(0.1f, dp(34f) * folderP)
             } else {
                 Math.max(0.1f, dp(26f) * stackBlur)
             }
@@ -1094,6 +1106,31 @@ class HomeView(internal val act: Activity) : View(act) {
             node.endRecording()
 
             canvas.drawRenderNode(node)
+
+            if (folderOpen) {
+                // Cristal esmerilado del panel: el fondo ya desenfocado se
+                // desenfoca otra vez (sin volver a dibujar el inicio)
+                val fnode = frostNode ?: RenderNode("homeFrost").also {
+                    frostNode = it
+                }
+
+                val frostR = Math.max(0.1f, dp(30f) * folderP)
+
+                fnode.setPosition(0, 0, width, height)
+                fnode.setRenderEffect(
+                    RenderEffect.createBlurEffect(
+                        frostR,
+                        frostR,
+                        Shader.TileMode.CLAMP
+                    )
+                )
+
+                val fc = fnode.beginRecording()
+                fc.drawRenderNode(node)
+                fnode.endRecording()
+
+                frostReady = true
+            }
         } else {
             drawHome(canvas)
         }
