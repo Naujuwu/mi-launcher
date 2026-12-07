@@ -94,12 +94,14 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         onScreen = false
+        home.specular.stop()
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
         onScreen = true
+        home.specular.start()
 
         if (appsNeedReload()) home.reloadApps()
 
@@ -225,6 +227,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        home.specular.stop()
         widgets.detach()
 
         dockGlassOverlay?.detach()

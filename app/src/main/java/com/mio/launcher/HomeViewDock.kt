@@ -199,6 +199,9 @@ internal fun HomeView.drawPill(c: Canvas) {
         pillBorder
     )
 
+    // Destello móvil según la inclinación (SpecularLight.kt)
+    specular.drawRoundRim(c, outline, radius, pillBorder.strokeWidth * 1.3f)
+
     val sa = ((1f - dotsMix) * 255f).toInt()
 
     if (sa > 0) {
@@ -290,6 +293,9 @@ internal fun HomeView.drawDockRim(c: Canvas, rect: RectF, radius: Float) {
 
     glassPaint.shader = null
     glassPaint.style = Paint.Style.FILL
+
+    // Destello móvil según la inclinación (SpecularLight.kt)
+    specular.drawRoundRim(c, r, radius - sw / 2f, sw)
 }
 
 internal fun HomeView.drawDock(c: Canvas) {

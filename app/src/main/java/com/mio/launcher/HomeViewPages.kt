@@ -115,6 +115,9 @@ internal fun HomeView.drawSlot(
     if (store.isFolderSlot(slot)) {
         drawFolderIcon(c, slot, left, top, size)
 
+        // Luz dinámica según la inclinación (SpecularLight.kt)
+        specular.drawIcon(c, left, top, size)
+
         if (showLabel) {
             val folder = store.getFolderFromSlot(slot)
             val name = folder?.name ?: "Carpeta"
@@ -137,6 +140,9 @@ internal fun HomeView.drawSlot(
         RectF(left, top, left + size, top + size),
         iconPaint
     )
+
+    // Luz dinámica según la inclinación (SpecularLight.kt)
+    specular.drawIcon(c, left, top, size)
 
     // Descargando o actualizándose: velo y círculo de progreso
     drawInstallOverlay(c, slot, left, top, size)
