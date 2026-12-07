@@ -63,6 +63,9 @@ internal fun HomeView.homeIconRect(inDock: Boolean, idx: Int): RectF {
 
 // Abre la app con un zoom que nace en el icono pulsado
 internal fun HomeView.launch(pkg: String, src: RectF? = null) {
+    // App descargándose: el toque pausa o reanuda, como en iOS
+    if (toggleDownload(pkg)) return
+
     // App con "Require Face ID": pide autenticación antes de abrirla
     if (isAppLocked(pkg)) {
         requireAuth("Face ID", "Desbloquea para abrir la app") {

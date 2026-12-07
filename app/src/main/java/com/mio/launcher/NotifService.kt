@@ -1,6 +1,7 @@
 package com.mio.launcher
 
 import android.app.Notification
+import android.app.PendingIntent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.service.notification.NotificationListenerService
@@ -20,7 +21,13 @@ class NotifService : NotificationListenerService() {
         class Download(
             val label: String,
             val progress: Float,
-            val icon: Bitmap?
+            val icon: Bitmap?,
+            // Botón Pausar/Reanudar de la notificación (si la tienda lo trae)
+            val toggle: PendingIntent? = null,
+            // true si el botón disponible es "Reanudar": la descarga está parada
+            val paused: Boolean = false,
+            // Abre la tienda (respaldo cuando no hay botón de pausa)
+            val open: PendingIntent? = null
         )
 
         @Volatile var downloads: List<Download> = emptyList()
@@ -146,7 +153,59 @@ class NotifService : NotificationListenerService() {
                 icon = ex.get(Notification.EXTRA_LARGE_ICON) as? Bitmap
             }
 
-            Download(title, progress, icon)
+            // Botones de la notificación: Pausar / Reanudar / Cancelar
+            var toggle: PendingIntent? = null
+            var paused = false
+
+            try {
+                val resume = Regex(
+                    "reanud|resume|continu|reintent|retry|resum|reprend|fortsetz",
+                    RegexOption.IGNORE_CASE
+                )
+                val pause = Regex(
+                    "paus|detener|stop|anhalt|suspend",
+                    RegexOption.IGNORE_CASE
+                )
+
+                n.actions?.forEach { a ->
+                    val t = a.title?.toString().orEmpty()
+
+                    if (toggle == null && resume.containsMatchIn(t)) {
+                        toggle = a.actionIntent
+                        paused = true
+                    }
+                }
+
+                if (toggle == null) {
+                    n.actions?.forEach { a ->
+                        val t = a.title?.toString().orEmpty()
+
+                        if (toggle == null && pause.containsMatchIn(t)) {
+                            toggle = a.actionIntent
+                        }
+                    }
+                }
+
+                // Texto "En pausa" / "Paused" sin botón reconocible
+                if (!paused) {
+                    val txt = (
+                        ex.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+                            .orEmpty() + " " +
+                            ex.getCharSequence(Notification.EXTRA_SUB_TEXT)
+                                ?.toString().orEmpty()
+                        )
+
+                    if (Regex("en pausa|paused|pausad", RegexOption.IGNORE_CASE)
+                            .containsMatchIn(txt)
+                    ) {
+                        paused = true
+                    }
+                }
+            } catch (e: Exception) {
+                // sin botones legibles
+            }
+
+            Download(title, progress, icon, toggle, paused, n.contentIntent)
         } catch (e: Exception) {
             null
         }

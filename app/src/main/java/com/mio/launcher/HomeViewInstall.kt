@@ -1,5 +1,6 @@
 package com.mio.launcher
 
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -41,7 +42,11 @@ internal object InstallState {
         val sessionId: Int,
         var progress: Float,
         val label: String?,
-        val icon: Bitmap?
+        val icon: Bitmap?,
+        // Botón Pausar/Reanudar de la notificación de la tienda
+        val toggle: PendingIntent? = null,
+        var paused: Boolean = false,
+        val open: PendingIntent? = null
     )
 
     val byPkg = HashMap<String, Entry>()
@@ -50,12 +55,17 @@ internal object InstallState {
     var placeholders: MutableSet<AppItem> =
         Collections.newSetFromMap(IdentityHashMap())
 
+    // Iconos provisionales creados sin el icono real (se rehacen al llegar)
+    var iconless: MutableSet<AppItem> =
+        Collections.newSetFromMap(IdentityHashMap())
+
     var callback: PackageInstaller.SessionCallback? = null
 }
 
 // Lee las sesiones activas. Devuelve true si cambió el conjunto de apps.
 internal fun HomeView.syncInstalls(): Boolean {
     val before = InstallState.byPkg.keys.toSet()
+    val hadIcon = InstallState.byPkg.mapValues { it.value.icon != null }
     val fresh = HashMap<String, InstallState.Entry>()
 
     try {
@@ -69,12 +79,23 @@ internal fun HomeView.syncInstalls(): Boolean {
             // Las sesiones paradas y sin progreso suelen ser restos
             if (!s.isActive && s.progress <= 0f) return@forEach
 
+            val label = s.appLabel?.toString()
+
+            // La notificación de la tienda aporta el icono (si la sesión no
+            // lo trae) y el botón de pausa
+            val d = NotifService.downloads.firstOrNull {
+                label != null && it.label.equals(label, ignoreCase = true)
+            }
+
             fresh[pkg] = InstallState.Entry(
                 pkg,
                 s.sessionId,
                 s.progress,
-                s.appLabel?.toString(),
-                s.appIcon
+                label,
+                s.appIcon ?: d?.icon,
+                d?.toggle,
+                d?.paused ?: false,
+                d?.open
             )
         }
     } catch (e: Exception) {
@@ -100,19 +121,36 @@ internal fun HomeView.syncInstalls(): Boolean {
                 -1,
                 d.progress,
                 d.label,
-                d.icon
+                d.icon,
+                d.toggle,
+                d.paused,
+                d.open
             )
         } else {
             val key = FAKE_PKG + d.label
 
-            fresh[key] = InstallState.Entry(key, -2, d.progress, d.label, d.icon)
+            fresh[key] = InstallState.Entry(
+                key,
+                -2,
+                d.progress,
+                d.label,
+                d.icon,
+                d.toggle,
+                d.paused,
+                d.open
+            )
         }
     }
 
     InstallState.byPkg.clear()
     InstallState.byPkg.putAll(fresh)
 
-    return before != fresh.keys
+    // También cuenta que llegue el icono real de una app ya en la lista
+    val iconArrived = fresh.any { (k, e) ->
+        e.icon != null && hadIcon[k] == false
+    }
+
+    return before != fresh.keys || iconArrived
 }
 
 // Clave de las apps que aún no existen en el sistema (solo tenemos su nombre)
@@ -125,23 +163,33 @@ internal fun HomeView.addInstallPlaceholders(fresh: MutableMap<String, AppItem>)
     syncInstalls()
 
     val keep: MutableSet<AppItem> = Collections.newSetFromMap(IdentityHashMap())
+    val keepNoIcon: MutableSet<AppItem> =
+        Collections.newSetFromMap(IdentityHashMap())
 
     for (e in InstallState.byPkg.values) {
         if (fresh.containsKey(e.pkg)) continue
 
         val prev = apps[e.pkg]
 
-        val item = if (prev != null && prev in InstallState.placeholders) {
-            prev
+        // Se reutiliza el marcador salvo que ahora ya tengamos el icono real
+        val reuse = prev != null &&
+            prev in InstallState.placeholders &&
+            !(prev in InstallState.iconless && e.icon != null)
+
+        val item = if (reuse) {
+            prev!!
         } else {
             AppItem(e.label ?: e.pkg, e.pkg, placeholderIcon(e))
         }
+
+        if (e.icon == null) keepNoIcon.add(item)
 
         fresh[e.pkg] = item
         keep.add(item)
     }
 
     InstallState.placeholders = keep
+    InstallState.iconless = keepNoIcon
 }
 
 private fun HomeView.placeholderIcon(e: InstallState.Entry): Bitmap {
@@ -304,10 +352,72 @@ internal fun HomeView.drawInstallOverlay(
 
     instOval.set(cx - rr, cy - rr, cx + rr, cy + rr)
 
+    if (e.paused) {
+        // En pausa: triángulo de "reanudar" dentro del anillo
+        val t = rr * 0.9f
+
+        instPlay.reset()
+        instPlay.moveTo(cx - t * 0.38f, cy - t * 0.62f)
+        instPlay.lineTo(cx + t * 0.68f, cy)
+        instPlay.lineTo(cx - t * 0.38f, cy + t * 0.62f)
+        instPlay.close()
+
+        c.drawPath(instPlay, instPie)
+        return
+    }
+
     // Con progreso 0 queda solo el anillo (en espera)
     if (p > 0.005f) {
         c.drawArc(instOval, -90f, 360f * p, true, instPie)
     }
+}
+
+private val instPlay = Path()
+
+// Toque sobre una app que se está descargando: pausa o reanuda, como en iOS.
+// Android no deja a un launcher pausar la sesión del instalador, así que se
+// pulsa el botón Pausar/Reanudar de la notificación de Play Store.
+// Devuelve true si el toque se ha consumido.
+internal fun HomeView.toggleDownload(pkg: String): Boolean {
+    if (store.isFolderSlot(pkg)) return false
+
+    val e = InstallState.byPkg[pkg] ?: return false
+    val item = apps[pkg] ?: return false
+
+    // Una actualización de app ya instalada sigue abriéndose con el toque
+    if (item !in InstallState.placeholders) return false
+
+    val t = e.toggle
+
+    if (t == null) {
+        Toast.makeText(
+            act,
+            "Pausa o reanuda la descarga desde Play Store",
+            Toast.LENGTH_SHORT
+        ).show()
+
+        try {
+            e.open?.send() ?: openPlayStore()
+        } catch (ex: Exception) {
+            openPlayStore()
+        }
+
+        return true
+    }
+
+    try {
+        t.send()
+
+        // Respuesta inmediata; la notificación confirmará el estado real
+        e.paused = !e.paused
+        invalidate()
+    } catch (ex: PendingIntent.CanceledException) {
+        openPlayStore()
+    } catch (ex: Exception) {
+        // la tienda ya no tiene esa acción
+    }
+
+    return true
 }
 
 // Sesión de instalación activa de la app, o null si no hay ninguna
