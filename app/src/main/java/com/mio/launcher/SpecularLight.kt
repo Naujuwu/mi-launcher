@@ -184,8 +184,8 @@ internal class SpecularLight(private val home: HomeView) :
             fillPath.addPath(IconRenderer.buildSquircle(size, 5.0))
 
             // Los trazos van por dentro del borde: sin recortar
-            val wHalo = size * 0.022f
-            val wLine = size * 0.010f
+            val wHalo = size * 0.012f
+            val wLine = size * 0.006f
 
             haloPath.reset()
             haloPath.addPath(
@@ -230,8 +230,8 @@ internal class SpecularLight(private val home: HomeView) :
             Shader.TileMode.CLAMP
         )
 
-        haloPaint.shader = axis(0.20f * k)
-        linePaint.shader = axis(0.52f * k)
+        haloPaint.shader = axis(0.06f * k)
+        linePaint.shader = axis(0.20f * k)
 
         // Reflejo suave de la superficie: se desplaza con la inclinación
         val sheenA = 0.5f + 0.5f * k
@@ -241,8 +241,8 @@ internal class SpecularLight(private val home: HomeView) :
             c + ty * size * 0.30f,
             size * 0.85f,
             intArrayOf(
-                Color.argb((0x1E * sheenA).toInt().coerceIn(0, 255), 255, 255, 255),
-                Color.argb((0x0A * sheenA).toInt().coerceIn(0, 255), 255, 255, 255),
+                Color.argb((0x14 * sheenA).toInt().coerceIn(0, 255), 255, 255, 255),
+                Color.argb((0x07 * sheenA).toInt().coerceIn(0, 255), 255, 255, 255),
                 0x00FFFFFF
             ),
             floatArrayOf(0f, 0.5f, 1f),
@@ -296,7 +296,7 @@ internal class SpecularLight(private val home: HomeView) :
             cy - dy * half,
             cx + dx * half,
             cy + dy * half,
-            colors(0.50f * k),
+            colors(0.30f * k),
             POS,
             Shader.TileMode.CLAMP
         )

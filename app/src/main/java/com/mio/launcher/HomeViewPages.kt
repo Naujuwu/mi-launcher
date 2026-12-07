@@ -115,9 +115,6 @@ internal fun HomeView.drawSlot(
     if (store.isFolderSlot(slot)) {
         drawFolderIcon(c, slot, left, top, size)
 
-        // Luz dinámica según la inclinación (SpecularLight.kt)
-        specular.drawIcon(c, left, top, size)
-
         if (showLabel) {
             val folder = store.getFolderFromSlot(slot)
             val name = folder?.name ?: "Carpeta"

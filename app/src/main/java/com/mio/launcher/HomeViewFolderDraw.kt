@@ -77,6 +77,9 @@ internal fun HomeView.drawFolderIcon(
         drawInstallOverlay(c, folder.apps[i], x, y, mini)
     }
 
+    // Luz dinámica según la inclinación (SpecularLight.kt): debajo del globo
+    specular.drawIcon(c, left, top, size)
+
     val total = if (NotifService.dnd) 0 else {
         folder.apps.sumOf { pkg ->
             (NotifService.counts[pkg] ?: 0).coerceAtLeast(0)
