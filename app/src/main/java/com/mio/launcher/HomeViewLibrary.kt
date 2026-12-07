@@ -1336,6 +1336,9 @@ private fun HomeView.drawLibraryCluster(
             RectF(ml, mt, ml + mini, mt + mini),
             iconPaint
         )
+
+        // Descargando o actualizando: se ve también dentro del grupo de 4
+        drawInstallOverlay(c, pkg, ml, mt, mini)
     }
 
     lib.hits.add(
@@ -1486,6 +1489,9 @@ private fun HomeView.drawLibraryList(c: Canvas, areaTop: Float): Float {
             RectF(side, top, side + il, top + il),
             iconPaint
         )
+
+        // Descargando o actualizando: también en la lista A-Z
+        drawInstallOverlay(c, pkg, side, top, il)
 
         c.drawText(
             libFit(app.label, maxText, lib.rowText),

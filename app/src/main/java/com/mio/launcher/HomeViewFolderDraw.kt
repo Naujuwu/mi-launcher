@@ -3,8 +3,11 @@ package com.mio.launcher
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Build
 import com.mio.launcher.ui.IconRenderer
 import kotlin.math.max
 import kotlin.math.min
@@ -91,7 +94,29 @@ internal fun HomeView.drawFolderIcon(
     }
 }
 
-// Geometría del panel abierto
+// Geometría del panel abierto (medidas de la referencia de iOS 27)
+
+// Alto del panel respecto a su ancho
+private const val FOLDER_ASPECT = 1.16f
+
+// Tamaño del título (respecto al ancho de pantalla) y margen izquierdo
+// del título y de los iconos (respecto al ancho del panel)
+internal const val FOLDER_TITLE_SIZE = 0.09f
+internal const val FOLDER_INSET = 0.09f
+
+// Línea base del título, sobre el panel
+internal fun HomeView.folderTitleBaseline(): Float =
+    folderPanel.top - folderPanel.width() * 0.12f
+
+// Contorno del panel. Devuelve el Path compartido de squirclePath: se usa
+// al momento, sin guardarlo.
+private fun HomeView.folderPanelPath(): Path = squirclePath(
+    folderPanel.left,
+    folderPanel.top,
+    folderPanel.width(),
+    9.0,
+    FOLDER_ASPECT
+)
 
 internal fun HomeView.folderCount(): Int =
     openFolderId?.let { store.folders[it]?.apps?.size } ?: 0
@@ -99,22 +124,22 @@ internal fun HomeView.folderCount(): Int =
 // El panel siempre es de 3x3, como en iOS 26
 internal fun HomeView.folderRows(): Int = 3
 
-internal fun HomeView.folderIconSize(): Float = folderPanel.width() * 0.195f
+internal fun HomeView.folderIconSize(): Float = folderPanel.width() * 0.21f
 
 internal fun HomeView.folderCellH(): Float = folderPanel.width() * 0.3215f
 
 internal fun HomeView.folderGridTop(): Float =
-    folderPanel.top + folderPanel.width() * 0.085f
+    folderPanel.top + folderPanel.width() * 0.09f
 
 internal fun HomeView.folderGridBottom(): Float =
     folderGridTop() + folderRows() * folderCellH()
 
 internal fun HomeView.folderPanelGeometry() {
-    val panelW = min(width * 0.84f, dp(440f))
-    val panelH = panelW * 1.07f
+    val panelW = min(width * 0.76f, dp(420f))
+    val panelH = panelW * FOLDER_ASPECT
 
     val left = (width - panelW) / 2f
-    val top = height * 0.54f - panelH / 2f
+    val top = height * 0.50f - panelH / 2f
 
     folderPanel.set(
         left,
@@ -151,6 +176,7 @@ internal fun HomeView.drawOpenFolder(c: Canvas) {
     folderOverlayPaint.alpha = oa
 
     if (p >= 0.999f) {
+        drawFolderFrost(c, 1f, null)
         drawOpenFolderBody(c)
         return
     }
@@ -168,6 +194,17 @@ internal fun HomeView.drawOpenFolder(c: Canvas) {
     val cy = fLerp(src.centerY(), folderPanel.centerY(), p)
 
     val alpha = (255 * kotlin.math.min(1f, p * 2.2f)).toInt()
+
+    // El cristal esmerilado sigue al panel mientras crece
+    val frostM = Matrix().apply {
+        setScale(sc, sc, folderPanel.centerX(), folderPanel.centerY())
+        postTranslate(
+            cx - folderPanel.centerX(),
+            cy - folderPanel.centerY()
+        )
+    }
+
+    drawFolderFrost(c, p, frostM)
 
     val outer = c.save()
 
@@ -188,13 +225,55 @@ internal fun HomeView.drawOpenFolder(c: Canvas) {
     c.restoreToCount(outer)
 }
 
+// Desenfoque en tiempo real dentro del panel (frostNode, HomeView.kt)
+private fun HomeView.drawFolderFrost(c: Canvas, p: Float, m: Matrix?) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+    if (!c.isHardwareAccelerated || !frostReady) return
+
+    val node = frostNode ?: return
+
+    val path = Path(folderPanelPath())
+
+    if (m != null) path.transform(m)
+
+    val alpha = (255 * min(1f, p * 2.2f)).toInt()
+
+    val layer = c.saveLayerAlpha(
+        0f,
+        0f,
+        width.toFloat(),
+        height.toFloat(),
+        alpha
+    )
+
+    c.clipPath(path)
+    c.drawRenderNode(node)
+    c.restoreToCount(layer)
+}
+
+// Título a la izquierda; se acorta con "…" si no cabe sobre el panel
+private fun HomeView.fitFolderTitle(name: String, maxWidth: Float): String {
+    if (folderTitlePaint.measureText(name) <= maxWidth) return name
+
+    var result = name
+
+    while (
+        result.isNotEmpty() &&
+        folderTitlePaint.measureText(result + "…") > maxWidth
+    ) {
+        result = result.dropLast(1)
+    }
+
+    return result + "…"
+}
+
 private fun HomeView.drawOpenFolderBody(c: Canvas) {
     val id = openFolderId ?: return
     val folder = store.folders[id] ?: return
 
     folderPanelGeometry()
 
-    folderTitlePaint.textSize = width * 0.083f
+    folderTitlePaint.textSize = width * FOLDER_TITLE_SIZE
     folderLabelPaint.textSize = folderPanel.width() * 0.037f
 
     folderPanelPaint.shader = LinearGradient(
@@ -203,45 +282,55 @@ private fun HomeView.drawOpenFolderBody(c: Canvas) {
         folderPanel.right,
         folderPanel.bottom,
         intArrayOf(
-            0x5CFFFFFF,
-            0x45FFFFFF,
-            0x52FFFFFF
+            0x3DFFFFFF,
+            0x2BFFFFFF,
+            0x33FFFFFF
         ),
         null,
         Shader.TileMode.CLAMP
     )
 
     c.drawPath(
-        squirclePath(
-            folderPanel.left,
-            folderPanel.top,
-            folderPanel.width(),
-            9.0,
-            1.07f
-        ),
+        folderPanelPath(),
         folderPanelPaint
     )
 
     folderPanelPaint.shader = null
 
-    c.drawPath(
-        squirclePath(
-            folderPanel.left,
-            folderPanel.top,
-            folderPanel.width(),
-            9.0,
-            1.07f
+    // Borde fino y brillante, más fuerte arriba y abajo (como en iOS 27)
+    folderPanelBorderPaint.shader = LinearGradient(
+        0f,
+        folderPanel.top,
+        0f,
+        folderPanel.bottom,
+        intArrayOf(
+            0xE6FFFFFF.toInt(),
+            0x55FFFFFF,
+            0x33FFFFFF,
+            0x55FFFFFF,
+            0xCCFFFFFF.toInt()
         ),
+        floatArrayOf(0f, 0.08f, 0.5f, 0.92f, 1f),
+        Shader.TileMode.CLAMP
+    )
+
+    c.drawPath(
+        folderPanelPath(),
         folderPanelBorderPaint
     )
+
+    folderPanelBorderPaint.shader = null
 
     val pageCount = max(1, (folder.apps.size + 8) / 9)
 
     if (renameEdit == null) {
         c.drawText(
-            folder.name,
-            width / 2f,
-            folderPanel.top - folderPanel.width() * 0.20f,
+            fitFolderTitle(
+                folder.name,
+                folderPanel.width() * (1f - FOLDER_INSET * 2f)
+            ),
+            folderPanel.left + folderPanel.width() * FOLDER_INSET,
+            folderTitleBaseline(),
             folderTitlePaint
         )
     }
@@ -255,13 +344,7 @@ private fun HomeView.drawOpenFolderBody(c: Canvas) {
 
     c.save()
     c.clipPath(
-        squirclePath(
-            folderPanel.left,
-            folderPanel.top,
-            folderPanel.width(),
-            9.0,
-            1.07f
-        )
+        folderPanelPath()
     )
 
     for (
@@ -435,7 +518,7 @@ internal fun HomeView.folderCellAt(
 
 internal fun HomeView.folderTitleArea(): RectF = RectF(
     folderPanel.left,
-    folderPanel.top - folderPanel.width() * 0.40f,
+    folderPanel.top - folderPanel.width() * 0.32f,
     folderPanel.right,
     folderPanel.top - dp(4f)
 )
