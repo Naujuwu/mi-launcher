@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.LauncherApps
 import android.content.pm.PackageInstaller
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -18,9 +19,15 @@ import android.net.Uri
 import android.widget.Toast
 import com.mio.launcher.models.AppItem
 import com.mio.launcher.ui.IconRenderer
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Collections
 import java.util.IdentityHashMap
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 
 // Apps que se están descargando o actualizando: su menú es el de iOS
 // (Prioritize Download, Cancel Download, Edit Home Screen, Share App y
@@ -42,7 +49,7 @@ internal object InstallState {
         val sessionId: Int,
         var progress: Float,
         val label: String?,
-        val icon: Bitmap?,
+        var icon: Bitmap?,
         // Botón Pausar/Reanudar de la notificación de la tienda
         val toggle: PendingIntent? = null,
         var paused: Boolean = false,
@@ -139,6 +146,27 @@ internal fun HomeView.syncInstalls(): Boolean {
                 d.paused,
                 d.open
             )
+        }
+    }
+
+    // Sin icono de la tienda ni de la notificación: se busca en Internet
+    // (Play Store) y mientras tanto queda el marcador gris
+    for (e in fresh.values) {
+        if (e.icon != null || e.sessionId == -1) continue
+
+        val inst = apps[e.pkg]
+
+        if (inst != null && inst !in InstallState.placeholders) continue
+
+        val key = WebIcons.key(e.pkg, e.label)
+        val hit = WebIcons.cached(key)
+
+        if (hit != null) {
+            e.icon = hit
+        } else {
+            WebIcons.request(act, key, e.pkg, e.label) {
+                ui.post { installChanged() }
+            }
         }
     }
 
@@ -308,6 +336,263 @@ internal fun HomeView.unwatchInstalls() {
     }
 
     InstallState.callback = null
+}
+
+// ───────────── Icono desde Play Store (apps aún no instaladas) ─────────────
+
+// Cuando ni el instalador ni la notificación traen el icono, se busca en la
+// página de la app en Play Store (por paquete, o por nombre si solo se
+// conoce el nombre) y se guarda en caché. Si algo falla, queda el gris.
+internal object WebIcons {
+    private val mem = ConcurrentHashMap<String, Bitmap>()
+
+    // clave -> hora del último intento (Long.MAX_VALUE = en curso)
+    private val tried = ConcurrentHashMap<String, Long>()
+
+    private val pool = Executors.newSingleThreadExecutor()
+
+    private const val RETRY_MS = 120_000L
+
+    private const val UA =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
+
+    fun key(pkg: String, label: String?): String =
+        if (pkg.startsWith(FAKE_PKG)) {
+            "n:" + (label ?: pkg.removePrefix(FAKE_PKG)).lowercase()
+        } else {
+            "p:$pkg"
+        }
+
+    fun cached(key: String): Bitmap? = mem[key]
+
+    fun request(
+        ctx: Context,
+        key: String,
+        pkg: String,
+        label: String?,
+        onDone: () -> Unit
+    ) {
+        val now = System.currentTimeMillis()
+        val last = tried[key]
+
+        if (last != null && (last == Long.MAX_VALUE || now - last < RETRY_MS)) {
+            return
+        }
+
+        tried[key] = Long.MAX_VALUE
+
+        val app = ctx.applicationContext
+
+        pool.execute {
+            var bmp: Bitmap? = null
+
+            try {
+                bmp = load(app, key, pkg, label)
+            } catch (e: Throwable) {
+                // sin red o la tienda cambió su página
+            }
+
+            if (bmp != null) {
+                mem[key] = bmp
+                tried.remove(key)
+                onDone()
+            } else {
+                tried[key] = System.currentTimeMillis()
+            }
+        }
+    }
+
+    private fun load(
+        ctx: Context,
+        key: String,
+        pkg: String,
+        label: String?
+    ): Bitmap? {
+        val dir = File(ctx.cacheDir, "dl_icons")
+        dir.mkdirs()
+
+        val file = File(dir, key.hashCode().toUInt().toString(16) + ".png")
+
+        if (file.exists()) {
+            BitmapFactory.decodeFile(file.path)?.let { return it }
+        }
+
+        val lang = Locale.getDefault().language.ifEmpty { "en" }
+
+        val found: String? = if (pkg.startsWith(FAKE_PKG)) {
+            findByName(label ?: return null, lang)
+        } else {
+            get(detailsUrl(pkg, lang))
+        }
+
+        val page = found ?: return null
+
+        val bmp = iconFrom(page) ?: return null
+
+        try {
+            file.outputStream().use {
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+        } catch (e: Exception) {
+            // sin caché en disco: sigue valiendo en memoria
+        }
+
+        return bmp
+    }
+
+    private fun detailsUrl(id: String, lang: String) =
+        "https://play.google.com/store/apps/details?id=$id&hl=$lang"
+
+    // Busca por nombre y solo acepta una página cuyo título coincida
+    private fun findByName(label: String, lang: String): String? {
+        val search = get(
+            "https://play.google.com/store/search?q=" +
+                Uri.encode(label) + "&c=apps&hl=$lang"
+        ) ?: return null
+
+        val ids = Regex("/store/apps/details\\?id=([A-Za-z0-9_.]+)")
+            .findAll(search)
+            .map { it.groupValues[1] }
+            .distinct()
+            .take(4)
+            .toList()
+
+        for (id in ids) {
+            val page = get(detailsUrl(id, lang)) ?: continue
+            val title = titleOf(page) ?: continue
+
+            if (sameName(title, label)) return page
+        }
+
+        return null
+    }
+
+    private fun norm(s: String) =
+        s.lowercase().filter { it.isLetterOrDigit() }
+
+    private fun sameName(title: String, label: String): Boolean {
+        val a = norm(title)
+        val b = norm(label)
+
+        if (a.length < 3 || b.length < 3) return a == b
+
+        return a.startsWith(b) || b.startsWith(a)
+    }
+
+    private fun meta(html: String, prop: String): String? {
+        val p = Regex(
+            "<meta[^>]+property=\"$prop\"[^>]+content=\"([^\"]*)\"",
+            RegexOption.IGNORE_CASE
+        )
+        val q = Regex(
+            "<meta[^>]+content=\"([^\"]*)\"[^>]+property=\"$prop\"",
+            RegexOption.IGNORE_CASE
+        )
+
+        return (
+            p.find(html)?.groupValues?.get(1)
+                ?: q.find(html)?.groupValues?.get(1)
+            )?.replace("&amp;", "&")
+    }
+
+    private fun titleOf(html: String): String? =
+        meta(html, "og:title")
+            ?.replace("&amp;", "&")
+            ?.replace("&#39;", "'")
+            ?.substringBeforeLast(" - ")
+            ?.trim()
+
+    // Prueba las imágenes candidatas y se queda con la primera cuadrada
+    // (el icono); las capturas de pantalla y banners se descartan
+    private fun iconFrom(html: String): Bitmap? {
+        val found = LinkedHashSet<String>()
+
+        Regex("<img[^>]+>", RegexOption.IGNORE_CASE).findAll(html).forEach {
+            val tag = it.value
+
+            if (
+                tag.contains("play-lh.googleusercontent.com") &&
+                (tag.contains("itemprop=\"image\"") ||
+                    tag.contains("Icon", ignoreCase = true))
+            ) {
+                Regex("src=\"([^\"]+)\"").find(tag)
+                    ?.groupValues?.get(1)
+                    ?.let { u -> found.add(u) }
+            }
+        }
+
+        meta(html, "og:image")?.let { found.add(it) }
+
+        Regex("https://play-lh\\.googleusercontent\\.com/[A-Za-z0-9_\\-]+")
+            .findAll(html)
+            .map { it.value }
+            .distinct()
+            .take(3)
+            .forEach { found.add(it) }
+
+        for (u in found) {
+            val base = u.replace("&amp;", "&")
+                .replace(Regex("=[a-z]\\d+.*$"), "")
+
+            val bytes = getBytes("$base=s256") ?: continue
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                ?: continue
+
+            val ratio = bmp.width.toFloat() / bmp.height.coerceAtLeast(1)
+
+            if (bmp.width >= 48 && ratio in 0.9f..1.1f) return bmp
+        }
+
+        return null
+    }
+
+    private fun open(url: String): HttpURLConnection {
+        val c = URL(url).openConnection() as HttpURLConnection
+
+        c.connectTimeout = 6000
+        c.readTimeout = 8000
+        c.instanceFollowRedirects = true
+        c.setRequestProperty("User-Agent", UA)
+        c.setRequestProperty(
+            "Accept-Language",
+            Locale.getDefault().toLanguageTag()
+        )
+
+        return c
+    }
+
+    private fun getBytes(url: String, max: Int = 1_500_000): ByteArray? {
+        val c = open(url)
+
+        return try {
+            if (c.responseCode != 200) {
+                null
+            } else {
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+
+                c.inputStream.use { input ->
+                    while (true) {
+                        val n = input.read(buf)
+
+                        if (n < 0) break
+
+                        out.write(buf, 0, n)
+
+                        if (out.size() > max) break
+                    }
+                }
+
+                out.toByteArray()
+            }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun get(url: String): String? =
+        getBytes(url, 2_500_000)?.toString(Charsets.UTF_8)
 }
 
 // ───────────── Velo y progreso sobre el icono ─────────────

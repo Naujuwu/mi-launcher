@@ -28,6 +28,9 @@ class MainActivity : Activity() {
     private var appsLoaded = false
     private var changedSeq = 0
 
+    // true mientras el launcher está a la vista y activo
+    private var onScreen = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -89,8 +92,14 @@ class MainActivity : Activity() {
         super.onStop()
     }
 
+    override fun onPause() {
+        onScreen = false
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        onScreen = true
 
         if (appsNeedReload()) home.reloadApps()
 
@@ -200,7 +209,14 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
-        home.goToFirstPage()
+
+        // Gesto de inicio: si vienes de otra app se vuelve a la página donde
+        // lo dejaste; solo si ya estabas en el inicio salta a la primera
+        if (onScreen) {
+            home.goToFirstPage()
+        } else {
+            home.invalidate()
+        }
     }
 
     @Deprecated("Launcher: el gesto atrás da un solo paso")
