@@ -27,6 +27,7 @@ import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import androidx.core.graphics.ColorUtils
@@ -275,6 +276,16 @@ class HomeView(internal val act: Activity) : View(act) {
     internal val today = TodayState()
     internal var pageAnimator: ValueAnimator? = null
 
+    // Motion Engine: velocidad del dedo entre páginas y frenado al tocar
+    private var pageVt: VelocityTracker? = null
+    private var swipeBase = 0f
+    private var pageMoving = false
+
+    // Aterrizaje del icono al volver de una app (HomeViewAnim.kt)
+    internal var landingPkg: String? = null
+    internal var landingP = 1f
+    internal var landingAnim: ValueAnimator? = null
+
     internal val touchSlop =
         ViewConfiguration.get(act).scaledTouchSlop.toFloat()
 
@@ -491,7 +502,16 @@ class HomeView(internal val act: Activity) : View(act) {
         watchInstalls()
     }
 
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+
+        // De vuelta de una app: el icono de origen aterriza
+        if (hasWindowFocus) startLanding()
+    }
+
     override fun onDetachedFromWindow() {
+        pageVt?.recycle()
+        pageVt = null
         NotifService.onChanged = null
         unwatchWallpaper()
         unwatchInstalls()
@@ -1127,8 +1147,16 @@ class HomeView(internal val act: Activity) : View(act) {
         if (editMode != lastEditForDots) {
             lastEditForDots = editMode
 
-            if (editMode) showDots() else scheduleHideDots()
+            if (editMode) {
+                Motion.editSince = SystemClock.uptimeMillis()
+                showDots()
+            } else {
+                scheduleHideDots()
+            }
         }
+
+        // Oscilación de edición: pide el siguiente fotograma solo mientras dure
+        if (editMode && Motion.enabled()) postInvalidateOnAnimation()
 
         val folderOpen = openFolderId != null
 
@@ -1321,7 +1349,20 @@ class HomeView(internal val act: Activity) : View(act) {
         when (e.actionMasked) {
 
             MotionEvent.ACTION_DOWN -> {
-                pageAnimator?.cancel()
+                // Tocar una página en movimiento la frena donde está; si ya
+                // casi llegó, se termina sin que se note
+                interruptPage()
+
+                if (abs(pageOffset) < dp(12f)) {
+                    pageOffset = 0f
+                    HomeWidgetsRegistry.get(this)?.syncAnimationFrame()
+                }
+
+                pageMoving = pageOffset != 0f
+                swipeBase = pageOffset
+
+                pageVt?.recycle()
+                pageVt = VelocityTracker.obtain().also { it.addMovement(e) }
 
                 downX = e.x
                 downY = e.y
@@ -1355,6 +1396,12 @@ class HomeView(internal val act: Activity) : View(act) {
                     pressIndex = if (onLib) -1 else gridCellAt(e.x, e.y)
                 }
 
+                // Con la página en movimiento el toque solo la frena:
+                // no abre ni levanta lo que pase por debajo
+                if (pageMoving && !onPill && !pressInDock) {
+                    pressIndex = -1
+                }
+
                 editJustEntered = false
 
                 ui.removeCallbacks(longPress)
@@ -1385,6 +1432,8 @@ class HomeView(internal val act: Activity) : View(act) {
             MotionEvent.ACTION_MOVE -> {
                 lastX = e.x
                 lastY = e.y
+
+                pageVt?.addMovement(e)
 
                 if (libOnPage()) libTrack(e)
 
@@ -1449,7 +1498,7 @@ class HomeView(internal val act: Activity) : View(act) {
                     }
 
                     MODE_SWIPE -> {
-                        pageOffset = clampOffset(e.x - downX)
+                        pageOffset = clampOffset(swipeBase + e.x - downX)
                         invalidate()
                     }
 
@@ -1532,21 +1581,27 @@ class HomeView(internal val act: Activity) : View(act) {
 
                     MODE_SWIPE -> {
                         val threshold = width / 5f
+                        val flick = dp(Motion.FLICK_DP)
+                        val vx = pageVelocity(e)
                         var target = currentPage
 
+                        // Cambia de página por distancia o por un
+                        // deslizamiento rápido (sin ir contra el dedo)
                         if (
-                            pageOffset < -threshold &&
+                            (pageOffset < -threshold || vx < -flick) &&
+                            vx <= flick &&
                             currentPage < store.pages.size
                         ) {
                             target++
                         } else if (
-                            pageOffset > threshold &&
+                            (pageOffset > threshold || vx > flick) &&
+                            vx >= -flick &&
                             currentPage > 0
                         ) {
                             target--
                         }
 
-                        animateToPage(target)
+                        animateToPage(target, vx)
                     }
 
                     MODE_DRAG -> {
@@ -1556,11 +1611,28 @@ class HomeView(internal val act: Activity) : View(act) {
 
                 libReleaseTracker()
 
+                // Una página frenada que no se deslizó vuelve a su sitio
+                if (
+                    mode != MODE_SWIPE &&
+                    pageOffset != 0f &&
+                    pageAnimator?.isRunning != true
+                ) {
+                    animateToPage(currentPage)
+                }
+
+                pageVt?.recycle()
+                pageVt = null
+                pageMoving = false
+
                 mode = MODE_NONE
                 return true
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                pageVt?.recycle()
+                pageVt = null
+                pageMoving = false
+
                 ui.removeCallbacks(longPress)
                 ui.removeCallbacks(editHold)
                 ui.removeCallbacks(edgeRunnable)
@@ -1583,6 +1655,22 @@ class HomeView(internal val act: Activity) : View(act) {
         }
 
         return true
+    }
+
+    // Velocidad horizontal del dedo (px/s) al soltar
+    private fun pageVelocity(e: MotionEvent): Float {
+        val vt = pageVt ?: return 0f
+
+        vt.addMovement(e)
+        vt.computeCurrentVelocity(1000)
+
+        val vx = vt.xVelocity
+
+        // En los bordes el arrastre va amortiguado: la velocidad también
+        return if (
+            (vx > 0 && currentPage == 0) ||
+            (vx < 0 && currentPage == store.pages.size)
+        ) 0f else vx
     }
 
     internal fun clampOffset(dx: Float): Float {
