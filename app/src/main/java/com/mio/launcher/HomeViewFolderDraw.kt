@@ -128,8 +128,12 @@ internal fun HomeView.folderIconSize(): Float = folderPanel.width() * 0.21f
 
 internal fun HomeView.folderCellH(): Float = folderPanel.width() * 0.3215f
 
+// Margen superior de la cuadrícula. Los iconos + etiquetas miden ~0,914 del
+// ancho del panel y el panel mide 1,16: sobra 0,246, así que 0,123 arriba y
+// 0,123 abajo dejan todo centrado en vertical (antes eran 0,09 arriba y
+// ~0,15 abajo, y el contenido se veía subido)
 internal fun HomeView.folderGridTop(): Float =
-    folderPanel.top + folderPanel.width() * 0.09f
+    folderPanel.top + folderPanel.width() * 0.123f
 
 internal fun HomeView.folderGridBottom(): Float =
     folderGridTop() + folderRows() * folderCellH()
