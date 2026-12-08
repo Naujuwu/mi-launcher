@@ -3,7 +3,6 @@ package com.mio.launcher
 import android.animation.ValueAnimator
 import android.view.MotionEvent
 import android.view.VelocityTracker
-import android.view.animation.DecelerateInterpolator
 import kotlin.math.max
 
 /**
@@ -156,8 +155,8 @@ internal fun HomeView.todayScrollEnd() {
 
     val a = ValueAnimator.ofFloat(today.scrollY, target)
 
-    a.duration = 380L
-    a.interpolator = DecelerateInterpolator(1.6f)
+    // Sigue la velocidad del dedo y se posa sin rebote
+    Motion.spring(a, today.scrollY, target, -vy, Motion.FLING_RESPONSE)
 
     a.addUpdateListener {
         val v = it.animatedValue as Float

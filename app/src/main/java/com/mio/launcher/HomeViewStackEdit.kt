@@ -31,7 +31,6 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
-import android.view.animation.DecelerateInterpolator
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -775,8 +774,7 @@ private class StackEditor(
 
         fun animateIn() {
             ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 260L
-                interpolator = DecelerateInterpolator(1.6f)
+                Motion.standard(this, entering = true)
 
                 addUpdateListener {
                     setProgress(it.animatedValue as Float)
@@ -788,8 +786,7 @@ private class StackEditor(
 
         fun animateOut(end: () -> Unit) {
             ValueAnimator.ofFloat(progress, 0f).apply {
-                duration = 200L
-                interpolator = DecelerateInterpolator(1.4f)
+                Motion.standard(this, entering = false)
 
                 addUpdateListener {
                     setProgress(it.animatedValue as Float)
@@ -818,8 +815,7 @@ private class StackEditor(
 
             val a = ValueAnimator.ofFloat(listY, target)
 
-            a.duration = 280L
-            a.interpolator = DecelerateInterpolator(1.8f)
+            Motion.standard(a, entering = true)
 
             a.addUpdateListener {
                 listY = it.animatedValue as Float
@@ -1367,7 +1363,7 @@ private class StackEditor(
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
 
             ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 170L
+                Motion.quick(this)
 
                 addUpdateListener {
                     removeP = it.animatedValue as Float
@@ -1408,8 +1404,7 @@ private class StackEditor(
             gapOff = pitch
 
             ValueAnimator.ofFloat(pitch, 0f).apply {
-                duration = 220L
-                interpolator = DecelerateInterpolator(1.6f)
+                Motion.standard(this, entering = false)
 
                 addUpdateListener {
                     gapOff = it.animatedValue as Float

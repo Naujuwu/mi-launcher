@@ -39,7 +39,6 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
-import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -3346,8 +3345,8 @@ internal class HomeWidgets(
 
         val anim = ValueAnimator.ofFloat(s, to)
 
-        anim.duration = if (dir == 0) 180L else 240L
-        anim.interpolator = DecelerateInterpolator()
+        // Volver a su sitio: respuesta rápida; cambiar de widget: estándar
+        if (dir == 0) Motion.quick(anim) else Motion.standard(anim, entering = true)
 
         anim.addUpdateListener {
             item.scroll = it.animatedValue as Float
