@@ -3923,7 +3923,9 @@ internal class HomeWidgets(
         val target = if (
             home.openFolderId != null ||
             home.pagesEdit.open ||
-            home.pagesEdit.t > 0.001f
+            home.pagesEdit.t > 0.001f ||
+            home.wallpaperEdit.open ||
+            home.wallpaperEdit.t > 0.001f
         ) 0f else 1f
 
         if (shownAlpha != target) {
@@ -3946,6 +3948,8 @@ internal class HomeWidgets(
         val overlayBlocked = home.openFolderId != null ||
             home.pagesEdit.open ||
             home.pagesEdit.t > 0.001f ||
+            home.wallpaperEdit.open ||
+            home.wallpaperEdit.t > 0.001f ||
             home.menu.open ||
             home.widgetSheetOpen ||
             home.editMenuOpen ||

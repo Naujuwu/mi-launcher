@@ -118,7 +118,9 @@ internal class DockGlassOverlay(
             home.widgetMenuActive() ||
             home.editMode ||
             home.pagesEdit.open ||
-            home.pagesEdit.t > 0.001f
+            home.pagesEdit.t > 0.001f ||
+            home.wallpaperEdit.open ||
+            home.wallpaperEdit.t > 0.001f
         ) {
             hide()
             return

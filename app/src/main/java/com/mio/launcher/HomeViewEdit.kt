@@ -498,22 +498,7 @@ internal fun HomeView.handleEditMenuTouch(e: MotionEvent): Boolean {
         closeEditMenu()
 
         when (picked) {
-            EM_WALLPAPER -> {
-                try {
-                    act.startActivity(
-                        Intent.createChooser(
-                            Intent(Intent.ACTION_SET_WALLPAPER),
-                            "Edit Wallpaper"
-                        )
-                    )
-                } catch (ex: Exception) {
-                    Toast.makeText(
-                        act,
-                        "No se pudo abrir el fondo de pantalla",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }
+            EM_WALLPAPER -> openWallpaperEdit()
 
             EM_ADD_WIDGET -> {
                 // El "+" normal añade el widget suelto, no a una pila

@@ -149,6 +149,9 @@ class MainActivity : Activity() {
     ) {
         if (widgets.handleResult(requestCode, resultCode, data)) return
 
+        // Foto elegida en Edit Wallpaper
+        if (home.handleWallpaperResult(requestCode, resultCode, data)) return
+
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
     }
