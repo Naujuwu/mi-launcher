@@ -1041,7 +1041,7 @@ class HomeView(internal val act: Activity) : View(act) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
 
         val px = if (openFolderId != null) {
-            (dp(FOLDER_BLUR_DP) * p).toInt()
+            (minOf(dp(WALL_BLUR_DP), WALL_BLUR_MAX_PX.toFloat()) * p).toInt()
         } else {
             0
         }
