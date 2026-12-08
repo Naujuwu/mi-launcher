@@ -284,6 +284,9 @@ class HomeView(internal val act: Activity) : View(act) {
     // (HomeViewPagesEdit.kt)
     internal val pagesEdit = PagesEditState()
 
+    // Pantalla "Edit Wallpaper" (HomeViewWallpaperEdit.kt)
+    internal val wallpaperEdit = WallpaperEditState()
+
     // Para mantener los puntos de página visibles mientras se edita
     private var lastEditForDots = false
 
@@ -707,6 +710,8 @@ class HomeView(internal val act: Activity) : View(act) {
     // Botón Home
 
     fun goToFirstPage() {
+        if (wallpaperEdit.open) closeWallpaperEdit()
+
         if (pagesEdit.open) closePagesEdit()
 
         if (widgetSheetOpen) closeWidgetSheet()
@@ -728,6 +733,8 @@ class HomeView(internal val act: Activity) : View(act) {
 
     fun goBack() {
         when {
+            wallpaperEdit.open -> closeWallpaperEdit()
+
             pagesEdit.open -> closePagesEdit()
 
             widgetSheetOpen -> widgetSheetBack()
@@ -1062,6 +1069,30 @@ class HomeView(internal val act: Activity) : View(act) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        // Edit Wallpaper sustituye al inicio (con fundido)
+        val wt = wallpaperEdit.t
+
+        if (wt > 0.001f) {
+            syncStatusBar()
+
+            if (wt < 0.999f) {
+                val wl = canvas.saveLayerAlpha(
+                    0f,
+                    0f,
+                    width.toFloat(),
+                    height.toFloat(),
+                    (255 * (1f - wt)).toInt().coerceIn(0, 255)
+                )
+
+                drawMain(canvas)
+
+                canvas.restoreToCount(wl)
+            }
+
+            drawWallpaperEdit(canvas, wt)
+            return
+        }
+
         val pt = pagesEdit.t
 
         if (pt <= 0.001f) {
@@ -1250,6 +1281,10 @@ class HomeView(internal val act: Activity) : View(act) {
             }
 
             return true
+        }
+
+        if (wallpaperEdit.open || wallpaperEdit.t > 0.01f) {
+            return handleWallpaperEditTouch(e)
         }
 
         if (pagesEdit.open || pagesEdit.t > 0.01f) {
