@@ -18,6 +18,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.SweepGradient
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
@@ -51,7 +52,28 @@ private const val PRESS_CANCEL = 1
 private const val PRESS_DONE = 2
 private const val PRESS_MODE = 10 // + 0..3
 private const val PRESS_BLUR = 20
-private const val PRESS_SWATCH = 100 // + posición
+private const val PRESS_SWATCH = 100 // + 0..17
+private const val PRESS_RING = 200
+private const val PRESS_CLOSE = 201
+private const val PRESS_EYE = 202
+private const val PRESS_TAB = 210 // + 0..2
+private const val PRESS_SAVED = 300 // + posición
+private const val PRESS_PLUS = 399
+private const val PRESS_PANEL = 500
+private const val PRESS_OUTSIDE = 9000
+private const val PRESS_SAMPLE = 9001
+
+// Los que se arrastran (>= 2000)
+private const val DRAG_BASE = 2000
+private const val DRAG_SLIDER = 2000
+private const val DRAG_SPECTRUM = 2001
+private const val DRAG_GRID = 2002
+private const val DRAG_RGB = 2010 // + 0..2
+
+// Panel inferior
+private const val SHEET_NONE = 0
+private const val SHEET_CHOOSE = 1
+private const val SHEET_PICKER = 2
 
 // Lado mayor máximo de los bitmaps que se manejan
 private const val WP_MAX_SIDE = 2400
@@ -59,28 +81,126 @@ private const val WP_MAX_SIDE = 2400
 private const val WP_SOURCE_FILE = "wallpaper_source.jpg"
 private const val WP_PREFS = "wallpaper"
 
-private val wpColors = intArrayOf(
-    0xFFF9E87F.toInt(), // amarillo
-    0xFFFFA94D.toInt(), // naranja
-    0xFFFF6B6B.toInt(), // rojo
-    0xFFFF8FB8.toInt(), // rosa
-    0xFFB57EDC.toInt(), // morado
-    0xFF5B6CFF.toInt(), // índigo
-    0xFF4FC3F7.toInt(), // azul
-    0xFF7ED957.toInt(), // verde
-    0xFF2C2C2E.toInt()  // grafito
+// 6 x 3 muestras del panel "Choose Color / Choose Gradient"
+private val wpSwatches = intArrayOf(
+    0xFF4FD8FF.toInt(), 0xFF6EA8FF.toInt(), 0xFFA78BFA.toInt(),
+    0xFFC844FF.toInt(), 0xFFEC6FA0.toInt(), 0xFFFF8A7A.toInt(),
+    0xFFFFA07A.toInt(), 0xFFFFC070.toInt(), 0xFFFFD56A.toInt(),
+    0xFFFFF58E.toInt(), 0xFFEBF08A.toInt(), 0xFFB0DE8A.toInt(),
+    0xFFB0C6AA.toInt(), 0xFF9DBBBF.toInt(), 0xFFB9A0BE.toInt(),
+    0xFFB8AFA2.toInt(), 0xFFFFFFFF.toInt(), 0xFF000000.toInt()
 )
 
-// Arriba -> abajo
-private val wpGradients = arrayOf(
-    intArrayOf(0xFF3A4A5C.toInt(), 0xFF222B36.toInt()),
-    intArrayOf(0xFFFFB75E.toInt(), 0xFFED8F03.toInt()),
-    intArrayOf(0xFFFF9A8B.toInt(), 0xFFFF6A88.toInt()),
-    intArrayOf(0xFF4FACFE.toInt(), 0xFF00C6E0.toInt()),
-    intArrayOf(0xFFA18CD1.toInt(), 0xFFFBC2EB.toInt()),
-    intArrayOf(0xFF11998E.toInt(), 0xFF38EF7D.toInt()),
-    intArrayOf(0xFF414345.toInt(), 0xFF111214.toInt())
+private val wpDefaultSaved = intArrayOf(
+    0xFF000000.toInt(),
+    0xFF0A68FF.toInt(),
+    0xFF30C85A.toInt(),
+    0xFFFFCC00.toInt(),
+    0xFFFF3B30.toInt()
 )
+
+// Degradado de reserva (sin acceso al fondo del sistema)
+private val wpFallback = intArrayOf(0xFF3A4A5C.toInt(), 0xFF222B36.toInt())
+
+// Cuadrícula del selector: 12 columnas (tonos) x 10 filas
+private val wpGridHues = floatArrayOf(
+    195f, 220f, 250f, 280f, 330f, 5f, 22f, 40f, 50f, 58f, 68f, 105f
+)
+
+private val wpGridRows = arrayOf(
+    floatArrayOf(1f, 0.30f),
+    floatArrayOf(1f, 0.42f),
+    floatArrayOf(1f, 0.58f),
+    floatArrayOf(1f, 0.75f),
+    floatArrayOf(1f, 1f),
+    floatArrayOf(0.70f, 1f),
+    floatArrayOf(0.45f, 1f),
+    floatArrayOf(0.28f, 1f),
+    floatArrayOf(0.14f, 1f)
+)
+
+private val wpGridColors: IntArray by lazy {
+    val out = IntArray(12 * 10)
+
+    for (col in 0 until 12) {
+        // Fila 0: grises, de blanco a negro
+        val g = (255f * (1f - col / 11f)).toInt().coerceIn(0, 255)
+
+        out[col] = Color.rgb(g, g, g)
+
+        for (r in 0 until 9) {
+            out[(r + 1) * 12 + col] = Color.HSVToColor(
+                floatArrayOf(wpGridHues[col], wpGridRows[r][0], wpGridRows[r][1])
+            )
+        }
+    }
+
+    out
+}
+
+// Espectro: matiz en horizontal, claro arriba y oscuro abajo
+private val wpSpectrumBmp: Bitmap by lazy {
+    val sw = 120
+    val sh = 80
+    val px = IntArray(sw * sh)
+
+    for (y in 0 until sh) {
+        for (x in 0 until sw) {
+            px[y * sw + x] = wpSpectrumColor(
+                (x + 0.5f) / sw,
+                (y + 0.5f) / sh
+            )
+        }
+    }
+
+    Bitmap.createBitmap(px, sw, sh, Bitmap.Config.ARGB_8888)
+}
+
+private fun wpSpectrumColor(fx: Float, fy: Float): Int {
+    val hue = (fx.coerceIn(0f, 0.9999f)) * 360f
+    val t = fy.coerceIn(0f, 1f)
+
+    val s: Float
+    val v: Float
+
+    if (t < 0.5f) {
+        s = t * 2f
+        v = 1f
+    } else {
+        s = 1f
+        v = 1f - (t - 0.5f) * 2f
+    }
+
+    return Color.HSVToColor(floatArrayOf(hue, s, v))
+}
+
+private fun wpMix(a: Int, b: Int, f: Float): Int {
+    val k = f.coerceIn(0f, 1f)
+
+    return Color.rgb(
+        (Color.red(a) + (Color.red(b) - Color.red(a)) * k).toInt(),
+        (Color.green(a) + (Color.green(b) - Color.green(a)) * k).toInt(),
+        (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * k).toInt()
+    )
+}
+
+// v = 0: lo más claro; 0,5: el color tal cual; 1: casi negro
+private fun wpShade(base: Int, v: Float): Int {
+    val t = v.coerceIn(0f, 1f)
+
+    return if (t < 0.5f) {
+        wpMix(base, Color.WHITE, (0.5f - t) * 1.2f)
+    } else {
+        wpMix(base, Color.BLACK, (t - 0.5f) * 2f * 0.88f)
+    }
+}
+
+// Arriba y abajo del degradado
+private fun wpGradientColors(base: Int, v: Float): IntArray {
+    val top = wpShade(base, v)
+
+    return intArrayOf(top, wpMix(top, Color.BLACK, 0.28f))
+}
 
 internal class WallpaperEditState {
     var open = false
@@ -89,15 +209,27 @@ internal class WallpaperEditState {
     var t = 0f
     var anim: ValueAnimator? = null
 
-    // 0 = fila de colores / degradados oculta, 1 = visible
-    var rowT = 0f
-
     // Lo que se está viendo
     var kind = WP_PAIR
-    var colorIdx = 0
-    var gradIdx = 0
     var blur = false
     var initialBlur = false
+
+    // Color liso, y base + claridad (0..1) del degradado
+    var color = 0xFFF9E87F.toInt()
+    var gradBase = 0xFF6EA8FF.toInt()
+    var gradV = 0.72f
+
+    // Panel inferior: 0 = oculto, 1 = Choose Color/Gradient, 2 = Colors
+    var sheet = SHEET_NONE
+    var sheetT = 0f
+    var pickerT = 0f
+    var tab = 0
+    var eyedrop = false
+    var specX = -1f
+    var specY = -1f
+
+    // Colores guardados con "+"
+    val saved = ArrayList<Int>()
 
     // Fondo actual del sistema y la foto elegida (y sus versiones difuminadas)
     var orig: Bitmap? = null
@@ -109,12 +241,16 @@ internal class WallpaperEditState {
     var gen = 0
 
     var pressId = 0
+    var dragId = 0
 
-    val cancelRect = RectF()
-    val doneRect = RectF()
-    val modeRects = Array(4) { RectF() }
-    val blurRect = RectF()
-    val swatchRects = ArrayList<RectF>()
+    // Zonas tocables de este fotograma (la última dibujada gana)
+    val hitRects = ArrayList<RectF>()
+    val hitIds = ArrayList<Int>()
+
+    val panel = RectF()
+    val area = RectF()
+    val sliderRect = RectF()
+    val rgbRects = Array(3) { RectF() }
 }
 
 private val wpFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -151,12 +287,38 @@ internal fun HomeView.openWallpaperEdit() {
     st.gen++
 
     st.kind = WP_PAIR
-    st.colorIdx = 0
-    st.gradIdx = 0
     st.blur = false
     st.initialBlur = false
-    st.rowT = 0f
+    st.color = 0xFFF9E87F.toInt()
+    st.gradBase = 0xFF6EA8FF.toInt()
+    st.gradV = 0.72f
+    st.sheet = SHEET_NONE
+    st.sheetT = 0f
+    st.pickerT = 0f
+    st.tab = 0
+    st.eyedrop = false
+    st.specX = -1f
+    st.specY = -1f
     st.pressId = 0
+    st.dragId = 0
+
+    // Colores guardados con "+"
+    st.saved.clear()
+
+    val savedStr = act.getSharedPreferences(WP_PREFS, Context.MODE_PRIVATE)
+        .getString("saved", null)
+
+    if (savedStr != null) {
+        for (part in savedStr.split(",")) {
+            val v = part.toIntOrNull()
+
+            if (v != null && st.saved.size < 10) st.saved.add(v)
+        }
+    }
+
+    if (st.saved.isEmpty()) {
+        for (v in wpDefaultSaved) st.saved.add(v)
+    }
 
     st.orig = null
     st.origBlur = null
@@ -573,8 +735,8 @@ private fun HomeView.applyWallpaper() {
     val blur = st.blur
     val orig = st.orig
     val photo = st.photo
-    val color = wpColors[st.colorIdx.coerceIn(0, wpColors.size - 1)]
-    val grad = wpGradients[st.gradIdx.coerceIn(0, wpGradients.size - 1)]
+    val color = st.color
+    val grad = wpGradientColors(st.gradBase, st.gradV)
 
     // Pair sin cambios (misma imagen, mismo Blur): no se toca nada
     if (kind == WP_PAIR && blur == st.initialBlur) return
@@ -680,23 +842,71 @@ private fun HomeView.applyWallpaper() {
 
 // ───────────── Dibujo ─────────────
 
+private fun WallpaperEditState.addHit(r: RectF, id: Int) {
+    hitRects.add(r)
+    hitIds.add(id)
+}
+
+private fun WallpaperEditState.addHit(r: RectF, id: Int, by: Float) {
+    val c = RectF(r)
+
+    c.inset(-by, -by)
+
+    addHit(c, id)
+}
+
+private fun HomeView.wpCurrentColor(): Int {
+    val st = wallpaperEdit
+
+    return if (st.kind == WP_GRADIENT) st.gradBase else st.color
+}
+
+private fun HomeView.wpSetColor(c: Int) {
+    val st = wallpaperEdit
+    val solid = c or (0xFF shl 24)
+
+    if (st.kind == WP_GRADIENT) st.gradBase = solid else st.color = solid
+}
+
+// El panel entra y sale suavemente
+private fun HomeView.wpStepSheet() {
+    val st = wallpaperEdit
+
+    val showing = st.open &&
+        st.sheet != SHEET_NONE &&
+        (st.kind == WP_COLOR || st.kind == WP_GRADIENT) &&
+        !st.eyedrop
+
+    val sTarget = if (showing) 1f else 0f
+    val pTarget = if (st.sheet == SHEET_PICKER) 1f else 0f
+
+    if (st.sheetT != sTarget) {
+        st.sheetT += (sTarget - st.sheetT) * 0.3f
+
+        if (abs(sTarget - st.sheetT) < 0.01f) st.sheetT = sTarget
+
+        invalidate()
+    }
+
+    if (st.pickerT != pTarget) {
+        st.pickerT += (pTarget - st.pickerT) * 0.3f
+
+        if (abs(pTarget - st.pickerT) < 0.01f) st.pickerT = pTarget
+
+        invalidate()
+    }
+}
+
 internal fun HomeView.drawWallpaperEdit(c: Canvas, t: Float) {
     val st = wallpaperEdit
 
     val w = width.toFloat()
     val h = height.toFloat()
 
-    // La fila de colores / degradados entra y sale suavemente
-    val rowTarget =
-        if (st.open && (st.kind == WP_COLOR || st.kind == WP_GRADIENT)) 1f else 0f
+    wpStepSheet()
 
-    if (st.rowT != rowTarget) {
-        st.rowT += (rowTarget - st.rowT) * 0.3f
-
-        if (abs(rowTarget - st.rowT) < 0.01f) st.rowT = rowTarget
-
-        invalidate()
-    }
+    st.hitRects.clear()
+    st.hitIds.clear()
 
     val layer = c.saveLayerAlpha(
         0f,
@@ -713,22 +923,25 @@ internal fun HomeView.drawWallpaperEdit(c: Canvas, t: Float) {
     val pillW = w * 0.171f
     val pillTop = topInset + dp(6f)
 
-    st.cancelRect.set(
+    val cancelRect = RectF(
         w * 0.095f,
         pillTop,
         w * 0.095f + pillW,
         pillTop + pillH
     )
 
-    st.doneRect.set(
+    val doneRect = RectF(
         w - w * 0.0905f - pillW,
         pillTop,
         w - w * 0.0905f,
         pillTop + pillH
     )
 
-    drawWpPill(c, st.cancelRect, "Cancel")
-    drawWpPill(c, st.doneRect, "Done")
+    drawWpPill(c, cancelRect, "Cancel")
+    drawWpPill(c, doneRect, "Done")
+
+    st.addHit(cancelRect, PRESS_CANCEL, dp(8f))
+    st.addHit(doneRect, PRESS_DONE, dp(8f))
 
     // ── Barra inferior (medidas de la pantalla de iOS 27, 1179 px) ──
     val r = w * 0.05f
@@ -736,14 +949,10 @@ internal fun HomeView.drawWallpaperEdit(c: Canvas, t: Float) {
     val labelY = h - w * 0.109f
     val barTop = circY - r - w * 0.012f
 
-    // ── Fila de colores / degradados ──
-    val sw = w * 0.085f
-    val rowSpace = st.rowT * (sw + w * 0.05f)
-
     // ── Tarjeta con la vista previa ──
     val pillBottom = pillTop + pillH
     val topLim = pillBottom + w * 0.06f
-    val bottomLim = barTop - w * 0.04f - rowSpace
+    val bottomLim = barTop - w * 0.04f
 
     var s = 0.698f
     val maxH = bottomLim - topLim
@@ -783,74 +992,9 @@ internal fun HomeView.drawWallpaperEdit(c: Canvas, t: Float) {
 
     c.drawRoundRect(wpCard, rad, rad, wpStroke)
 
-    // ── Fila de muestras ──
-    st.swatchRects.clear()
-
-    if (st.rowT > 0.01f) {
-        val n = if (st.kind == WP_COLOR) wpColors.size else wpGradients.size
-        val gap = w * 0.022f
-        val total = n * sw + (n - 1) * gap
-        val x0 = (w - total) / 2f
-        val cy = barTop - w * 0.04f - sw / 2f + (1f - st.rowT) * dp(14f)
-
-        val rowLayer = c.saveLayerAlpha(
-            0f,
-            cy - sw,
-            w,
-            cy + sw,
-            (255 * st.rowT).toInt().coerceIn(0, 255)
-        )
-
-        for (i in 0 until n) {
-            val cx = x0 + i * (sw + gap) + sw / 2f
-
-            if (st.kind == WP_COLOR) {
-                wpFill.shader = null
-                wpFill.color = wpColors[i]
-            } else {
-                wpFill.color = Color.WHITE
-                wpFill.shader = LinearGradient(
-                    0f,
-                    cy - sw / 2f,
-                    0f,
-                    cy + sw / 2f,
-                    wpGradients[i][0],
-                    wpGradients[i][1],
-                    Shader.TileMode.CLAMP
-                )
-            }
-
-            c.drawCircle(cx, cy, sw / 2f, wpFill)
-
-            wpFill.shader = null
-
-            val selected = if (st.kind == WP_COLOR) {
-                i == st.colorIdx
-            } else {
-                i == st.gradIdx
-            }
-
-            if (selected) {
-                wpStroke.strokeWidth = dp(2f)
-                wpStroke.color = Color.WHITE
-
-                c.drawCircle(cx, cy, sw / 2f + dp(4f), wpStroke)
-            }
-
-            st.swatchRects.add(
-                RectF(
-                    cx - sw / 2f - dp(5f),
-                    cy - sw / 2f - dp(5f),
-                    cx + sw / 2f + dp(5f),
-                    cy + sw / 2f + dp(5f)
-                )
-            )
-        }
-
-        c.restoreToCount(rowLayer)
-    }
-
     // ── Pair, Color, Gradient, Photo ──
+    val barLive = st.sheetT < 0.5f && !st.eyedrop
+
     val xs = floatArrayOf(0.1705f, 0.3206f, 0.4716f, 0.6217f)
     val labels = arrayOf("Pair", "Color", "Gradient", "Photo")
 
@@ -862,12 +1006,17 @@ internal fun HomeView.drawWallpaperEdit(c: Canvas, t: Float) {
 
         drawWpLabel(c, labels[k], cx, labelY, w, selected)
 
-        st.modeRects[k].set(
-            cx - w * 0.07f,
-            circY - r - dp(4f),
-            cx + w * 0.07f,
-            labelY + w * 0.03f
-        )
+        if (barLive) {
+            st.addHit(
+                RectF(
+                    cx - w * 0.07f,
+                    circY - r - dp(4f),
+                    cx + w * 0.07f,
+                    labelY + w * 0.03f
+                ),
+                PRESS_MODE + k
+            )
+        }
     }
 
     // Separador
@@ -883,14 +1032,930 @@ internal fun HomeView.drawWallpaperEdit(c: Canvas, t: Float) {
 
     drawWpLabel(c, "Blur", bx, labelY, w, st.blur)
 
-    st.blurRect.set(
-        bx - w * 0.07f,
-        circY - r - dp(4f),
-        bx + w * 0.07f,
-        labelY + w * 0.03f
-    )
+    if (barLive) {
+        st.addHit(
+            RectF(
+                bx - w * 0.07f,
+                circY - r - dp(4f),
+                bx + w * 0.07f,
+                labelY + w * 0.03f
+            ),
+            PRESS_BLUR
+        )
+    }
+
+    // ── Panel Choose Color / Choose Gradient / Colors ──
+    drawWpSheet(c, w, h)
+
+    // ── Cuentagotas ──
+    if (st.eyedrop) {
+        wpText.typeface = SfFont.bold()
+        wpText.textSize = w * 0.04f
+        wpText.color = Color.WHITE
+
+        val fm = wpText.fontMetrics
+
+        c.drawText(
+            "Tap the wallpaper to pick a color",
+            w / 2f,
+            h - w * 0.12f - (fm.ascent + fm.descent) / 2f,
+            wpText
+        )
+    }
 
     c.restoreToCount(layer)
+}
+
+// Anillo de arcoíris con el color actual dentro (abre "Colors")
+private fun HomeView.drawWpRing(c: Canvas, cx: Float, cy: Float, w: Float, color: Int) {
+    val r = w * 0.0407f
+
+    wpStroke.shader = SweepGradient(
+        cx,
+        cy,
+        intArrayOf(
+            0xFFFF3B30.toInt(),
+            0xFFFFCC00.toInt(),
+            0xFF30D158.toInt(),
+            0xFF32D4DE.toInt(),
+            0xFF0A84FF.toInt(),
+            0xFFBF5AF2.toInt(),
+            0xFFFF3B30.toInt()
+        ),
+        null
+    )
+
+    wpStroke.strokeWidth = w * 0.0095f
+
+    c.drawCircle(cx, cy, r, wpStroke)
+
+    wpStroke.shader = null
+
+    wpFill.shader = null
+    wpFill.color = color
+
+    c.drawCircle(cx, cy, r - w * 0.0095f, wpFill)
+}
+
+private fun HomeView.drawWpTitle(c: Canvas, text: String, cy: Float, w: Float) {
+    wpText.typeface = SfFont.bold()
+    wpText.textSize = w * 0.042f
+    wpText.color = 0xFF111111.toInt()
+
+    val fm = wpText.fontMetrics
+
+    c.drawText(text, w / 2f, cy - (fm.ascent + fm.descent) / 2f, wpText)
+}
+
+private fun HomeView.drawWpSheet(c: Canvas, w: Float, h: Float) {
+    val st = wallpaperEdit
+
+    if (st.sheetT < 0.01f) return
+
+    val live = st.sheetT > 0.5f
+    val gradient = st.kind == WP_GRADIENT
+    val pk = st.pickerT
+
+    val chooseH = if (gradient) w * 0.814f else w * 0.62f
+    val pickH = w * 1.389f
+    val panelH = chooseH + (pickH - chooseH) * pk
+
+    val baseBottom = h - w * 0.022f
+    val slide = (1f - st.sheetT) * (panelH + w * 0.06f)
+
+    val top = baseBottom - panelH + slide
+    val bottom = baseBottom + slide
+    val left = w * 0.0212f
+
+    st.panel.set(left, top, w - left, bottom)
+
+    val rad = w * 0.095f
+    val cur = wpCurrentColor()
+
+    // Cristal
+    wpFill.color = Color.WHITE
+    wpFill.shader = LinearGradient(
+        0f,
+        top,
+        0f,
+        bottom,
+        0xF29A9DA8.toInt(),
+        0xF2878787.toInt(),
+        Shader.TileMode.CLAMP
+    )
+
+    c.drawRoundRect(st.panel, rad, rad, wpFill)
+
+    wpFill.shader = null
+
+    wpStroke.strokeWidth = dp(1.5f)
+    wpStroke.color = 0x80FFFFFF.toInt()
+
+    c.drawRoundRect(st.panel, rad, rad, wpStroke)
+
+    if (live) st.addHit(st.panel, PRESS_PANEL)
+
+    // ── Choose Color / Choose Gradient ──
+    if (pk < 0.99f) {
+        val layer = c.saveLayerAlpha(
+            st.panel.left,
+            st.panel.top,
+            st.panel.right,
+            st.panel.bottom,
+            (255 * (1f - pk)).toInt().coerceIn(0, 255)
+        )
+
+        val ringCx = w * 0.1128f
+        val ringCy = top + w * 0.0916f
+
+        drawWpRing(c, ringCx, ringCy, w, cur)
+
+        drawWpTitle(c, if (gradient) "Choose Gradient" else "Choose Color", ringCy, w)
+
+        if (live && pk < 0.5f) {
+            st.addHit(
+                RectF(ringCx - w * 0.05f, ringCy - w * 0.05f, ringCx + w * 0.05f, ringCy + w * 0.05f),
+                PRESS_RING
+            )
+        }
+
+        val sr = w * 0.0407f
+
+        for (i in wpSwatches.indices) {
+            val cx = w * (0.1501f + 0.14f * (i % 6))
+            val cy = top + w * (0.24f + 0.14f * (i / 6))
+
+            wpFill.shader = null
+            wpFill.color = wpSwatches[i]
+
+            c.drawCircle(cx, cy, sr, wpFill)
+
+            wpStroke.strokeWidth = dp(2f)
+            wpStroke.color = wpMix(wpSwatches[i], Color.WHITE, 0.35f)
+
+            c.drawCircle(cx, cy, sr - dp(1f), wpStroke)
+
+            if (wpSwatches[i] == cur) {
+                wpStroke.strokeWidth = dp(2.5f)
+                wpStroke.color = Color.WHITE
+
+                c.drawCircle(cx, cy, sr + dp(4f), wpStroke)
+            }
+
+            if (live && pk < 0.5f) {
+                st.addHit(
+                    RectF(cx - sr, cy - sr, cx + sr, cy + sr),
+                    PRESS_SWATCH + i,
+                    dp(5f)
+                )
+            }
+        }
+
+        // Claridad del degradado
+        if (gradient) {
+            val tl = w * 0.1086f
+            val tr = w * 0.8914f
+            val ty = top + w * 0.674f
+            val th = w * 0.0373f
+
+            st.sliderRect.set(tl, ty - th / 2f, tr, ty + th / 2f)
+
+            wpFill.color = Color.WHITE
+            wpFill.shader = LinearGradient(
+                tl,
+                0f,
+                tr,
+                0f,
+                wpShade(st.gradBase, 0f),
+                wpShade(st.gradBase, 1f),
+                Shader.TileMode.CLAMP
+            )
+
+            c.drawRoundRect(st.sliderRect, th / 2f, th / 2f, wpFill)
+
+            wpFill.shader = null
+
+            val tx = tl + (tr - tl) * st.gradV
+
+            wpFill.color = wpShade(st.gradBase, st.gradV)
+
+            c.drawCircle(tx, ty, sr, wpFill)
+
+            wpStroke.strokeWidth = dp(3.5f)
+            wpStroke.color = Color.WHITE
+
+            c.drawCircle(tx, ty, sr, wpStroke)
+
+            if (live && pk < 0.5f) {
+                st.addHit(
+                    RectF(tl - sr, ty - sr * 1.3f, tr + sr, ty + sr * 1.3f),
+                    DRAG_SLIDER
+                )
+            }
+        }
+
+        c.restoreToCount(layer)
+    }
+
+    // ── Colors (Grid / Spectrum / Sliders) ──
+    if (pk > 0.01f) {
+        val layer = c.saveLayerAlpha(
+            st.panel.left,
+            st.panel.top,
+            st.panel.right,
+            st.panel.bottom,
+            (255 * pk).toInt().coerceIn(0, 255)
+        )
+
+        val pLive = live && pk > 0.5f
+
+        val btnCy = top + w * 0.0924f
+        val br = w * 0.0543f
+
+        // Cerrar y cuentagotas
+        for (side in 0..1) {
+            val bcx = if (side == 0) w * 0.1128f else w - w * 0.1128f
+
+            wpFill.shader = null
+            wpFill.color = 0xCCE4E5E9.toInt()
+
+            c.drawCircle(bcx, btnCy, br, wpFill)
+
+            wpStroke.strokeWidth = dp(1f)
+            wpStroke.color = 0x99FFFFFF.toInt()
+
+            c.drawCircle(bcx, btnCy, br, wpStroke)
+
+            SfSymbols.drawFit(
+                c,
+                if (side == 0) "xmark" else "eyedropper",
+                bcx,
+                btnCy,
+                w * 0.05f,
+                0xFF111111.toInt(),
+                255,
+                0.06f
+            )
+
+            if (pLive) {
+                st.addHit(
+                    RectF(bcx - br, btnCy - br, bcx + br, btnCy + br),
+                    if (side == 0) PRESS_CLOSE else PRESS_EYE
+                )
+            }
+        }
+
+        drawWpTitle(c, "Colors", btnCy, w)
+
+        // Pestañas
+        val trackL = w * 0.0645f
+        val trackR = w * 0.94f
+        val trackH = w * 0.0780f
+        val trackCy = top + w * 0.2087f
+        val seg = (trackR - trackL) / 3f
+
+        wpTmp.set(trackL, trackCy - trackH / 2f, trackR, trackCy + trackH / 2f)
+
+        wpFill.color = 0x2E000000
+        c.drawRoundRect(wpTmp, trackH / 2f, trackH / 2f, wpFill)
+
+        val tabNames = arrayOf("Grid", "Spectrum", "Sliders")
+
+        for (i in 0 until 3) {
+            val tl = trackL + i * seg
+
+            if (i == st.tab) {
+                wpTmp.set(
+                    tl + dp(2f),
+                    trackCy - trackH / 2f + dp(2f),
+                    tl + seg - dp(2f),
+                    trackCy + trackH / 2f - dp(2f)
+                )
+
+                wpFill.color = Color.WHITE
+                c.drawRoundRect(wpTmp, trackH / 2f, trackH / 2f, wpFill)
+            }
+
+            wpText.typeface = if (i == st.tab) SfFont.bold() else SfFont.regular()
+            wpText.textSize = w * 0.036f
+            wpText.color = 0xFF111111.toInt()
+
+            val fm = wpText.fontMetrics
+
+            c.drawText(
+                tabNames[i],
+                tl + seg / 2f,
+                trackCy - (fm.ascent + fm.descent) / 2f,
+                wpText
+            )
+
+            if (pLive) {
+                st.addHit(
+                    RectF(tl, trackCy - trackH / 2f, tl + seg, trackCy + trackH / 2f),
+                    PRESS_TAB + i
+                )
+            }
+        }
+
+        // Zona principal
+        st.area.set(w * 0.0594f, top + w * 0.285f, w * 0.9373f, top + w * 1.0178f)
+
+        val ar = w * 0.045f
+        val area = st.area
+
+        when (st.tab) {
+            0 -> {
+                c.save()
+
+                wpPath.reset()
+                wpPath.addRoundRect(area, ar, ar, Path.Direction.CW)
+
+                c.clipPath(wpPath)
+
+                val cw = area.width() / 12f
+                val ch = area.height() / 10f
+
+                wpFill.shader = null
+
+                val grid = wpGridColors
+
+                for (row in 0 until 10) {
+                    for (col in 0 until 12) {
+                        wpFill.color = grid[row * 12 + col]
+
+                        c.drawRect(
+                            area.left + col * cw,
+                            area.top + row * ch,
+                            area.left + (col + 1) * cw + 1f,
+                            area.top + (row + 1) * ch + 1f,
+                            wpFill
+                        )
+                    }
+                }
+
+                c.restore()
+
+                if (pLive) st.addHit(area, DRAG_GRID)
+            }
+
+            1 -> {
+                c.save()
+
+                wpPath.reset()
+                wpPath.addRoundRect(area, ar, ar, Path.Direction.CW)
+
+                c.clipPath(wpPath)
+
+                wpSrc.set(0, 0, wpSpectrumBmp.width, wpSpectrumBmp.height)
+
+                c.drawBitmap(wpSpectrumBmp, wpSrc, area, wpBmpPaint)
+
+                c.restore()
+
+                if (st.specX >= 0f) {
+                    val mx = area.left + st.specX * area.width()
+                    val my = area.top + st.specY * area.height()
+
+                    wpFill.shader = null
+                    wpFill.color = cur
+
+                    c.drawCircle(mx, my, w * 0.03f, wpFill)
+
+                    wpStroke.strokeWidth = dp(3f)
+                    wpStroke.color = Color.WHITE
+
+                    c.drawCircle(mx, my, w * 0.03f, wpStroke)
+                }
+
+                if (pLive) st.addHit(area, DRAG_SPECTRUM)
+            }
+
+            else -> {
+                val names = arrayOf("Red", "Green", "Blue")
+                val rowH = area.height() / 3f
+
+                for (i in 0 until 3) {
+                    val rt = area.top + i * rowH
+                    val value = when (i) {
+                        0 -> Color.red(cur)
+                        1 -> Color.green(cur)
+                        else -> Color.blue(cur)
+                    }
+
+                    wpText.typeface = SfFont.bold()
+                    wpText.textSize = w * 0.038f
+                    wpText.color = 0xFF111111.toInt()
+                    wpText.textAlign = Paint.Align.LEFT
+
+                    val fm = wpText.fontMetrics
+                    val ly = rt + w * 0.08f - (fm.ascent + fm.descent) / 2f
+
+                    c.drawText(names[i], area.left + w * 0.01f, ly, wpText)
+
+                    wpText.textAlign = Paint.Align.RIGHT
+                    wpText.typeface = SfFont.regular()
+
+                    c.drawText(value.toString(), area.right - w * 0.01f, ly, wpText)
+
+                    wpText.textAlign = Paint.Align.CENTER
+
+                    val tl = area.left + w * 0.02f
+                    val tr = area.right - w * 0.02f
+                    val ty = rt + w * 0.19f
+                    val th = w * 0.0373f
+
+                    st.rgbRects[i].set(tl, ty - th / 2f, tr, ty + th / 2f)
+
+                    val c0 = when (i) {
+                        0 -> Color.rgb(0, Color.green(cur), Color.blue(cur))
+                        1 -> Color.rgb(Color.red(cur), 0, Color.blue(cur))
+                        else -> Color.rgb(Color.red(cur), Color.green(cur), 0)
+                    }
+
+                    val c1 = when (i) {
+                        0 -> Color.rgb(255, Color.green(cur), Color.blue(cur))
+                        1 -> Color.rgb(Color.red(cur), 255, Color.blue(cur))
+                        else -> Color.rgb(Color.red(cur), Color.green(cur), 255)
+                    }
+
+                    wpFill.color = Color.WHITE
+                    wpFill.shader = LinearGradient(
+                        tl,
+                        0f,
+                        tr,
+                        0f,
+                        c0,
+                        c1,
+                        Shader.TileMode.CLAMP
+                    )
+
+                    c.drawRoundRect(st.rgbRects[i], th / 2f, th / 2f, wpFill)
+
+                    wpFill.shader = null
+
+                    val tx = tl + (tr - tl) * (value / 255f)
+                    val tr2 = w * 0.0407f
+
+                    wpFill.color = cur
+
+                    c.drawCircle(tx, ty, tr2, wpFill)
+
+                    wpStroke.strokeWidth = dp(3.5f)
+                    wpStroke.color = Color.WHITE
+
+                    c.drawCircle(tx, ty, tr2, wpStroke)
+
+                    if (pLive) {
+                        st.addHit(
+                            RectF(tl - tr2, ty - tr2 * 1.3f, tr + tr2, ty + tr2 * 1.3f),
+                            DRAG_RGB + i
+                        )
+                    }
+                }
+            }
+        }
+
+        // Separador
+        wpStroke.strokeWidth = dp(1f)
+        wpStroke.color = 0x33000000
+
+        c.drawLine(
+            w * 0.0594f,
+            top + w * 1.0636f,
+            w * 0.94f,
+            top + w * 1.0636f,
+            wpStroke
+        )
+
+        // Color actual
+        wpTmp.set(
+            w * 0.0594f,
+            top + w * 1.117f,
+            w * 0.2494f,
+            top + w * 1.308f
+        )
+
+        wpFill.color = cur
+
+        c.drawRoundRect(wpTmp, w * 0.047f, w * 0.047f, wpFill)
+
+        // Colores guardados y "+"
+        val sr = w * 0.0365f
+
+        val total = if (st.saved.size < 10) st.saved.size + 1 else st.saved.size
+
+        for (i in 0 until total) {
+            val cx = w * (0.3808f + 0.117f * (i % 5))
+            val cy = top + w * (1.1536f + 0.1009f * (i / 5))
+
+            if (i < st.saved.size) {
+                wpFill.color = st.saved[i]
+
+                c.drawCircle(cx, cy, sr, wpFill)
+
+                wpStroke.strokeWidth = dp(1f)
+                wpStroke.color = 0x40FFFFFF
+
+                c.drawCircle(cx, cy, sr, wpStroke)
+
+                if (pLive) {
+                    st.addHit(
+                        RectF(cx - sr, cy - sr, cx + sr, cy + sr),
+                        PRESS_SAVED + i,
+                        dp(4f)
+                    )
+                }
+            } else {
+                wpFill.color = 0xFFE5E5EA.toInt()
+
+                c.drawCircle(cx, cy, sr, wpFill)
+
+                SfSymbols.drawFit(
+                    c,
+                    "plus",
+                    cx,
+                    cy,
+                    sr * 0.9f,
+                    0xFF111111.toInt(),
+                    255,
+                    0.08f
+                )
+
+                if (pLive) {
+                    st.addHit(
+                        RectF(cx - sr, cy - sr, cx + sr, cy + sr),
+                        PRESS_PLUS,
+                        dp(4f)
+                    )
+                }
+            }
+        }
+
+        c.restoreToCount(layer)
+    }
+}
+
+// Fondo de la tarjeta según lo elegido
+private fun HomeView.drawWpBackground(c: Canvas, dest: RectF) {
+    val st = wallpaperEdit
+
+    // Con el cuentagotas se ve la imagen de la que se toma el color
+    if (st.eyedrop) {
+        val src = st.photo ?: st.orig
+
+        if (src != null) {
+            drawWpCover(c, src, dest)
+            return
+        }
+    }
+
+    when (st.kind) {
+        WP_COLOR -> {
+            wpFill.shader = null
+            wpFill.color = st.color
+
+            c.drawRect(dest, wpFill)
+        }
+
+        WP_GRADIENT -> {
+            drawWpGradient(c, dest, wpGradientColors(st.gradBase, st.gradV))
+        }
+
+        else -> {
+            val bmp = wpCurrentBitmap()
+
+            if (bmp != null) {
+                drawWpCover(c, bmp, dest)
+            } else {
+                // Sin acceso al fondo del sistema (o todavía cargando)
+                drawWpGradient(c, dest, wpFallback)
+            }
+        }
+    }
+}
+
+private fun HomeView.drawWpModeCircle(
+    c: Canvas,
+    k: Int,
+    cx: Float,
+    cy: Float,
+    r: Float,
+    selected: Boolean
+) {
+    val st = wallpaperEdit
+
+    val inner = if (selected) r * 0.84f else r
+
+    if (selected) {
+        wpStroke.strokeWidth = width * 0.0055f
+        wpStroke.color = Color.WHITE
+
+        c.drawCircle(cx, cy, r * 0.96f, wpStroke)
+    }
+
+    when (k) {
+        WP_PAIR -> {
+            val bmp = st.orig
+
+            if (bmp != null) {
+                drawWpCircleBitmap(c, bmp, cx, cy, inner)
+            } else {
+                wpFill.color = Color.WHITE
+                wpFill.shader = LinearGradient(
+                    0f,
+                    cy - inner,
+                    0f,
+                    cy + inner,
+                    wpFallback[0],
+                    wpFallback[1],
+                    Shader.TileMode.CLAMP
+                )
+
+                c.drawCircle(cx, cy, inner, wpFill)
+
+                wpFill.shader = null
+            }
+        }
+
+        WP_COLOR -> {
+            wpFill.shader = null
+            wpFill.color = st.color
+
+            c.drawCircle(cx, cy, inner, wpFill)
+        }
+
+        WP_GRADIENT -> {
+            val g = wpGradientColors(st.gradBase, st.gradV)
+
+            wpFill.color = Color.WHITE
+            wpFill.shader = LinearGradient(
+                0f,
+                cy - inner,
+                0f,
+                cy + inner,
+                g[0],
+                g[1],
+                Shader.TileMode.CLAMP
+            )
+
+            c.drawCircle(cx, cy, inner, wpFill)
+
+            wpFill.shader = null
+        }
+
+        else -> {
+            val bmp = st.photo
+
+            if (bmp != null) {
+                drawWpCircleBitmap(c, bmp, cx, cy, inner)
+            } else {
+                wpFill.shader = null
+                wpFill.color = 0xFF2C2C2E.toInt()
+
+                c.drawCircle(cx, cy, inner, wpFill)
+
+                SfSymbols.drawFit(
+                    c,
+                    "photo.on.rectangle",
+                    cx,
+                    cy,
+                    r * 0.78f,
+                    Color.WHITE
+                )
+            }
+        }
+    }
+}
+
+// ───────────── Toques ─────────────
+
+// Qué hay bajo el dedo (incluye "fuera del panel" y "tarjeta" con el cuentagotas)
+private fun HomeView.wpPressAt(x: Float, y: Float): Int {
+    val st = wallpaperEdit
+
+    for (i in st.hitRects.indices.reversed()) {
+        if (st.hitRects[i].contains(x, y)) return st.hitIds[i]
+    }
+
+    if (st.eyedrop) {
+        return if (wpCard.contains(x, y)) PRESS_SAMPLE else PRESS_OUTSIDE
+    }
+
+    if (st.sheetT > 0.5f) return PRESS_OUTSIDE
+
+    return 0
+}
+
+// Color del píxel de la imagen que hay bajo el dedo (cuentagotas)
+private fun HomeView.wpSampleAt(x: Float, y: Float): Int? {
+    val st = wallpaperEdit
+    val bmp = st.photo ?: st.orig ?: return null
+
+    wpCoverRect(bmp.width, bmp.height, wpCard.width() / wpCard.height(), wpSrc)
+
+    val fx = ((x - wpCard.left) / wpCard.width()).coerceIn(0f, 0.999f)
+    val fy = ((y - wpCard.top) / wpCard.height()).coerceIn(0f, 0.999f)
+
+    val px = (wpSrc.left + fx * wpSrc.width()).toInt().coerceIn(0, bmp.width - 1)
+    val py = (wpSrc.top + fy * wpSrc.height()).toInt().coerceIn(0, bmp.height - 1)
+
+    return bmp.getPixel(px, py)
+}
+
+private fun HomeView.wpApplyDrag(id: Int, x: Float, y: Float) {
+    val st = wallpaperEdit
+
+    when {
+        id == DRAG_SLIDER -> {
+            val r = st.sliderRect
+
+            st.gradV = ((x - r.left) / r.width()).coerceIn(0f, 1f)
+        }
+
+        id == DRAG_SPECTRUM -> {
+            val a = st.area
+
+            st.specX = ((x - a.left) / a.width()).coerceIn(0f, 1f)
+            st.specY = ((y - a.top) / a.height()).coerceIn(0f, 1f)
+
+            wpSetColor(wpSpectrumColor(st.specX, st.specY))
+        }
+
+        id == DRAG_GRID -> {
+            val a = st.area
+
+            val col = (((x - a.left) / a.width()) * 12f).toInt().coerceIn(0, 11)
+            val row = (((y - a.top) / a.height()) * 10f).toInt().coerceIn(0, 9)
+
+            wpSetColor(wpGridColors[row * 12 + col])
+        }
+
+        id >= DRAG_RGB && id < DRAG_RGB + 3 -> {
+            val i = id - DRAG_RGB
+            val r = st.rgbRects[i]
+            val v = (((x - r.left) / r.width()) * 255f).toInt().coerceIn(0, 255)
+
+            val cur = wpCurrentColor()
+
+            val nr = if (i == 0) v else Color.red(cur)
+            val ng = if (i == 1) v else Color.green(cur)
+            val nb = if (i == 2) v else Color.blue(cur)
+
+            wpSetColor(Color.rgb(nr, ng, nb))
+        }
+    }
+
+    invalidate()
+}
+
+internal fun HomeView.handleWallpaperEditTouch(e: MotionEvent): Boolean {
+    val st = wallpaperEdit
+
+    when (e.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+            st.pressId = 0
+            st.dragId = 0
+
+            if (st.open) {
+                val id = wpPressAt(e.x, e.y)
+
+                if (id >= DRAG_BASE && id < PRESS_OUTSIDE) {
+                    st.dragId = id
+                    wpApplyDrag(id, e.x, e.y)
+                } else {
+                    st.pressId = id
+                }
+            }
+        }
+
+        MotionEvent.ACTION_MOVE -> {
+            if (st.dragId != 0) {
+                wpApplyDrag(st.dragId, e.x, e.y)
+            } else if (st.pressId != 0 && wpPressAt(e.x, e.y) != st.pressId) {
+                // Si el dedo se sale del botón, ya no cuenta como toque
+                st.pressId = 0
+            }
+        }
+
+        MotionEvent.ACTION_UP -> {
+            val id = st.pressId
+
+            st.pressId = 0
+            st.dragId = 0
+
+            if (st.open && id != 0 && wpPressAt(e.x, e.y) == id) {
+                onWallpaperPress(id, e.x, e.y)
+            }
+        }
+
+        MotionEvent.ACTION_CANCEL -> {
+            st.pressId = 0
+            st.dragId = 0
+        }
+    }
+
+    return true
+}
+
+private fun HomeView.wpSaveColors() {
+    val st = wallpaperEdit
+
+    act.getSharedPreferences(WP_PREFS, Context.MODE_PRIVATE)
+        .edit()
+        .putString("saved", st.saved.joinToString(","))
+        .apply()
+}
+
+private fun HomeView.onWallpaperPress(id: Int, x: Float, y: Float) {
+    val st = wallpaperEdit
+
+    when {
+        id == PRESS_CANCEL -> closeWallpaperEdit()
+
+        id == PRESS_DONE -> {
+            applyWallpaper()
+            closeWallpaperEdit()
+        }
+
+        id == PRESS_MODE + WP_PAIR -> {
+            st.kind = WP_PAIR
+            st.sheet = SHEET_NONE
+
+            if (st.blur) requestWallpaperBlur(false)
+        }
+
+        id == PRESS_MODE + WP_COLOR -> {
+            st.kind = WP_COLOR
+            st.sheet = SHEET_CHOOSE
+        }
+
+        id == PRESS_MODE + WP_GRADIENT -> {
+            st.kind = WP_GRADIENT
+            st.sheet = SHEET_CHOOSE
+        }
+
+        id == PRESS_MODE + WP_PHOTO -> {
+            st.sheet = SHEET_NONE
+            pickWallpaperPhoto()
+        }
+
+        id == PRESS_BLUR -> {
+            st.blur = !st.blur
+
+            if (st.blur) {
+                if (st.kind == WP_PHOTO) {
+                    requestWallpaperBlur(true)
+                } else if (st.kind == WP_PAIR) {
+                    requestWallpaperBlur(false)
+                }
+            }
+        }
+
+        id == PRESS_RING -> st.sheet = SHEET_PICKER
+
+        id == PRESS_CLOSE -> st.sheet = SHEET_CHOOSE
+
+        id == PRESS_EYE -> {
+            // Solo si hay una imagen de la que sacar el color
+            if ((st.photo ?: st.orig) != null) st.eyedrop = true
+        }
+
+        id == PRESS_SAMPLE -> {
+            val col = wpSampleAt(x, y)
+
+            if (col != null) wpSetColor(col)
+
+            st.eyedrop = false
+        }
+
+        id == PRESS_OUTSIDE -> {
+            if (st.eyedrop) st.eyedrop = false else st.sheet = SHEET_NONE
+        }
+
+        id >= PRESS_TAB && id < PRESS_TAB + 3 -> st.tab = id - PRESS_TAB
+
+        id >= PRESS_SAVED && id < PRESS_SAVED + 10 -> {
+            val i = id - PRESS_SAVED
+
+            if (i in st.saved.indices) wpSetColor(st.saved[i])
+        }
+
+        id == PRESS_PLUS -> {
+            val cur = wpCurrentColor() or (0xFF shl 24)
+
+            if (!st.saved.contains(cur) && st.saved.size < 10) {
+                st.saved.add(cur)
+                wpSaveColors()
+            }
+        }
+
+        id >= PRESS_SWATCH && id < PRESS_SWATCH + wpSwatches.size -> {
+            wpSetColor(wpSwatches[id - PRESS_SWATCH])
+        }
+    }
+
+    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+    invalidate()
 }
 
 private fun HomeView.drawWpPill(c: Canvas, rect: RectF, label: String) {
@@ -937,38 +2002,6 @@ private fun HomeView.drawWpLabel(
     c.drawText(text, cx, cy - (fm.ascent + fm.descent) / 2f, wpText)
 }
 
-// Fondo de la tarjeta según lo elegido
-private fun HomeView.drawWpBackground(c: Canvas, dest: RectF) {
-    val st = wallpaperEdit
-
-    when (st.kind) {
-        WP_COLOR -> {
-            wpFill.shader = null
-            wpFill.color = wpColors[st.colorIdx.coerceIn(0, wpColors.size - 1)]
-
-            c.drawRect(dest, wpFill)
-        }
-
-        WP_GRADIENT -> {
-            val g = wpGradients[st.gradIdx.coerceIn(0, wpGradients.size - 1)]
-
-            drawWpGradient(c, dest, g)
-        }
-
-        else -> {
-            val bmp = wpCurrentBitmap()
-
-            if (bmp != null) {
-                drawWpCover(c, bmp, dest)
-            } else {
-                // Sin acceso al fondo del sistema (o todavía cargando)
-                drawWpGradient(c, dest, wpGradients[0])
-            }
-        }
-    }
-}
-
-// Bitmap que se ve ahora (difuminado si Blur está activo y ya está listo)
 private fun HomeView.wpCurrentBitmap(): Bitmap? {
     val st = wallpaperEdit
 
@@ -1002,7 +2035,6 @@ private fun drawWpCover(c: Canvas, bmp: Bitmap, dest: RectF) {
     c.drawBitmap(bmp, wpSrc, dest, wpBmpPaint)
 }
 
-// Bitmap recortado en un círculo (miniaturas de Pair y Photo)
 private fun drawWpCircleBitmap(
     c: Canvas,
     bmp: Bitmap,
@@ -1022,99 +2054,6 @@ private fun drawWpCircleBitmap(
     drawWpCover(c, bmp, wpTmp)
 
     c.restore()
-}
-
-private fun HomeView.drawWpModeCircle(
-    c: Canvas,
-    k: Int,
-    cx: Float,
-    cy: Float,
-    r: Float,
-    selected: Boolean
-) {
-    val st = wallpaperEdit
-
-    val inner = if (selected) r * 0.84f else r
-
-    if (selected) {
-        wpStroke.strokeWidth = width * 0.0055f
-        wpStroke.color = Color.WHITE
-
-        c.drawCircle(cx, cy, r * 0.96f, wpStroke)
-    }
-
-    when (k) {
-        WP_PAIR -> {
-            val bmp = st.orig
-
-            if (bmp != null) {
-                drawWpCircleBitmap(c, bmp, cx, cy, inner)
-            } else {
-                wpFill.color = Color.WHITE
-                wpFill.shader = LinearGradient(
-                    0f,
-                    cy - inner,
-                    0f,
-                    cy + inner,
-                    wpGradients[0][0],
-                    wpGradients[0][1],
-                    Shader.TileMode.CLAMP
-                )
-
-                c.drawCircle(cx, cy, inner, wpFill)
-
-                wpFill.shader = null
-            }
-        }
-
-        WP_COLOR -> {
-            wpFill.shader = null
-            wpFill.color = wpColors[st.colorIdx.coerceIn(0, wpColors.size - 1)]
-
-            c.drawCircle(cx, cy, inner, wpFill)
-        }
-
-        WP_GRADIENT -> {
-            val g = wpGradients[st.gradIdx.coerceIn(0, wpGradients.size - 1)]
-
-            wpFill.color = Color.WHITE
-            wpFill.shader = LinearGradient(
-                0f,
-                cy - inner,
-                0f,
-                cy + inner,
-                g[0],
-                g[1],
-                Shader.TileMode.CLAMP
-            )
-
-            c.drawCircle(cx, cy, inner, wpFill)
-
-            wpFill.shader = null
-        }
-
-        else -> {
-            val bmp = st.photo
-
-            if (bmp != null) {
-                drawWpCircleBitmap(c, bmp, cx, cy, inner)
-            } else {
-                wpFill.shader = null
-                wpFill.color = 0xFF2C2C2E.toInt()
-
-                c.drawCircle(cx, cy, inner, wpFill)
-
-                SfSymbols.drawFit(
-                    c,
-                    "photo.on.rectangle",
-                    cx,
-                    cy,
-                    r * 0.78f,
-                    Color.WHITE
-                )
-            }
-        }
-    }
 }
 
 private fun HomeView.drawWpBlurCircle(
@@ -1170,7 +2109,6 @@ private fun HomeView.drawWpBlurCircle(
     c.drawPath(wpDrop, wpFill)
 }
 
-// Miniatura del inicio dentro de la tarjeta (coordenadas de pantalla)
 private fun HomeView.drawWpMiniHome(c: Canvas) {
     val idx = if (currentPage in 1 until store.pages.size) currentPage else 1
     val cells = store.pages.getOrNull(idx)
@@ -1194,7 +2132,6 @@ private fun HomeView.drawWpMiniHome(c: Canvas) {
     drawWpSearchPill(c)
 }
 
-// Iconos, carpetas y widgets reales de la página (como en "Editar páginas")
 private fun HomeView.drawWpPageContent(c: Canvas, cells: Array<String?>) {
     val padY = (cellH - iconSize - dp(18f)) / 2f
 
@@ -1271,7 +2208,6 @@ private fun HomeView.drawWpPageContent(c: Canvas, cells: Array<String?>) {
     }
 }
 
-// Pill "Search" encima del Dock (mismas medidas que la real)
 private fun HomeView.drawWpSearchPill(c: Canvas) {
     val label = "Search"
 
@@ -1325,115 +2261,4 @@ private fun HomeView.drawWpSearchPill(c: Canvas) {
     )
 
     wpText.textAlign = Paint.Align.CENTER
-}
-
-// ───────────── Toques ─────────────
-
-private fun HomeView.wpHit(x: Float, y: Float): Int {
-    val st = wallpaperEdit
-
-    wpTmp.set(st.cancelRect)
-    wpTmp.inset(-dp(8f), -dp(8f))
-
-    if (wpTmp.contains(x, y)) return PRESS_CANCEL
-
-    wpTmp.set(st.doneRect)
-    wpTmp.inset(-dp(8f), -dp(8f))
-
-    if (wpTmp.contains(x, y)) return PRESS_DONE
-
-    if (st.blurRect.contains(x, y)) return PRESS_BLUR
-
-    for (k in 0 until 4) {
-        if (st.modeRects[k].contains(x, y)) return PRESS_MODE + k
-    }
-
-    if (st.rowT > 0.5f) {
-        for (i in st.swatchRects.indices) {
-            if (st.swatchRects[i].contains(x, y)) return PRESS_SWATCH + i
-        }
-    }
-
-    return 0
-}
-
-internal fun HomeView.handleWallpaperEditTouch(e: MotionEvent): Boolean {
-    val st = wallpaperEdit
-
-    when (e.actionMasked) {
-        MotionEvent.ACTION_DOWN -> {
-            st.pressId = if (st.open) wpHit(e.x, e.y) else 0
-        }
-
-        MotionEvent.ACTION_MOVE -> {
-            // Si el dedo se sale del botón, ya no cuenta como toque
-            if (st.pressId != 0 && wpHit(e.x, e.y) != st.pressId) {
-                st.pressId = 0
-            }
-        }
-
-        MotionEvent.ACTION_UP -> {
-            val id = st.pressId
-
-            st.pressId = 0
-
-            if (st.open && id != 0 && wpHit(e.x, e.y) == id) {
-                onWallpaperPress(id)
-            }
-        }
-
-        MotionEvent.ACTION_CANCEL -> st.pressId = 0
-    }
-
-    return true
-}
-
-private fun HomeView.onWallpaperPress(id: Int) {
-    val st = wallpaperEdit
-
-    when {
-        id == PRESS_CANCEL -> closeWallpaperEdit()
-
-        id == PRESS_DONE -> {
-            applyWallpaper()
-            closeWallpaperEdit()
-        }
-
-        id == PRESS_MODE + WP_PAIR -> {
-            st.kind = WP_PAIR
-
-            if (st.blur) requestWallpaperBlur(false)
-        }
-
-        id == PRESS_MODE + WP_COLOR -> st.kind = WP_COLOR
-
-        id == PRESS_MODE + WP_GRADIENT -> st.kind = WP_GRADIENT
-
-        id == PRESS_MODE + WP_PHOTO -> pickWallpaperPhoto()
-
-        id == PRESS_BLUR -> {
-            st.blur = !st.blur
-
-            if (st.blur) {
-                if (st.kind == WP_PHOTO) {
-                    requestWallpaperBlur(true)
-                } else if (st.kind == WP_PAIR) {
-                    requestWallpaperBlur(false)
-                }
-            }
-        }
-
-        id >= PRESS_SWATCH -> {
-            val i = id - PRESS_SWATCH
-
-            if (st.kind == WP_COLOR && i in wpColors.indices) {
-                st.colorIdx = i
-            } else if (st.kind == WP_GRADIENT && i in wpGradients.indices) {
-                st.gradIdx = i
-            }
-        }
-    }
-
-    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-    invalidate()
 }
