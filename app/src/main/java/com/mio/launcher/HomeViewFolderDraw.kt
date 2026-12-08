@@ -251,6 +251,21 @@ private fun HomeView.drawFolderFrost(c: Canvas, p: Float, m: Matrix?) {
     c.restoreToCount(layer)
 }
 
+// Como en iOS: cuanto más largo es el nombre, más se reduce el título para
+// que quepa (hasta un 55 %); solo si aun así no cabe se acorta con "…"
+internal fun HomeView.folderTitleTextSize(name: String): Float {
+    val base = width * FOLDER_TITLE_SIZE
+    val maxW = folderPanel.width() * (1f - FOLDER_INSET * 2f)
+
+    folderTitlePaint.textSize = base
+
+    val w = folderTitlePaint.measureText(name)
+
+    if (w <= maxW || w <= 0f) return base
+
+    return max(base * 0.55f, base * maxW / w)
+}
+
 // Título a la izquierda; se acorta con "…" si no cabe sobre el panel
 private fun HomeView.fitFolderTitle(name: String, maxWidth: Float): String {
     if (folderTitlePaint.measureText(name) <= maxWidth) return name
@@ -273,7 +288,7 @@ private fun HomeView.drawOpenFolderBody(c: Canvas) {
 
     folderPanelGeometry()
 
-    folderTitlePaint.textSize = width * FOLDER_TITLE_SIZE
+    folderTitlePaint.textSize = folderTitleTextSize(folder.name)
     folderLabelPaint.textSize = folderPanel.width() * 0.037f
 
     folderPanelPaint.shader = LinearGradient(

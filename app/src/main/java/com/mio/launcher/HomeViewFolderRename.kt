@@ -46,7 +46,11 @@ internal fun HomeView.startRename(folderId: String) {
     val edit = EditText(act).apply {
         setText(folder.name)
         setSelection(text.length)
-        setTextSize(TypedValue.COMPLEX_UNIT_PX, textPx)
+        // Mismo tamaño que el título, que se reduce con nombres largos
+        setTextSize(
+            TypedValue.COMPLEX_UNIT_PX,
+            folderTitleTextSize(folder.name)
+        )
         setTextColor(Color.WHITE)
         // El texto arranca en el mismo punto que el título de la carpeta
         gravity = Gravity.START or Gravity.CENTER_VERTICAL
