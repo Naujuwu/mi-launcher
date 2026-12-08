@@ -20,8 +20,14 @@ android {
         applicationId = "com.mio.launcher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1"
+        // Cada compilación de GitHub Actions sube el número de versión: Android
+        // la trata como una actualización normal y conserva Mi Launcher como
+        // launcher predeterminado (con el mismo número algunos instaladores
+        // desinstalan y vuelven a instalar, y se pierde esa selección)
+        val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+
+        versionCode = build
+        versionName = "0.1.$build"
     }
 
     compileOptions {
