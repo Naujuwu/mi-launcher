@@ -85,6 +85,11 @@ private const val WM_CONFIG = 1
 private const val WM_STACK = 2
 private const val WM_EDIT_HOME = 3
 private const val WM_REMOVE = 4
+private const val WM_UNSTACK = 5
+
+// Mantener un widget encima de otro este tiempo crea la pila (si no, se
+// intercambian de lugar al soltar)
+private const val STACK_ARM_MS = 500L
 
 // Tamaño de las esquinas de un widget: proporcional al icono, como en iOS
 internal const val WIDGET_RADIUS = 0.515f
@@ -633,6 +638,8 @@ internal class WidgetLayer(
 
             drawStackPlate(c, item)
         }
+
+        drawStackArm(c)
     }
 
     // La placa del widget sujeto se dibuja en la capa superior, justo
@@ -734,6 +741,74 @@ internal class WidgetLayer(
     internal var dragging = false
     internal var dragDx = 0f
     internal var dragDy = 0f
+
+    // Widget sobre el que está el arrastrado y si ya se mantuvo lo bastante
+    // para formar pila (con resalte)
+    internal var stackTarget: WidgetItem? = null
+    internal var stackArmed = false
+
+    private val stackArmRun = Runnable {
+        if (dragging && stackTarget != null) {
+            stackArmed = true
+            w.home.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            invalidate()
+            w.root.dragOverlay.invalidate()
+        }
+    }
+
+    // Actualiza el widget de debajo; al cambiar, el tiempo vuelve a empezar
+    private fun updateStackHover(item: WidgetItem) {
+        val t = w.hoverTarget(item, dragDx, dragDy)
+
+        if (t === stackTarget) return
+
+        removeCallbacks(stackArmRun)
+        stackTarget = t
+        stackArmed = false
+
+        if (t != null && w.canStack(item, t)) {
+            postDelayed(stackArmRun, STACK_ARM_MS)
+        }
+
+        invalidate()
+    }
+
+    private fun clearStackHover() {
+        removeCallbacks(stackArmRun)
+        stackTarget = null
+        stackArmed = false
+    }
+
+    private val armPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.argb(200, 255, 255, 255)
+    }
+
+    private val armFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(46, 255, 255, 255)
+    }
+
+    private val armRect = RectF()
+
+    // Resalte del widget que recibirá la pila (detrás de su vista)
+    private fun drawStackArm(c: Canvas) {
+        val t = stackTarget ?: return
+
+        if (!stackArmed || !dragging) return
+        if (!w.baseRect(t, armRect)) return
+
+        armRect.offset(w.pageShift(t), 0f)
+
+        val pad = w.home.dp(6f)
+        armRect.inset(-pad, -pad)
+
+        val r = w.home.iconSize * WIDGET_RADIUS + pad
+
+        armPaint.strokeWidth = w.home.dp(2.5f)
+
+        c.drawRoundRect(armRect, r, r, armFill)
+        c.drawRoundRect(armRect, r, r, armPaint)
+    }
 
     private val longPress = Runnable { onLongPress() }
 
@@ -980,6 +1055,7 @@ internal class WidgetLayer(
         resizing = false
 
         dragItem?.let { w.root.restoreDraggedView(w.activeOf(it)) }
+        clearStackHover()
         stackDrag = false
         menuGesture = false
         dragging = false
@@ -1158,6 +1234,7 @@ internal class WidgetLayer(
             dragDy = dy
 
             checkEdge(ev.x)
+            updateStackHover(item)
 
             // Página de Widgets: cerca del borde de arriba o de abajo se
             // desplaza sola para poder soltar el widget más lejos
@@ -1622,6 +1699,7 @@ internal class WidgetLayer(
             when (kind) {
                 WM_CONFIG -> SfSymbols.draw(c, "info.circle", ix, cy, home.dp(21f), color)
                 WM_STACK -> SfSymbols.draw(c, "square.stack", ix, cy, home.dp(21f), color)
+                WM_UNSTACK -> SfSymbols.draw(c, "rectangle.stack.badge.minus", ix, cy, home.dp(21f), color)
                 WM_EDIT_HOME -> SfSymbols.draw(c, "square.grid.2x2.fill", ix, cy, home.dp(20f), color)
                 WM_REMOVE -> SfSymbols.draw(c, "minus.circle", ix, cy, home.dp(22f), color)
             }
@@ -2658,7 +2736,21 @@ internal class HomeWidgets(
     // Suelta un widget arrastrado: se coloca en la casilla más cercana
     // de su misma página si está libre; si no, vuelve a su sitio
     fun dropWidget(item: WidgetItem, dx: Float, dy: Float): Boolean {
-        if (tryStack(item, dx, dy)) return true
+        val target = hoverTarget(item, dx, dy)
+
+        if (target != null) {
+            // Se mantuvo encima: pila. Soltado rápido: intercambio de lugar
+            if (
+                layer.stackArmed &&
+                layer.stackTarget === target &&
+                canStack(item, target)
+            ) {
+                stackOnto(item, target)
+                return true
+            }
+
+            return swapWidgets(item, target)
+        }
 
         if (!baseRect(item, tmp)) return false
 
@@ -2824,6 +2916,10 @@ internal class HomeWidgets(
         if (stack) {
             mKinds.add(WM_STACK)
             mLabels.add("Edit Stack")
+
+            // Saca de la pila el widget que se está viendo, sin eliminarlo
+            mKinds.add(WM_UNSTACK)
+            mLabels.add("Remove from Stack")
         }
 
         mKinds.add(WM_EDIT_HOME)
@@ -2962,6 +3058,8 @@ internal class HomeWidgets(
                 WM_CONFIG -> editWidgetConfig(leader)
 
                 WM_STACK -> editStack(leader)
+
+                WM_UNSTACK -> removeFromStack(leader)
 
                 WM_EDIT_HOME -> {
                     home.editMode = true
@@ -3381,32 +3479,38 @@ internal class HomeWidgets(
     }
 
     // Soltar un widget sobre otro del mismo tamaño los junta en una pila
-    private fun tryStack(item: WidgetItem, dx: Float, dy: Float): Boolean {
-        if (item.stack.size > 1 || item.stackLeader >= 0) return false
-        if (!baseRect(item, tmp)) return false
+    // Widget (o pila) de la página actual bajo el centro del arrastrado
+    internal fun hoverTarget(item: WidgetItem, dx: Float, dy: Float): WidgetItem? {
+        if (!baseRect(item, tmp)) return null
 
         val cx = (tmp.left + tmp.right) / 2f + dx
         val cy = (tmp.top + tmp.bottom) / 2f + dy
 
-        var target: WidgetItem? = null
-
         for (o in items.values) {
             if (o === item || o.stackLeader >= 0) continue
             if (o.page != home.currentPage) continue
-            if (o.cw != item.cw || o.ch != item.ch) continue
             if (!baseRect(o, tmp2)) continue
 
             if (
                 cx >= tmp2.left && cx <= tmp2.right &&
                 cy >= tmp2.top && cy <= tmp2.bottom
             ) {
-                target = o
-                break
+                return o
             }
         }
 
-        val t = target ?: return false
+        return null
+    }
 
+    // Solo un widget suelto del mismo tamaño puede unirse a otro o a su pila
+    internal fun canStack(item: WidgetItem, target: WidgetItem): Boolean =
+        item.stack.size <= 1 &&
+            item.stackLeader < 0 &&
+            target.stackLeader < 0 &&
+            item.cw == target.cw &&
+            item.ch == target.ch
+
+    private fun stackOnto(item: WidgetItem, t: WidgetItem) {
         val store = home.store
         val slot = store.widgetSlot(item.id)
 
@@ -3436,8 +3540,176 @@ internal class HomeWidgets(
 
         layer.invalidate()
         home.invalidate()
+    }
+
+    // ¿Cabe [item] en (col, fila) de la página sin pisar otro widget?
+    // Los iconos que haya debajo se apuntan en [displaced]
+    private fun fitsAt(
+        item: WidgetItem,
+        page: Int,
+        col: Int,
+        row: Int,
+        displaced: ArrayList<String>
+    ): Boolean {
+        val cells = home.store.pages.getOrNull(page) ?: return false
+        val cols = home.cols
+
+        if (col < 0 || row < 0) return false
+        if (col + item.cw > cols || row + item.ch > home.rowsOf(page)) return false
+        if (col != snapCol(item.cw, col)) return false
+
+        for (r in 0 until item.ch) {
+            for (c in 0 until item.cw) {
+                val s = cells[(row + r) * cols + col + c] ?: continue
+
+                if (home.store.isWidgetSlot(s)) return false
+
+                displaced.add(s)
+            }
+        }
 
         return true
+    }
+
+    private fun placeAt(item: WidgetItem, page: Int, col: Int, row: Int) {
+        val cells = home.store.pages[page]
+        val slot = home.store.widgetSlot(item.id)
+        val cols = home.cols
+
+        for (r in 0 until item.ch) {
+            for (c in 0 until item.cw) {
+                cells[(row + r) * cols + col + c] = slot
+            }
+        }
+    }
+
+    // Intercambia dos widgets (o pilas). Con tamaños distintos solo se hace
+    // si cada uno cabe en el hueco del otro; si no, todo queda como estaba
+    private fun swapWidgets(item: WidgetItem, t: WidgetItem): Boolean {
+        val store = home.store
+        val pages = store.pages
+
+        val ip = item.page
+        val ic = item.col
+        val ir = item.row
+        val tp = t.page
+        val tc = t.col
+        val tr = t.row
+
+        if (ip < 0 || tp < 0) return false
+
+        // Copia para poder deshacer si algo no cabe
+        val snap = pages.map { it.copyOf() }
+
+        val iSlot = store.widgetSlot(item.id)
+        val tSlot = store.widgetSlot(t.id)
+
+        for (cells in pages) {
+            for (i in cells.indices) {
+                if (cells[i] == iSlot || cells[i] == tSlot) cells[i] = null
+            }
+        }
+
+        val displaced = ArrayList<String>()
+
+        // El arrastrado va donde estaba el otro (alineado a su esquina)
+        val ok1 = fitsAt(item, tp, snapCol(item.cw, tc), tr, displaced)
+        if (ok1) placeAt(item, tp, snapCol(item.cw, tc), tr)
+
+        val ok2 = ok1 && fitsAt(t, ip, snapCol(t.cw, ic), ir, displaced)
+        if (ok2) placeAt(t, ip, snapCol(t.cw, ic), ir)
+
+        if (!ok2) {
+            for (i in snap.indices) {
+                System.arraycopy(snap[i], 0, pages[i], 0, snap[i].size)
+            }
+
+            refreshPlacements()
+            layer.invalidate()
+            home.invalidate()
+
+            return false
+        }
+
+        // Los iconos que quedaban debajo buscan otro hueco
+        for (icon in displaced.distinct()) {
+            if (pages.none { cells -> cells.contains(icon) }) {
+                relocateIcon(icon, tp)
+            }
+        }
+
+        home.currentPage = store.trimEmptyPages(home.currentPage)
+
+        store.save()
+        refreshPlacements()
+
+        layer.invalidate()
+        home.invalidate()
+
+        return true
+    }
+
+    // Saca de la pila el widget que se está viendo y lo coloca en el primer
+    // hueco libre (sin eliminarlo). Si era el líder, otro toma su lugar
+    private fun removeFromStack(leader: WidgetItem) {
+        if (leader.stack.size < 2) return
+
+        val outId = leader.stack.getOrNull(leader.active) ?: return
+        val out = items[outId] ?: return
+        val store = home.store
+
+        var lead = leader
+
+        if (outId == leader.id) {
+            val nlId = leader.stack.firstOrNull { it != leader.id } ?: return
+            val nl = items[nlId] ?: return
+
+            val oldSlot = store.widgetSlot(leader.id)
+            val newSlot = store.widgetSlot(nl.id)
+
+            for (cells in store.pages) {
+                for (i in cells.indices) {
+                    if (cells[i] == oldSlot) cells[i] = newSlot
+                }
+            }
+
+            nl.stack.clear()
+            nl.stack.addAll(leader.stack)
+            nl.stackLeader = -1
+
+            for (id in nl.stack) {
+                if (id != nl.id) items[id]?.stackLeader = nl.id
+            }
+
+            leader.stack.clear()
+            lead = nl
+        }
+
+        lead.stack.remove(outId)
+
+        if (lead.stack.size < 2) lead.stack.clear()
+
+        lead.active = 0
+        lead.scroll = 0f
+
+        out.stackLeader = -1
+        out.stack.clear()
+        out.active = 0
+        out.scroll = 0f
+
+        val spot = findSpot(out.cw, out.ch)
+        placeAt(out, spot[0], spot[1], spot[2])
+
+        store.save()
+        saveMeta()
+
+        refreshPlacements()
+
+        // Si no cupo en esta página, se va a donde quedó
+        if (spot[0] != home.currentPage) home.animateToPage(spot[0])
+
+        layer.invalidate()
+        home.invalidate()
     }
 
     // Deshace la pila: cada widget vuelve a ocupar un hueco libre
