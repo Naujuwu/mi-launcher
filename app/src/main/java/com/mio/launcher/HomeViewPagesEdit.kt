@@ -671,13 +671,21 @@ internal fun HomeView.handlePagesEditTouch(e: MotionEvent): Boolean {
                 return true
             }
 
-            if (!pe.dragged && abs(e.y - pe.downY) > touchSlop) {
+            // Tolerancia mayor que el slop normal: con un dedo ancho un toque
+            // casi nunca es perfectamente quieto y se perdía el clic
+            val tapSlop = touchSlop * 2f
+
+            if (
+                !pe.dragged &&
+                (abs(e.y - pe.downY) > tapSlop ||
+                    abs(e.x - pe.downX) > tapSlop)
+            ) {
                 pe.dragged = true
                 pe.pressKind = 0
                 pe.hold?.let { ui.removeCallbacks(it) }
             }
 
-            if (pe.dragged) {
+            if (pe.dragged && abs(e.y - pe.downY) > touchSlop) {
                 pe.scroll = (pe.scroll + (e.y - pe.lastY))
                     .coerceIn(pe.minScroll, 0f)
 
@@ -852,8 +860,8 @@ internal fun HomeView.handlePillTouch(e: MotionEvent): Boolean {
 
             if (
                 pe.pillPress &&
-                (abs(e.x - pe.pillDownX) > touchSlop ||
-                    abs(e.y - pe.pillDownY) > touchSlop)
+                (abs(e.x - pe.pillDownX) > touchSlop * 2f ||
+                    abs(e.y - pe.pillDownY) > touchSlop * 2f)
             ) {
                 pe.pillPress = false
                 pe.pillLongPress?.let { ui.removeCallbacks(it) }

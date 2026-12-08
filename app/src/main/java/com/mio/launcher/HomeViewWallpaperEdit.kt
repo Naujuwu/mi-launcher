@@ -242,6 +242,10 @@ internal class WallpaperEditState {
     var pressId = 0
     var dragId = 0
 
+    // Dónde empezó el toque (tolerancia de movimiento del dedo)
+    var downX = 0f
+    var downY = 0f
+
     // Zonas tocables de este fotograma (la última dibujada gana)
     val hitRects = ArrayList<RectF>()
     val hitIds = ArrayList<Int>()
@@ -1736,6 +1740,21 @@ private fun HomeView.wpPressAt(x: Float, y: Float): Int {
         if (st.hitRects[i].contains(x, y)) return st.hitIds[i]
     }
 
+    // Sin acierto exacto: se acepta un toque que cayó muy cerca del borde de
+    // un botón (el dedo es más grande que el botón dibujado)
+    val m = dp(6f)
+
+    for (i in st.hitRects.indices.reversed()) {
+        val r = st.hitRects[i]
+
+        if (
+            x >= r.left - m && x <= r.right + m &&
+            y >= r.top - m && y <= r.bottom + m
+        ) {
+            return st.hitIds[i]
+        }
+    }
+
     if (st.eyedrop) {
         return if (wpCard.contains(x, y)) PRESS_SAMPLE else PRESS_OUTSIDE
     }
@@ -1810,10 +1829,16 @@ private fun HomeView.wpApplyDrag(id: Int, x: Float, y: Float) {
 internal fun HomeView.handleWallpaperEditTouch(e: MotionEvent): Boolean {
     val st = wallpaperEdit
 
+    // Un toque se mantiene aunque el dedo se mueva un poco: antes bastaba un
+    // píxel fuera del botón para que el toque se perdiera
+    val tapSlop = touchSlop * 2.5f
+
     when (e.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
             st.pressId = 0
             st.dragId = 0
+            st.downX = e.x
+            st.downY = e.y
 
             if (st.open) {
                 val id = wpPressAt(e.x, e.y)
@@ -1830,8 +1855,12 @@ internal fun HomeView.handleWallpaperEditTouch(e: MotionEvent): Boolean {
         MotionEvent.ACTION_MOVE -> {
             if (st.dragId != 0) {
                 wpApplyDrag(st.dragId, e.x, e.y)
-            } else if (st.pressId != 0 && wpPressAt(e.x, e.y) != st.pressId) {
-                // Si el dedo se sale del botón, ya no cuenta como toque
+            } else if (
+                st.pressId != 0 &&
+                (abs(e.x - st.downX) > tapSlop ||
+                    abs(e.y - st.downY) > tapSlop)
+            ) {
+                // Solo si el dedo se aleja de verdad deja de ser un toque
                 st.pressId = 0
             }
         }
@@ -1842,8 +1871,13 @@ internal fun HomeView.handleWallpaperEditTouch(e: MotionEvent): Boolean {
             st.pressId = 0
             st.dragId = 0
 
-            if (st.open && id != 0 && wpPressAt(e.x, e.y) == id) {
-                onWallpaperPress(id, e.x, e.y)
+            if (
+                st.open &&
+                id != 0 &&
+                abs(e.x - st.downX) <= tapSlop &&
+                abs(e.y - st.downY) <= tapSlop
+            ) {
+                onWallpaperPress(id, st.downX, st.downY)
             }
         }
 
