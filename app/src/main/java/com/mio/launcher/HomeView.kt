@@ -1053,6 +1053,16 @@ class HomeView(internal val act: Activity) : View(act) {
     internal var frostNode: RenderNode? = null
     internal var frostReady = false
 
+    // Durante la animación de la carpeta el inicio no cambia: se graba una
+    // sola vez y solo se actualiza el radio del desenfoque en cada fotograma
+    private var bgRecValid = false
+    private var bgRecW = -1
+    private var bgRecH = -1
+    private var frostRecW = -1
+    private var frostRecH = -1
+    private var bgBlurApplied = -1f
+    private var frostBlurApplied = -1f
+
     // Desenfoque de la ventana (compositor): es lo único que puede desenfocar
     // el fondo de pantalla, que no se dibuja desde esta vista
     private var winBlurApplied = -1
@@ -1192,17 +1202,38 @@ class HomeView(internal val act: Activity) : View(act) {
                 Math.max(0.1f, dp(26f) * stackBlur)
             }
 
-            node.setRenderEffect(
-                RenderEffect.createBlurEffect(
-                    blurR,
-                    blurR,
-                    Shader.TileMode.CLAMP
-                )
-            )
+            // Un RenderEffect nuevo en cada fotograma es caro: solo se rehace
+            // si el radio cambió de verdad
+            if (abs(blurR - bgBlurApplied) >= 0.35f) {
+                bgBlurApplied = blurR
 
-            val rc = node.beginRecording()
-            drawHome(rc)
-            node.endRecording()
+                node.setRenderEffect(
+                    RenderEffect.createBlurEffect(
+                        blurR,
+                        blurR,
+                        Shader.TileMode.CLAMP
+                    )
+                )
+            }
+
+            // Mientras la carpeta anima (0 < progreso < 1) se reutiliza la
+            // grabación anterior: antes se volvía a dibujar todo el inicio
+            // (iconos, etiquetas, dock) en cada fotograma
+            val reuse = folderOpen &&
+                bgRecValid &&
+                folderP < 0.999f &&
+                bgRecW == width &&
+                bgRecH == height
+
+            if (!reuse) {
+                val rc = node.beginRecording()
+                drawHome(rc)
+                node.endRecording()
+
+                bgRecValid = folderOpen
+                bgRecW = width
+                bgRecH = height
+            }
 
             canvas.drawRenderNode(node)
 
@@ -1216,23 +1247,37 @@ class HomeView(internal val act: Activity) : View(act) {
                 val frostR = Math.max(0.1f, dp(FOLDER_FROST_DP) * folderP)
 
                 fnode.setPosition(0, 0, width, height)
-                fnode.setRenderEffect(
-                    RenderEffect.createBlurEffect(
-                        frostR,
-                        frostR,
-                        Shader.TileMode.CLAMP
-                    )
-                )
 
-                val fc = fnode.beginRecording()
-                fc.drawRenderNode(node)
-                fnode.endRecording()
+                if (abs(frostR - frostBlurApplied) >= 0.35f) {
+                    frostBlurApplied = frostR
+
+                    fnode.setRenderEffect(
+                        RenderEffect.createBlurEffect(
+                            frostR,
+                            frostR,
+                            Shader.TileMode.CLAMP
+                        )
+                    )
+                }
+
+                // Solo contiene "dibujar el nodo del inicio": se graba una vez
+                if (frostRecW != width || frostRecH != height) {
+                    frostRecW = width
+                    frostRecH = height
+
+                    val fc = fnode.beginRecording()
+                    fc.drawRenderNode(node)
+                    fnode.endRecording()
+                }
 
                 frostReady = true
             }
         } else {
+            bgRecValid = false
             drawHome(canvas)
         }
+
+        if (!folderOpen) bgRecValid = false
 
         if (folderOpen) {
             drawOpenFolder(canvas)
