@@ -24,7 +24,6 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
-import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
 import java.io.File
 import java.io.FileOutputStream
@@ -350,8 +349,8 @@ private fun HomeView.animateWallpaperEdit(target: Float) {
 
     val a = ValueAnimator.ofFloat(st.t, target)
 
-    a.duration = 300
-    a.interpolator = DecelerateInterpolator(1.6f)
+    // Entrar: 280 ms; salir: 220 ms, con la curva común
+    Motion.standard(a, entering = target > 0f)
 
     a.addUpdateListener {
         st.t = it.animatedValue as Float

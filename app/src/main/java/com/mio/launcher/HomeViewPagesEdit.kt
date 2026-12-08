@@ -10,7 +10,6 @@ import android.graphics.RectF
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ViewConfiguration
-import android.view.animation.DecelerateInterpolator
 import java.util.IdentityHashMap
 import kotlin.math.abs
 
@@ -179,8 +178,8 @@ private fun HomeView.animatePagesEdit(target: Float) {
 
     val a = ValueAnimator.ofFloat(pe.t, target)
 
-    a.duration = 300
-    a.interpolator = DecelerateInterpolator(1.6f)
+    // Entrar: 280 ms; salir: 220 ms, con la curva común
+    Motion.standard(a, entering = target > 0f)
 
     a.addUpdateListener {
         pe.t = it.animatedValue as Float
