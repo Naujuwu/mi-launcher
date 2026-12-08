@@ -1041,7 +1041,7 @@ class HomeView(internal val act: Activity) : View(act) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
 
         val px = if (openFolderId != null) {
-            (dp(34f) * p).toInt()
+            (dp(FOLDER_BLUR_DP) * p).toInt()
         } else {
             0
         }
@@ -1159,7 +1159,7 @@ class HomeView(internal val act: Activity) : View(act) {
             val folderP = folderProgress.coerceIn(0f, 1f)
 
             val blurR = if (folderOpen) {
-                Math.max(0.1f, dp(34f) * folderP)
+                Math.max(0.1f, dp(FOLDER_BLUR_DP) * folderP)
             } else {
                 Math.max(0.1f, dp(26f) * stackBlur)
             }
@@ -1185,7 +1185,7 @@ class HomeView(internal val act: Activity) : View(act) {
                     frostNode = it
                 }
 
-                val frostR = Math.max(0.1f, dp(30f) * folderP)
+                val frostR = Math.max(0.1f, dp(FOLDER_FROST_DP) * folderP)
 
                 fnode.setPosition(0, 0, width, height)
                 fnode.setRenderEffect(
