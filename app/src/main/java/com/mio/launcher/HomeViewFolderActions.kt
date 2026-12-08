@@ -6,7 +6,6 @@ import android.animation.ValueAnimator
 import android.os.Build
 import android.view.WindowManager
 import android.graphics.RectF
-import android.view.animation.DecelerateInterpolator
 import kotlin.math.max
 
 internal fun HomeView.openFolder(slot: String) {
@@ -112,8 +111,7 @@ internal fun HomeView.animateFolderToPage(target: Int) {
     }
 
     val animator = ValueAnimator.ofFloat(from, to).apply {
-        duration = 260L
-        interpolator = DecelerateInterpolator(1.5f)
+        Motion.standard(this, entering = true)
 
         addUpdateListener {
             folderPageOffset = it.animatedValue as Float
@@ -158,8 +156,8 @@ private fun HomeView.animateFolder(to: Float, onEnd: (() -> Unit)?) {
 
     val a = ValueAnimator.ofFloat(folderProgress, to)
 
-    a.duration = if (to > 0f) 320L else 250L
-    a.interpolator = DecelerateInterpolator(1.7f)
+    // Expansión con escala y opacidad: 280 ms al abrir, 220 ms al cerrar
+    Motion.standard(a, entering = to > 0f)
 
     a.addUpdateListener {
         folderProgress = it.animatedValue as Float

@@ -23,7 +23,6 @@ import android.os.CancellationSignal
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.VelocityTracker
-import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
@@ -308,8 +307,7 @@ private fun HomeView.libAnimateGroup(to: Float, onEnd: (() -> Unit)?) {
 
     val a = ValueAnimator.ofFloat(lib.groupProgress, to)
 
-    a.duration = if (to > 0f) 320L else 250L
-    a.interpolator = android.view.animation.DecelerateInterpolator(1.7f)
+    Motion.standard(a, entering = to > 0f)
 
     a.addUpdateListener {
         lib.groupProgress = it.animatedValue as Float
@@ -754,9 +752,9 @@ internal fun HomeView.libEndScroll() {
     val target = (start - vy * 0.35f).coerceIn(0f, lib.maxScroll)
     if (target == start) return
 
+    // Desplazamiento limpio: sigue la velocidad del dedo y se posa sin rebote
     val a = ValueAnimator.ofFloat(start, target)
-    a.duration = 450
-    a.interpolator = DecelerateInterpolator()
+    Motion.spring(a, start, target, -vy, Motion.FLING_RESPONSE)
 
     a.addUpdateListener {
         lib.scroll = it.animatedValue as Float
