@@ -915,6 +915,13 @@ internal fun HomeView.drawLibrary(c: Canvas, offX: Float) {
 
     lib.hits.clear()
 
+    // Cuánto de la biblioteca está a la vista mientras entra (0 → 1)
+    libEnter = if (Motion.enabled()) {
+        (1f - abs(offX) / w).coerceIn(0f, 1f)
+    } else {
+        1f
+    }
+
     val areaTop = libAreaTop()
     var bottom = areaTop
 
@@ -1181,6 +1188,14 @@ private fun HomeView.drawLibraryIndex(c: Canvas, w: Float) {
     }
 }
 
+// Motion Engine: aparición progresiva de la App Library. Va ligada al
+// deslizamiento (no a un reloj): las filas se posan una tras otra mientras
+// la página entra, y si el dedo se detiene, ellas también.
+private var libEnter = 1f
+
+private const val LIB_ROW_DELAY = 0.07f
+private const val LIB_MAX_DELAY = 0.35f
+
 private fun HomeView.drawLibraryOverview(
     c: Canvas,
     areaTop: Float
@@ -1203,6 +1218,22 @@ private fun HomeView.drawLibraryOverview(
         val top = y + (i / 2) * rowH
         val card = RectF(left, top, left + cardW, top + cardW)
 
+        // Fila según su posición en pantalla: la de arriba llega primero
+        val row = ((top - lib.scroll - areaTop) / rowH).coerceAtLeast(0f)
+        val delay = (row * LIB_ROW_DELAY).coerceAtMost(LIB_MAX_DELAY)
+        val p = ((libEnter - delay) / (1f - delay)).coerceIn(0f, 1f)
+        val e = Motion.curve.getInterpolation(p)
+
+        // Escala discreta 0.94 → 1 y un leve ascenso; sin capas ni fundidos
+        val moving = e < 0.999f
+
+        if (moving) {
+            val sc = Motion.landingScale(e)
+            c.save()
+            c.translate(0f, dp(12f) * (1f - e))
+            c.scale(sc, sc, card.centerX(), card.centerY())
+        }
+
         c.drawRoundRect(card, dp(24f), dp(24f), lib.cardTint)
         c.drawRoundRect(card, dp(24f), dp(24f), lib.card)
         c.drawRoundRect(card, dp(24f), dp(24f), lib.cardBorder)
@@ -1219,6 +1250,7 @@ private fun HomeView.drawLibraryOverview(
                 card.bottom + dp(22f),
                 lib.label
             )
+            if (moving) c.restore()
             continue
         }
 
@@ -1258,6 +1290,8 @@ private fun HomeView.drawLibraryOverview(
             card.bottom + dp(22f),
             lib.label
         )
+
+        if (moving) c.restore()
     }
 
     val rows = (groups.size + 1) / 2

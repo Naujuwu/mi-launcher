@@ -4154,6 +4154,25 @@ internal class HomeWidgets(
                 v.scaleY = scale
                 overlayChanged = true
             }
+
+            // Motion Engine: oscilación de edición, igual que los iconos.
+            // Toda la pila oscila junta; el que se arrastra se queda quieto.
+            // El ángulo se reduce con el tamaño para que el borde se mueva
+            // lo mismo que el de un icono.
+            val wiggle = if (
+                home.editMode &&
+                !(lead === layer.dragItem && layer.dragging)
+            ) {
+                val big = maxOf(wPx, hPx).toFloat().coerceAtLeast(1f)
+                val k = (home.iconSize / big).coerceIn(0.2f, 1f)
+
+                Motion.wiggle("widget:" + lead.id, SystemClock.uptimeMillis()) * k
+            } else {
+                0f
+            }
+
+            // Solo cambia una propiedad de la vista: no rehace su contenido
+            if (v.rotation != wiggle) v.rotation = wiggle
         }
 
         // Redibujar la capa superior solo cuando cambie la geometría. Durante
