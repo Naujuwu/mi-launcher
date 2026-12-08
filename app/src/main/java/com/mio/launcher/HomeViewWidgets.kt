@@ -24,6 +24,7 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -1800,6 +1801,9 @@ internal class HomeWidgets(
     private var deferred: (() -> Unit)? = null
 
     private var shownAlpha = 1f
+
+    // Radio de desenfoque aplicado a los widgets por una carpeta abierta
+    private var folderBlurApplied = 0f
     private var lastOverlayBlocked = false
 
     private val tmp = RectF()
@@ -3918,10 +3922,9 @@ internal class HomeWidgets(
             root.dragOverlay.invalidate()
         }
 
-        // Con una carpeta abierta el fondo se desenfoca y los widgets,
-        // que están detrás, se desvanecen
+        // Con Editar páginas / Edit Wallpaper los widgets se desvanecen; con una
+        // carpeta abierta no: se desenfocan como el resto del inicio (abajo)
         val target = if (
-            home.openFolderId != null ||
             home.pagesEdit.open ||
             home.pagesEdit.t > 0.001f ||
             home.wallpaperEdit.open ||
@@ -3938,6 +3941,33 @@ internal class HomeWidgets(
 
         if (layer.alpha != shownAlpha) layer.alpha = shownAlpha
         if (root.dragOverlay.alpha != shownAlpha) root.dragOverlay.alpha = shownAlpha
+
+        // Carpeta abierta: mismo radio que el desenfoque del resto del inicio
+        // (HomeView.onDraw) y crece / baja con folderProgress. Edit Stack tiene
+        // su propio desenfoque (applyStackBlur), así que no se pisa.
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            StackEditState.blur <= 0.01f
+        ) {
+            val r = if (home.openFolderId != null) {
+                home.dp(34f) * home.folderProgress.coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+
+            if (r != folderBlurApplied) {
+                folderBlurApplied = r
+
+                val fx = if (r > 0.1f) {
+                    RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP)
+                } else {
+                    null
+                }
+
+                layer.setRenderEffect(fx)
+                root.dragOverlay.setRenderEffect(fx)
+            }
+        }
 
         val editChanged = home.editMode != lastEdit
         if (editChanged) {
