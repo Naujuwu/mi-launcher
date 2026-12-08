@@ -10,6 +10,9 @@
     <!-- Remove App: desinstalar desde el menú -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
+    <!-- Edit Wallpaper: cambiar el fondo de pantalla -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
