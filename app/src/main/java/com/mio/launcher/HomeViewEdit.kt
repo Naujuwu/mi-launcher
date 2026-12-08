@@ -35,7 +35,6 @@ import android.graphics.Typeface
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ViewConfiguration
-import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -349,8 +348,7 @@ private fun HomeView.animateEditMenu(to: Float) {
 
     val a = ValueAnimator.ofFloat(editMenuProgress, to)
 
-    a.duration = if (to > 0f) 280L else 200L
-    a.interpolator = DecelerateInterpolator(1.7f)
+    Motion.standard(a, entering = to > 0f)
 
     a.addUpdateListener {
         editMenuProgress = it.animatedValue as Float
@@ -739,8 +737,12 @@ private fun HomeView.animateWidgetSheet(to: Float, onEnd: (() -> Unit)?) {
 
     val a = ValueAnimator.ofFloat(widgetSheetY, to)
 
-    a.duration = if (to == 0f) 380L else 260L
-    a.interpolator = DecelerateInterpolator(1.9f)
+    // Abrir: spring sin rebote; cerrar: salida estándar
+    if (to == 0f) {
+        Motion.spring(a, widgetSheetY, to)
+    } else {
+        Motion.standard(a, entering = false)
+    }
 
     a.addUpdateListener {
         widgetSheetY = it.animatedValue as Float
@@ -931,8 +933,7 @@ private fun HomeView.wsAnimateSearch(to: Float, onEnd: (() -> Unit)?) {
 
     val a = ValueAnimator.ofFloat(WS.searchP, to)
 
-    a.duration = 220L
-    a.interpolator = DecelerateInterpolator(1.6f)
+    Motion.quick(a)
 
     a.addUpdateListener {
         WS.searchP = it.animatedValue as Float
@@ -1615,8 +1616,11 @@ private fun HomeView.wsAnimateDetail(to: Float, onEnd: (() -> Unit)?) {
 
     val a = ValueAnimator.ofFloat(WS.detailY, to)
 
-    a.duration = if (to == 0f) 360L else 260L
-    a.interpolator = DecelerateInterpolator(1.9f)
+    if (to == 0f) {
+        Motion.spring(a, WS.detailY, to)
+    } else {
+        Motion.standard(a, entering = false)
+    }
 
     a.addUpdateListener {
         WS.detailY = it.animatedValue as Float
@@ -2091,13 +2095,16 @@ private fun HomeView.handleDetailTouch(e: MotionEvent): Boolean {
                     val target = Math.round(WS.pagePos - vx / (pageW * 4f))
                         .coerceIn(0, Math.max(0, n - 1))
 
-                    val a = ValueAnimator.ofFloat(WS.pagePos, target.toFloat())
+                    // Spring en píxeles que sigue la velocidad del dedo
+                    val pw = pageW.coerceAtLeast(1f)
+                    val fromPx = WS.pagePos * pw
+                    val toPx = target * pw
 
-                    a.duration = 220L
-                    a.interpolator = DecelerateInterpolator(1.6f)
+                    val a = ValueAnimator.ofFloat(fromPx, toPx)
+                    Motion.spring(a, fromPx, toPx, -vx)
 
                     a.addUpdateListener {
-                        WS.pagePos = it.animatedValue as Float
+                        WS.pagePos = (it.animatedValue as Float) / pw
                         invalidate()
                     }
 

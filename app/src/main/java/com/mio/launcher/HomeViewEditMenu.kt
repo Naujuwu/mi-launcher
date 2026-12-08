@@ -15,7 +15,6 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.DecelerateInterpolator
 import android.widget.EditText
 import android.widget.PopupWindow
 import kotlin.math.max
@@ -494,22 +493,21 @@ private class IosEditMenu(
 
         fun animateIn() {
             alpha = 0f
-            scaleX = 0.9f
-            scaleY = 0.9f
+            scaleX = Motion.SCALE_MIN
+            scaleY = Motion.SCALE_MIN
 
             pivotX = anchorX
             pivotY = if (arrowUp) 0f else measuredHeight.toFloat()
 
             ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 140L
-                interpolator = DecelerateInterpolator()
+                Motion.quick(this)
 
                 addUpdateListener {
                     val p = it.animatedValue as Float
 
                     alpha = p
-                    scaleX = 0.9f + 0.1f * p
-                    scaleY = 0.9f + 0.1f * p
+                    scaleX = Motion.landingScale(p)
+                    scaleY = Motion.landingScale(p)
                 }
 
                 start()
