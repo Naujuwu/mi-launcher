@@ -50,13 +50,21 @@ internal fun HomeView.closeFolder() {
     invalidate()
 }
 
-// Radio del desenfoque de todo el inicio con una carpeta abierta (como
-// iOS 26: detrás solo quedan manchas de color). Lo usan HomeView.kt (iconos,
-// dock y fondo) y HomeViewWidgets.kt (widgets y sus etiquetas)
-internal const val FOLDER_BLUR_DP = 64f
+// Radio del desenfoque del contenido del inicio con una carpeta abierta
+// (iconos, dock, widgets y etiquetas). Como en iOS 26 quedan manchas de
+// color reconocibles; con más radio los iconos casi desaparecen
+internal const val FOLDER_BLUR_DP = 40f
 
 // Cristal del panel: el fondo ya desenfocado se desenfoca otra vez
 internal const val FOLDER_FROST_DP = 44f
+
+// Desenfoque del wallpaper (lo hace el compositor del sistema). Con radios
+// muy grandes algunos sistemas (One UI) dejan de aplicarlo y el wallpaper se
+// ve nítido, así que se limita en píxeles a valores que sí funcionan
+internal const val WALL_BLUR_DP = 56f
+internal const val WALL_BLUR_MAX_PX = 150
+internal const val WALL_BEHIND_DP = 60f
+internal const val WALL_BEHIND_MAX_PX = 160
 
 // Desenfoca el fondo de pantalla detrás de la ventana (Android 12+)
 internal fun HomeView.setWindowBlur(on: Boolean) {
@@ -68,7 +76,7 @@ internal fun HomeView.setWindowBlur(on: Boolean) {
 
         if (on) {
             lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-            lp.blurBehindRadius = dp(FOLDER_BLUR_DP + 16f).toInt()
+            lp.blurBehindRadius = minOf(dp(WALL_BEHIND_DP).toInt(), WALL_BEHIND_MAX_PX)
         } else {
             lp.flags = lp.flags and
                 WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
