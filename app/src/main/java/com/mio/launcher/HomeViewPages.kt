@@ -3,6 +3,7 @@ package com.mio.launcher
 import android.graphics.Canvas
 import android.graphics.Path
 import android.graphics.RectF
+import android.os.SystemClock
 import com.mio.launcher.ui.IconRenderer
 import kotlin.math.min
 
@@ -41,7 +42,10 @@ internal fun HomeView.drawHome(canvas: Canvas) {
         canvas.translate(shift, 0f)
 
         drawPill(canvas)
+
+        slotMotion = true
         drawDock(canvas)
+        slotMotion = false
 
         canvas.restore()
     }
@@ -74,6 +78,9 @@ internal fun HomeView.drawPage(
 ) {
     val cells = store.pages[p]
 
+    // Solo los iconos del inicio y del dock oscilan y aterrizan
+    slotMotion = true
+
     for (i in 0 until perPage) {
         val slot = cells[i] ?: continue
 
@@ -102,9 +109,54 @@ internal fun HomeView.drawPage(
             true
         )
     }
+
+    slotMotion = false
 }
 
+// true mientras se dibujan las páginas del inicio y el dock (no menús,
+// biblioteca ni miniaturas de Editar páginas)
+private var slotMotion = false
+
 internal fun HomeView.drawSlot(
+    c: Canvas,
+    slot: String,
+    left: Float,
+    top: Float,
+    size: Float,
+    showLabel: Boolean
+) {
+    if (!slotMotion) {
+        drawSlotContent(c, slot, left, top, size, showLabel)
+        return
+    }
+
+    // Motion Engine: oscilación en edición y aterrizaje al volver de una app.
+    // Solo transforma el canvas: no recalcula sombras ni bitmaps.
+    val land = landingScaleFor(slot)
+    val angle = if (editMode) {
+        Motion.wiggle(slot, SystemClock.uptimeMillis())
+    } else {
+        0f
+    }
+
+    if (land == 1f && angle == 0f) {
+        drawSlotContent(c, slot, left, top, size, showLabel)
+        return
+    }
+
+    val cx = left + size / 2f
+    val cy = top + size / 2f
+
+    c.save()
+    c.rotate(angle, cx, cy)
+    c.scale(land, land, cx, cy)
+
+    drawSlotContent(c, slot, left, top, size, showLabel)
+
+    c.restore()
+}
+
+private fun HomeView.drawSlotContent(
     c: Canvas,
     slot: String,
     left: Float,

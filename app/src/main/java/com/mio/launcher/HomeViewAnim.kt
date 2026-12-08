@@ -29,7 +29,7 @@ internal fun HomeView.animateDots(target: Float) {
     dotsAnimator?.cancel()
 
     val a = ValueAnimator.ofFloat(dotsMix, target)
-    a.duration = 180
+    Motion.quick(a)
 
     a.addUpdateListener {
         dotsMix = it.animatedValue as Float
@@ -103,11 +103,73 @@ private fun HomeView.launchNow(pkg: String, src: RectF?) {
                 null
             }
 
+            // Al volver, el icono de origen "aterriza" (0.94 → 1.00)
+            landingPkg = if (src != null) pkg else null
+
             act.startActivity(it, opts)
         }
 }
 
-internal fun HomeView.animateToPage(target: Int) {
+// ───────────── Aterrizaje al volver de una app ─────────────
+
+// Lo llama HomeView al recuperar el foco de la ventana
+internal fun HomeView.startLanding() {
+    val pkg = landingPkg ?: return
+
+    // Cancelar el anterior limpia landingPkg; se restaura enseguida
+    landingAnim?.cancel()
+    landingPkg = pkg
+
+    if (!Motion.enabled()) {
+        landingPkg = null
+        landingP = 1f
+        return
+    }
+
+    val a = ValueAnimator.ofFloat(0f, 1f)
+    Motion.standard(a, entering = true)
+
+    a.addUpdateListener {
+        landingP = it.animatedValue as Float
+        invalidate()
+    }
+
+    a.addListener(object : AnimatorListenerAdapter() {
+        override fun onAnimationEnd(animation: Animator) {
+            landingPkg = null
+            landingP = 1f
+            invalidate()
+        }
+    })
+
+    landingP = 0f
+    landingAnim = a
+    a.start()
+}
+
+// Escala del icono [slot] durante el aterrizaje (1 si no aplica)
+internal fun HomeView.landingScaleFor(slot: String): Float =
+    if (slot == landingPkg && landingAnim?.isRunning == true) {
+        Motion.landingScale(landingP)
+    } else {
+        1f
+    }
+
+// ───────────── Páginas ─────────────
+
+// true mientras el dedo interrumpe la animación de página: así el
+// desplazamiento que quedaba se conserva y no hay salto
+private var pageInterrupting = false
+
+// Toque sobre una página en movimiento: la frena donde está
+internal fun HomeView.interruptPage() {
+    pageInterrupting = true
+    pageAnimator?.cancel()
+    pageInterrupting = false
+}
+
+// [velocity] = velocidad del dedo en px/s (positiva hacia la derecha)
+internal fun HomeView.animateToPage(target: Int, velocity: Float = 0f) {
     if (target < 0 || target > store.pages.size) return
 
     pageAnimator?.cancel()
@@ -121,8 +183,9 @@ internal fun HomeView.animateToPage(target: Int) {
         else -> 0f
     }
 
+    // Spring sin rebote que arranca con la velocidad del dedo
     val a = ValueAnimator.ofFloat(from, to)
-    a.duration = 220
+    Motion.spring(a, from, to, velocity, Motion.PAGE_RESPONSE)
 
     a.addUpdateListener {
         pageOffset = it.animatedValue as Float
@@ -133,9 +196,23 @@ internal fun HomeView.animateToPage(target: Int) {
     }
 
     a.addListener(object : AnimatorListenerAdapter() {
+        private var cancelled = false
+
+        override fun onAnimationCancel(animation: Animator) {
+            cancelled = true
+        }
+
         override fun onAnimationEnd(animation: Animator) {
+            // Interrumpida por el dedo: lo que faltaba se conserva,
+            // ya relativo a la página de destino
+            val keep = if (cancelled && pageInterrupting) {
+                pageOffset - to
+            } else {
+                0f
+            }
+
             currentPage = target
-            pageOffset = 0f
+            pageOffset = keep
             HomeWidgetsRegistry.get(this@animateToPage)?.syncAnimationFrame()
 
             if (currentPage != store.pages.size) libReset()
