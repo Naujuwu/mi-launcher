@@ -40,8 +40,14 @@ internal class SpecularLight(private val home: HomeView) :
         fun of(home: HomeView): SpecularLight =
             map.getOrPut(home) { SpecularLight(home) }
 
-        // Periodo del sensor en microsegundos (~30 Hz)
-        private const val PERIOD_US = 33_000
+        // Periodo del sensor en microsegundos (~20 Hz): a 30 Hz el inicio
+        // entero se redibujaba casi sin parar solo por sostener el móvil
+        private const val PERIOD_US = 50_000
+
+        // Cambio mínimo de inclinación para volver a dibujar, y tiempo mínimo
+        // entre dos redibujos por el sensor
+        private const val MIN_DELTA = 0.03f
+        private const val MIN_GAP_MS = 45L
 
         // Cuánto se amplifica la inclinación (1 = unos 25° llegan al tope)
         private const val GAIN = 2.4f
@@ -74,6 +80,7 @@ internal class SpecularLight(private val home: HomeView) :
     private var ty = 0f
     private var drawnTx = 0f
     private var drawnTy = 0f
+    private var lastInvalidateAt = 0L
 
     fun start() {
         if (listening) return
@@ -128,7 +135,13 @@ internal class SpecularLight(private val home: HomeView) :
         tx = ((sx - bx) * GAIN).coerceIn(-1f, 1f)
         ty = ((sz - bz) * GAIN).coerceIn(-1f, 1f)
 
-        if (hypot(tx - drawnTx, ty - drawnTy) >= 0.012f) {
+        val now = android.os.SystemClock.uptimeMillis()
+
+        if (
+            now - lastInvalidateAt >= MIN_GAP_MS &&
+            hypot(tx - drawnTx, ty - drawnTy) >= MIN_DELTA
+        ) {
+            lastInvalidateAt = now
             drawnTx = tx
             drawnTy = ty
             home.postInvalidateOnAnimation()

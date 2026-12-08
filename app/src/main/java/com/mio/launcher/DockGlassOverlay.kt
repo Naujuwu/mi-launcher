@@ -153,6 +153,11 @@ internal class DockGlassOverlay(
     private var lastW = -1
     private var lastH = -1
 
+    private var lastContentDraw = 0L
+    private var drawnW = -1
+    private var drawnH = -1
+    private var drawnCorner = -1f
+
     private fun resetApplied() {
         flagsApplied = false
         lastCorner = -1f
@@ -161,6 +166,8 @@ internal class DockGlassOverlay(
         lastY = Int.MIN_VALUE
         lastW = -1
         lastH = -1
+        lastContentDraw = 0L
+        drawnW = -1
     }
 
     private fun showOrUpdate(shift: Float) {
@@ -251,7 +258,20 @@ internal class DockGlassOverlay(
             home.invalidate()
         }
 
-        content.invalidate()
+        // El contenido del dock (iconos y borde) no cambia cuando solo se
+        // mueve la ventana, p. ej. al cambiar de página: se redibuja como
+        // mucho ~30 veces por segundo, o al momento si cambió su tamaño
+        val now = android.os.SystemClock.uptimeMillis()
+        val resized = w != drawnW || h != drawnH || corner != drawnCorner
+
+        if (resized || now - lastContentDraw >= 33L) {
+            lastContentDraw = now
+            drawnW = w
+            drawnH = h
+            drawnCorner = corner
+
+            content.invalidate()
+        }
     }
 
     private fun hide() {

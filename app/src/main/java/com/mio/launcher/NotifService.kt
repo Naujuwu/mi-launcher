@@ -34,6 +34,40 @@ class NotifService : NotificationListenerService() {
         var onDownloadsChanged: (() -> Unit)? = null
 
         const val PLAY_STORE = "com.android.vending"
+
+        // Se compilan una sola vez (antes, en cada notificación)
+        private val RESUME_RE = Regex(
+            "reanud|resume|continu|reintent|retry|resum|reprend|fortsetz",
+            RegexOption.IGNORE_CASE
+        )
+
+        private val PAUSE_RE = Regex(
+            "paus|detener|stop|anhalt|suspend",
+            RegexOption.IGNORE_CASE
+        )
+
+        private val PAUSED_TEXT_RE = Regex(
+            "en pausa|paused|pausad",
+            RegexOption.IGNORE_CASE
+        )
+
+        // Una descarga de la tienda o un juego publican su notificación
+        // varias veces por segundo: se agrupan en una sola lectura
+        private const val REFRESH_DELAY_MS = 300L
+    }
+
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private val refreshRun = Runnable { refresh() }
+
+    private fun scheduleRefresh() {
+        handler.removeCallbacks(refreshRun)
+        handler.postDelayed(refreshRun, REFRESH_DELAY_MS)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(refreshRun)
+        super.onDestroy()
     }
 
     override fun onListenerConnected() {
@@ -54,15 +88,15 @@ class NotifService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        refresh()
+        scheduleRefresh()
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        refresh()
+        scheduleRefresh()
     }
 
     override fun onInterruptionFilterChanged(interruptionFilter: Int) {
-        refresh()
+        scheduleRefresh()
     }
 
     private fun refresh() {
@@ -89,16 +123,24 @@ class NotifService : NotificationListenerService() {
         } catch (e: Exception) {
             // el sistema aún no nos conectó
         }
+        val countsChanged = counts != map
+
         counts = map
 
         val hadDownloads = downloads.isNotEmpty()
         downloads = dl
 
         val f = currentInterruptionFilter
-        dnd = f == INTERRUPTION_FILTER_PRIORITY ||
+        val newDnd = f == INTERRUPTION_FILTER_PRIORITY ||
             f == INTERRUPTION_FILTER_NONE ||
             f == INTERRUPTION_FILTER_ALARMS
-        onChanged?.invoke()
+
+        val dndChanged = newDnd != dnd
+
+        dnd = newDnd
+
+        // Solo se redibuja el inicio si los globos realmente cambiaron
+        if (countsChanged || dndChanged) onChanged?.invoke()
 
         if (dl.isNotEmpty() || hadDownloads) onDownloadsChanged?.invoke()
     }
@@ -158,19 +200,10 @@ class NotifService : NotificationListenerService() {
             var paused = false
 
             try {
-                val resume = Regex(
-                    "reanud|resume|continu|reintent|retry|resum|reprend|fortsetz",
-                    RegexOption.IGNORE_CASE
-                )
-                val pause = Regex(
-                    "paus|detener|stop|anhalt|suspend",
-                    RegexOption.IGNORE_CASE
-                )
-
                 n.actions?.forEach { a ->
                     val t = a.title?.toString().orEmpty()
 
-                    if (toggle == null && resume.containsMatchIn(t)) {
+                    if (toggle == null && RESUME_RE.containsMatchIn(t)) {
                         toggle = a.actionIntent
                         paused = true
                     }
@@ -180,7 +213,7 @@ class NotifService : NotificationListenerService() {
                     n.actions?.forEach { a ->
                         val t = a.title?.toString().orEmpty()
 
-                        if (toggle == null && pause.containsMatchIn(t)) {
+                        if (toggle == null && PAUSE_RE.containsMatchIn(t)) {
                             toggle = a.actionIntent
                         }
                     }
@@ -195,9 +228,7 @@ class NotifService : NotificationListenerService() {
                                 ?.toString().orEmpty()
                         )
 
-                    if (Regex("en pausa|paused|pausad", RegexOption.IGNORE_CASE)
-                            .containsMatchIn(txt)
-                    ) {
+                    if (PAUSED_TEXT_RE.containsMatchIn(txt)) {
                         paused = true
                     }
                 }
