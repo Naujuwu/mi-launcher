@@ -610,6 +610,19 @@ internal class WidgetLayer(
         return w.menuLeader
     }
 
+    // Con una carpeta abierta las etiquetas, puntos de pila y botones se
+    // dibujan aquí (detrás del inicio y del panel) en vez de en la capa
+    // superior: así no desaparecen y reciben el mismo desenfoque que los
+    // widgets (RenderEffect de esta capa, HomeWidgets.sync)
+    override fun dispatchDraw(c: Canvas) {
+        super.dispatchDraw(c)
+
+        if (w.home.openFolderId != null) {
+            drawOverlayDecorations(c, false, behind = true)
+            drawOverlayDecorations(c, true, behind = true)
+        }
+    }
+
     // Los widgets no sujetos dibujan aquí su placa de pila (detrás de todo)
     override fun onDraw(c: Canvas) {
         super.onDraw(c)
@@ -1182,13 +1195,21 @@ internal class WidgetLayer(
     // y sincronizados durante los cambios de página y el arrastre.
     // heldPass = false: widgets no sujetos (van debajo del sujeto);
     // heldPass = true: solo el widget sujeto (va encima de todo)
-    internal fun drawOverlayDecorations(c: Canvas, heldPass: Boolean) {
+    internal fun drawOverlayDecorations(
+        c: Canvas,
+        heldPass: Boolean,
+        behind: Boolean = false
+    ) {
         val home = w.home
 
         val held = heldItem()
 
-        // No dibujar etiquetas ni botones por encima de hojas y diálogos.
-        if (
+        if (behind) {
+            // Capa de los widgets (detrás del inicio): solo con carpeta abierta
+            if (home.openFolderId == null) return
+        } else if (
+            // No dibujar etiquetas ni botones por encima de hojas y diálogos;
+            // con carpeta abierta las dibuja la capa de los widgets
             home.openFolderId != null ||
             home.widgetSheetOpen ||
             home.editMenuOpen ||
@@ -3950,7 +3971,7 @@ internal class HomeWidgets(
             StackEditState.blur <= 0.01f
         ) {
             val r = if (home.openFolderId != null) {
-                home.dp(34f) * home.folderProgress.coerceIn(0f, 1f)
+                home.dp(FOLDER_BLUR_DP) * home.folderProgress.coerceIn(0f, 1f)
             } else {
                 0f
             }
@@ -4141,6 +4162,15 @@ internal class HomeWidgets(
 
         if (overlayChanged || editChanged || overlayStateChanged) {
             root.dragOverlay.invalidate()
+        }
+
+        // Las etiquetas pasan de una capa a otra al abrir / cerrar carpeta;
+        // con la carpeta abierta se mueven junto con los widgets
+        if (
+            overlayStateChanged ||
+            (home.openFolderId != null && (overlayChanged || editChanged))
+        ) {
+            layer.invalidate()
         }
     }
 }
