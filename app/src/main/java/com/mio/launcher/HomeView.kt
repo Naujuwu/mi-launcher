@@ -1026,6 +1026,41 @@ class HomeView(internal val act: Activity) : View(act) {
     internal var frostNode: RenderNode? = null
     internal var frostReady = false
 
+    // Desenfoque de la ventana (compositor): es lo único que puede desenfocar
+    // el fondo de pantalla, que no se dibuja desde esta vista
+    private var winBlurApplied = -1
+
+    private fun syncWindowBlur(p: Float) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+
+        val px = if (openFolderId != null) {
+            (dp(34f) * p).toInt()
+        } else {
+            0
+        }
+
+        if (px == winBlurApplied) return
+
+        if (px > 0) {
+            val ok = try {
+                (act.getSystemService(android.content.Context.WINDOW_SERVICE)
+                    as android.view.WindowManager).isCrossWindowBlurEnabled
+            } catch (e: Throwable) {
+                false
+            }
+
+            if (!ok) return
+        }
+
+        winBlurApplied = px
+
+        try {
+            act.window.setBackgroundBlurRadius(px)
+        } catch (e: Throwable) {
+            // Sin blur de ventana: queda el desenfoque interno
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
         val pt = pagesEdit.t
 
@@ -1071,6 +1106,11 @@ class HomeView(internal val act: Activity) : View(act) {
         val blurBg = folderOpen || stackBlur > 0.01f
 
         frostReady = false
+
+        // Fondo de pantalla: blur de la ventana, en tiempo real con la animación
+        syncWindowBlur(
+            if (folderOpen) folderProgress.coerceIn(0f, 1f) else 0f
+        )
 
         if (
             blurBg &&
