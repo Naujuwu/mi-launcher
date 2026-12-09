@@ -2749,7 +2749,10 @@ internal class HomeWidgets(
                 return true
             }
 
-            return swapWidgets(item, target)
+            if (swapWidgets(item, target)) return true
+
+            // Tamaños distintos: no hay intercambio posible. Se intenta
+            // colocar donde se soltó y los widgets pisados se recolocan
         }
 
         if (!baseRect(item, tmp)) return false
@@ -2797,6 +2800,7 @@ internal class HomeWidgets(
         val slot = store.widgetSlot(item.id)
 
         val displaced = ArrayList<String>()
+        val pushed = LinkedHashSet<String>()
 
         for (r in 0 until item.ch) {
             for (c in 0 until item.cw) {
@@ -2804,10 +2808,18 @@ internal class HomeWidgets(
 
                 if (s == null || s == slot) continue
 
-                if (store.isWidgetSlot(s)) return false
+                if (store.isWidgetSlot(s)) {
+                    pushed.add(s)
+                    continue
+                }
 
                 displaced.add(s)
             }
+        }
+
+        // Hay widgets en el camino: se recolocan en el hueco que deja este
+        if (pushed.isNotEmpty()) {
+            return moveWidgetPushing(item, col, row, page, pushed, displaced)
         }
 
         // Casillas antiguas del widget (en cualquier página)
@@ -2828,6 +2840,148 @@ internal class HomeWidgets(
         home.currentPage = store.trimEmptyPages(home.currentPage)
 
         store.save()
+
+        layer.invalidate()
+        home.invalidate()
+
+        return true
+    }
+
+    // Coloca [item] en (col, fila) aunque pise otros widgets: estos pasan a
+    // ocupar el hueco que deja [item] (si estaba en la misma página) o, si
+    // no, el primer hueco libre de la página. Si alguno no cabe, no se
+    // mueve nada
+    private fun moveWidgetPushing(
+        item: WidgetItem,
+        col: Int,
+        row: Int,
+        page: Int,
+        pushed: Set<String>,
+        displaced: List<String>
+    ): Boolean {
+        val store = home.store
+        val pages = store.pages
+        val target = pages.getOrNull(page) ?: return false
+        val cols = home.cols
+        val rows = home.rowsOf(page)
+
+        val slot = store.widgetSlot(item.id)
+
+        val movers = ArrayList<WidgetItem>()
+
+        for (s in pushed) {
+            val w = items.values.firstOrNull {
+                it.stackLeader < 0 && store.widgetSlot(it.id) == s
+            } ?: return false
+
+            movers.add(w)
+        }
+
+        val oldPage = item.page
+        val oldCol = item.col
+        val oldRow = item.row
+
+        val snap = pages.map { it.copyOf() }
+
+        // Quita al widget y a los pisados de todas las páginas
+        for (cells in pages) {
+            for (i in cells.indices) {
+                val v = cells[i]
+
+                if (v == slot || (v != null && v in pushed)) cells[i] = null
+            }
+        }
+
+        // Los iconos bajo el nuevo sitio se apartan después
+        for (r in 0 until item.ch) {
+            for (c in 0 until item.cw) {
+                target[(row + r) * cols + col + c] = null
+            }
+        }
+
+        for (r in 0 until item.ch) {
+            for (c in 0 until item.cw) {
+                target[(row + r) * cols + col + c] = slot
+            }
+        }
+
+        fun free(c0: Int, r0: Int, cw: Int, ch: Int): Boolean {
+            for (r in 0 until ch) {
+                for (c in 0 until cw) {
+                    if (target[(r0 + r) * cols + c0 + c] != null) return false
+                }
+            }
+
+            return true
+        }
+
+        var ok = true
+
+        movers.sortWith(compareBy({ it.row }, { it.col }))
+
+        for (m in movers) {
+            var done = false
+
+            // Primero el hueco que dejó el widget movido; luego cualquiera
+            for (pass in 0..1) {
+                if (done) break
+                if (pass == 0 && oldPage != page) continue
+
+                loop@ for (r in 0..(rows - m.ch)) {
+                    for (c in 0..(cols - m.cw)) {
+                        if (c != snapCol(m.cw, c)) continue
+
+                        if (pass == 0) {
+                            val inside = c >= oldCol &&
+                                c + m.cw <= oldCol + item.cw &&
+                                r >= oldRow &&
+                                r + m.ch <= oldRow + item.ch
+
+                            if (!inside) continue
+                        }
+
+                        if (!free(c, r, m.cw, m.ch)) continue
+
+                        val ms = store.widgetSlot(m.id)
+
+                        for (rr in 0 until m.ch) {
+                            for (cc in 0 until m.cw) {
+                                target[(r + rr) * cols + c + cc] = ms
+                            }
+                        }
+
+                        done = true
+                        break@loop
+                    }
+                }
+            }
+
+            if (!done) {
+                ok = false
+                break
+            }
+        }
+
+        if (!ok) {
+            for (i in snap.indices) {
+                System.arraycopy(snap[i], 0, pages[i], 0, snap[i].size)
+            }
+
+            refreshPlacements()
+            layer.invalidate()
+            home.invalidate()
+
+            return false
+        }
+
+        for (icon in displaced.distinct()) relocateIcon(icon, page)
+
+        home.currentPage = store.trimEmptyPages(home.currentPage)
+
+        store.save()
+        saveMeta()
+
+        refreshPlacements()
 
         layer.invalidate()
         home.invalidate()
