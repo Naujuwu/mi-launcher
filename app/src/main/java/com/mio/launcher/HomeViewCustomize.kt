@@ -4,18 +4,22 @@ import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.RenderEffect
+import android.graphics.RenderNode
 import android.graphics.Shader
+import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 // Panel inferior "Customize" (se abre desde el menú de la píldora de edición).
 // Por ahora solo es la parte visual: el icono de sol, el título, el icono de
@@ -43,14 +47,24 @@ internal class CustomizeState {
 
 private val CU_LABELS = arrayOf("Default", "Dark", "Clear", "Tinted")
 
-// Panel (con shader): su color/alpha de Paint debe quedarse opaco, porque
-// el alpha de la Paint multiplica al del shader
+// Fondo del panel: blanco translúcido (cristal). Estos son los dos únicos
+// valores que hay que tocar para hacerlo más o menos blanco.
+private const val CU_GLASS_TOP = 0x8CFFFFFF.toInt()
+private const val CU_GLASS_BOTTOM = 0x80FFFFFF.toInt()
+
+// Sin desenfoque (Android < 12) hace falta más opacidad para tapar lo de detrás
+private const val CU_GLASS_TOP_NOBLUR = 0xB8FFFFFF.toInt()
+private const val CU_GLASS_BOTTOM_NOBLUR = 0xB0FFFFFF.toInt()
+
+private const val CU_BLUR_DP = 22f
+
+// Paint del panel: su color queda opaco porque el alpha de la Paint
+// multiplica al del shader
 private val cuPanel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.FILL
     color = Color.BLACK
 }
 
-// Iconos de muestra (relleno plano o con su propio shader)
 private val cuFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.FILL
     color = Color.BLACK
@@ -58,7 +72,7 @@ private val cuFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 
 private val cuRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.STROKE
-    color = 0x66FFFFFF
+    color = 0xB3FFFFFF.toInt()
 }
 
 private val cuStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -84,67 +98,17 @@ private val cuLabel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 
 private val cuPill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.FILL
-    color = 0x30FFFFFF
+    color = 0x40FFFFFF
 }
 
 private val cuIcon = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
 private val cuRect = RectF()
+private val cuPath = Path()
 
-// Filtros de color para previsualizar cada estilo sobre un icono real
-private val cuFilters: Array<ColorMatrixColorFilter?> by lazy {
-    // Dark: más oscuro y algo menos saturado
-    val dark = ColorMatrix().apply {
-        setSaturation(0.75f)
-        postConcat(
-            ColorMatrix(
-                floatArrayOf(
-                    0.42f, 0f, 0f, 0f, 0f,
-                    0f, 0.42f, 0f, 0f, 0f,
-                    0f, 0f, 0.42f, 0f, 0f,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-        )
-    }
-
-    // Clear: casi sin color, claro y translúcido
-    val clear = ColorMatrix().apply {
-        setSaturation(0.15f)
-        postConcat(
-            ColorMatrix(
-                floatArrayOf(
-                    0.8f, 0f, 0f, 0f, 55f,
-                    0f, 0.8f, 0f, 0f, 55f,
-                    0f, 0f, 0.8f, 0f, 55f,
-                    0f, 0f, 0f, 0.62f, 0f
-                )
-            )
-        )
-    }
-
-    // Tinted: en grises y teñido de azul
-    val tinted = ColorMatrix().apply {
-        setSaturation(0f)
-        postConcat(
-            ColorMatrix(
-                floatArrayOf(
-                    0.55f, 0f, 0f, 0f, 20f,
-                    0f, 0.68f, 0f, 0f, 38f,
-                    0f, 0f, 1.0f, 0f, 70f,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-        )
-    }
-
-    arrayOf(
-        null,
-        ColorMatrixColorFilter(dark),
-        ColorMatrixColorFilter(clear),
-        ColorMatrixColorFilter(tinted)
-    )
-}
+// Desenfoque del inicio detrás del panel
+private var cuNode: RenderNode? = null
+private var cuBlurApplied = -1f
 
 // ── Apertura y cierre ──
 
@@ -192,6 +156,44 @@ private fun HomeView.animateCustomize(target: Float) {
     a.start()
 }
 
+// ── Geometría ──
+
+// Coloca el panel según el progreso t y devuelve el radio de las esquinas
+private fun HomeView.layoutCustomize(t: Float): Float {
+    val cs = customize
+
+    val w = width.toFloat()
+    val h = height.toFloat()
+
+    val margin = dp(8f)
+    val pw = w - margin * 2f
+    val ph = pw * 0.56f
+
+    val bottomGap = margin + min(bottomInset, dp(40f)) * 0.4f
+    val restTop = h - bottomGap - ph
+
+    // Sube desde abajo
+    val top = restTop + (1f - t) * (ph + bottomGap + dp(24f))
+
+    cs.panel.set(margin, top, margin + pw, top + ph)
+
+    return ph * 0.19f
+}
+
+// El inicio no se dibuja bajo el panel (ahí va el cristal con su desenfoque)
+internal fun HomeView.clipOutCustomizePanel(c: Canvas) {
+    val t = customize.t
+
+    if (t <= 0.001f) return
+
+    val r = layoutCustomize(t)
+
+    cuPath.reset()
+    cuPath.addRoundRect(customize.panel, r, r, Path.Direction.CW)
+
+    c.clipOutPath(cuPath)
+}
+
 // Un icono real del launcher para previsualizar los estilos
 private fun HomeView.customizeSampleIcon(): Bitmap? {
     for (pkg in store.dock) {
@@ -218,37 +220,33 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
 
     val cs = customize
 
-    val w = width.toFloat()
-    val h = height.toFloat()
+    val radius = layoutCustomize(t)
 
-    val margin = dp(8f)
-    val pw = w - margin * 2f
-    val ph = pw * 0.52f
+    val left = cs.panel.left
+    val top = cs.panel.top
+    val pw = cs.panel.width()
+    val ph = cs.panel.height()
 
-    val bottomGap = margin + min(bottomInset, dp(40f)) * 0.4f
-    val restTop = h - bottomGap - ph
+    // Cristal: inicio desenfocado + tinte blanco + borde fino
+    cuPath.reset()
+    cuPath.addRoundRect(cs.panel, radius, radius, Path.Direction.CW)
 
-    // Sube desde abajo
-    val top = restTop + (1f - t) * (ph + bottomGap + dp(24f))
-    val left = margin
+    val blurred = drawCustomizeBlur(c)
 
-    cs.panel.set(left, top, left + pw, top + ph)
-
-    val radius = ph * 0.2f
-
-    // Cristal: relleno azulado translúcido con un leve degradado y borde fino
-    // Casi opaco, para que no se vean el dock ni los puntos de página detrás
     cuPanel.shader = LinearGradient(
         0f,
         top,
         0f,
         top + ph,
-        intArrayOf(0xE6578DB1.toInt(), 0xE64B7399.toInt()),
+        intArrayOf(
+            if (blurred) CU_GLASS_TOP else CU_GLASS_TOP_NOBLUR,
+            if (blurred) CU_GLASS_BOTTOM else CU_GLASS_BOTTOM_NOBLUR
+        ),
         null,
         Shader.TileMode.CLAMP
     )
 
-    c.drawRoundRect(cs.panel, radius, radius, cuPanel)
+    c.drawPath(cuPath, cuPanel)
 
     cuPanel.shader = null
 
@@ -256,14 +254,15 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
     c.drawRoundRect(cs.panel, radius, radius, cuRim)
 
     // Cabecera: sol a la izquierda, título al centro, dos cuadros a la derecha
-    val headerY = top + ph * 0.16f
-    val iconS = pw * 0.052f
+    val headerY = top + ph * 0.15f
+    val iconS = pw * 0.056f
 
     drawSunGlyph(c, left + pw * 0.09f, headerY, iconS)
     drawSquaresGlyph(c, left + pw - pw * 0.09f, headerY, iconS)
 
     cuTitle.typeface = SfFont.bold()
-    cuTitle.textSize = pw * 0.04f
+    cuTitle.textSize = pw * 0.043f
+    cuTitle.setShadowLayer(dp(3f), 0f, dp(1f), 0x55000000)
 
     c.drawText(
         "Customize",
@@ -272,16 +271,17 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
         cuTitle
     )
 
-    // Opciones
+    // Opciones (iconos más grandes)
     val sample = customizeSampleIcon()
-    val iconSize = pw * 0.15f
-    val iconTop = top + ph * 0.33f
-    val labelY = top + ph * 0.74f
+    val iconSize = pw * 0.185f
+    val iconTop = top + ph * 0.285f
+    val labelY = top + ph * 0.775f
 
-    cuLabel.textSize = pw * 0.033f
+    cuLabel.textSize = pw * 0.036f
+    cuLabel.setShadowLayer(dp(3f), 0f, dp(1f), 0x55000000)
 
     for (i in 0 until 4) {
-        val cx = left + pw * (0.178f + i * 0.215f)
+        val cx = left + pw * (0.16f + i * 0.227f)
         val il = cx - iconSize / 2f
 
         drawStyleIcon(c, sample, i, il, iconTop, iconSize)
@@ -289,19 +289,18 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
         val selected = i == cs.selected
 
         cuLabel.typeface = if (selected) SfFont.bold() else SfFont.regular()
-        cuLabel.color = if (selected) Color.WHITE else 0xFFD6E6F5.toInt()
+        cuLabel.color = if (selected) Color.WHITE else 0xE6FFFFFF.toInt()
 
         val tw = cuLabel.measureText(CU_LABELS[i])
-        val pillH = pw * 0.07f
+        val pillH = pw * 0.078f
         val pillW = tw + pw * 0.06f
-        val pillCy = labelY - pillH * 0.05f
 
         if (selected) {
             cuRect.set(
                 cx - pillW / 2f,
-                pillCy - pillH / 2f,
+                labelY - pillH / 2f,
                 cx + pillW / 2f,
-                pillCy + pillH / 2f
+                labelY + pillH / 2f
             )
 
             c.drawRoundRect(cuRect, pillH / 2f, pillH / 2f, cuPill)
@@ -310,18 +309,236 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
         c.drawText(
             CU_LABELS[i],
             cx,
-            pillCy - (cuLabel.ascent() + cuLabel.descent()) / 2f,
+            labelY - (cuLabel.ascent() + cuLabel.descent()) / 2f,
             cuLabel
         )
 
         // Zona de toque: icono + etiqueta
         cs.items[i].set(
-            cx - pw * 0.105f,
+            cx - pw * 0.11f,
             iconTop - dp(4f),
-            cx + pw * 0.105f,
-            pillCy + pillH / 2f + dp(4f)
+            cx + pw * 0.11f,
+            labelY + pillH / 2f + dp(4f)
         )
     }
+}
+
+// Dibuja el inicio desenfocado dentro del panel (cuPath). Devuelve false si
+// no se pudo (Android < 12 o sin aceleración por hardware)
+private fun HomeView.drawCustomizeBlur(c: Canvas): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+    if (!c.isHardwareAccelerated) return false
+
+    val node = cuNode ?: RenderNode("customizeBlur").also { cuNode = it }
+
+    node.setPosition(0, 0, width, height)
+
+    val r = dp(CU_BLUR_DP)
+
+    if (abs(r - cuBlurApplied) >= 0.35f) {
+        cuBlurApplied = r
+
+        node.setRenderEffect(
+            RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP)
+        )
+    }
+
+    val rc = node.beginRecording()
+    drawHome(rc)
+    node.endRecording()
+
+    val save = c.save()
+    c.clipPath(cuPath)
+    c.drawRenderNode(node)
+    c.restoreToCount(save)
+
+    return true
+}
+
+// ── Iconos de muestra ──
+
+// Versiones procesadas del icono de muestra (se recalculan solo si cambia)
+private var cuCacheSrc: Bitmap? = null
+private val cuCache = arrayOfNulls<Bitmap>(4)
+
+private fun cuStyled(src: Bitmap, style: Int): Bitmap? {
+    if (cuCacheSrc !== src) {
+        cuCacheSrc = src
+
+        for (i in cuCache.indices) cuCache[i] = null
+    }
+
+    cuCache[style]?.let { return it }
+
+    val out = try {
+        cuProcess(src, style)
+    } catch (_: Throwable) {
+        null
+    }
+
+    cuCache[style] = out
+
+    return out
+}
+
+private fun cuSmooth(x: Float): Float {
+    val v = x.coerceIn(0f, 1f)
+
+    return v * v * (3f - 2f * v)
+}
+
+private fun cuMix(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+// Separa "fondo" y "dibujo" del icono (por distancia al color del borde) y
+// los recolorea según el estilo, como hace iOS:
+//  1 Dark: fondo oscuro y el dibujo en el color del icono
+//  2 Clear: solo el dibujo, en blanco (el cristal lo pone el cuadro)
+//  3 Tinted: fondo azul y dibujo azul claro
+private fun cuProcess(src: Bitmap, style: Int): Bitmap {
+    val n = 192
+
+    val bmp = Bitmap.createScaledBitmap(src, n, n, true)
+    val px = IntArray(n * n)
+
+    bmp.getPixels(px, 0, n, 0, 0, n, n)
+
+    // Color de fondo: mediana de varios puntos cerca del borde
+    val fx = floatArrayOf(0.10f, 0.5f, 0.90f, 0.08f, 0.92f, 0.10f, 0.5f, 0.90f)
+    val fy = floatArrayOf(0.10f, 0.08f, 0.10f, 0.5f, 0.5f, 0.90f, 0.92f, 0.90f)
+
+    val rs = ArrayList<Int>()
+    val gs = ArrayList<Int>()
+    val bs = ArrayList<Int>()
+
+    for (k in fx.indices) {
+        val p = px[(fy[k] * (n - 1)).toInt() * n + (fx[k] * (n - 1)).toInt()]
+
+        if ((p ushr 24) > 200) {
+            rs.add(Color.red(p))
+            gs.add(Color.green(p))
+            bs.add(Color.blue(p))
+        }
+    }
+
+    fun med(l: ArrayList<Int>): Float {
+        if (l.isEmpty()) return 0.5f
+
+        l.sort()
+
+        return l[l.size / 2] / 255f
+    }
+
+    val br = med(rs)
+    val bg = med(gs)
+    val bb = med(bs)
+
+    val bgL = 0.299f * br + 0.587f * bg + 0.114f * bb
+
+    // Color de acento (fondo del icono aclarado un poco)
+    val ar: Float
+    val ag: Float
+    val ab: Float
+
+    if (bgL > 0.85f) {
+        ar = 0.92f
+        ag = 0.92f
+        ab = 0.94f
+    } else {
+        ar = cuMix(br, 1f, 0.30f)
+        ag = cuMix(bg, 1f, 0.30f)
+        ab = cuMix(bb, 1f, 0.30f)
+    }
+
+    for (i in px.indices) {
+        val p = px[i]
+        val a = (p ushr 24) / 255f
+
+        if (a <= 0f) continue
+
+        val r = Color.red(p) / 255f
+        val g = Color.green(p) / 255f
+        val b = Color.blue(p) / 255f
+
+        val dr = r - br
+        val dg = g - bg
+        val db = b - bb
+
+        val dist = sqrt(dr * dr + dg * dg + db * db)
+        val w = cuSmooth((dist - 0.16f) / 0.34f)
+
+        val l = 0.299f * r + 0.587f * g + 0.114f * b
+
+        val mx = max(r, max(g, b))
+        val mn = min(r, min(g, b))
+        val sat = if (mx > 0.001f) (mx - mn) / mx else 0f
+
+        var or: Float
+        var og: Float
+        var ob: Float
+        var oa = a
+
+        when (style) {
+            1 -> {
+                // Dark
+                val dbr = br * 0.16f + 0.05f
+                val dbg = bg * 0.16f + 0.05f
+                val dbb = bb * 0.16f + 0.05f
+
+                // Dibujo blanco/gris → color de acento; colorido → se queda
+                val rec = 1f - cuSmooth((sat - 0.22f) / 0.4f)
+                val k = 0.55f + 0.45f * l
+
+                val gr = cuMix(r * 0.9f, ar * k, rec)
+                val gg = cuMix(g * 0.9f, ag * k, rec)
+                val gb = cuMix(b * 0.9f, ab * k, rec)
+
+                or = cuMix(dbr, gr, w)
+                og = cuMix(dbg, gg, w)
+                ob = cuMix(dbb, gb, w)
+            }
+
+            2 -> {
+                // Clear: dibujo blanco, el fondo desaparece
+                val k = 0.82f + 0.18f * l
+
+                or = cuMix(k, br, 0.10f)
+                og = cuMix(k, bg, 0.10f)
+                ob = cuMix(k, bb, 0.10f)
+
+                oa = a * w * (0.6f + 0.4f * l)
+            }
+
+            else -> {
+                // Tinted
+                val tbr = 0.30f
+                val tbg = 0.46f
+                val tbb = 0.88f
+
+                val k = 0.72f + 0.28f * l
+
+                or = cuMix(tbr, 0.68f * k, w)
+                og = cuMix(tbg, 0.82f * k, w)
+                ob = cuMix(tbb, 1.0f * k, w)
+            }
+        }
+
+        or = or.coerceIn(0f, 1f)
+        og = og.coerceIn(0f, 1f)
+        ob = ob.coerceIn(0f, 1f)
+
+        px[i] = Color.argb(
+            (oa.coerceIn(0f, 1f) * 255f).toInt(),
+            (or * 255f).toInt(),
+            (og * 255f).toInt(),
+            (ob * 255f).toInt()
+        )
+    }
+
+    val out = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+
+    out.setPixels(px, 0, n, 0, 0, n, n)
+
+    return out
 }
 
 private fun HomeView.drawStyleIcon(
@@ -332,35 +549,14 @@ private fun HomeView.drawStyleIcon(
     top: Float,
     size: Float
 ) {
-    // Base translúcida para Clear
+    // Clear: cuadro de cristal translúcido con borde
     if (style == 2) {
-        cuFill.color = 0x38FFFFFF
-        c.drawPath(squirclePath(left, top, size), cuFill)
-        cuFill.color = Color.BLACK
-    }
-
-    if (sample != null) {
-        cuIcon.colorFilter = cuFilters[style]
-
-        cuRect.set(left, top, left + size, top + size)
-        c.drawBitmap(sample, null, cuRect, cuIcon)
-
-        cuIcon.colorFilter = null
-    } else {
-        // Sin icono de ejemplo: un cuadro con degradado
-        val colors = when (style) {
-            1 -> intArrayOf(0xFF3A3A3C.toInt(), 0xFF111113.toInt())
-            2 -> intArrayOf(0x66FFFFFF, 0x33FFFFFF)
-            3 -> intArrayOf(0xFF5B7FD6.toInt(), 0xFF2E4A9E.toInt())
-            else -> intArrayOf(0xFF3FA2F6.toInt(), 0xFF1769D6.toInt())
-        }
-
         cuFill.shader = LinearGradient(
-            left,
+            0f,
             top,
-            left,
+            0f,
             top + size,
-            colors,
+            intArrayOf(0x73FFFFFF, 0x40FFFFFF),
             null,
             Shader.TileMode.CLAMP
         )
@@ -368,15 +564,48 @@ private fun HomeView.drawStyleIcon(
         c.drawPath(squirclePath(left, top, size), cuFill)
 
         cuFill.shader = null
-    }
 
-    // Borde fino para que el estilo Clear se distinga del panel
-    if (style == 2) {
         cuStroke.strokeWidth = dp(1f)
-        cuStroke.color = 0x66FFFFFF
+        cuStroke.color = 0xA6FFFFFF.toInt()
         c.drawPath(squirclePath(left, top, size), cuStroke)
         cuStroke.color = Color.WHITE
     }
+
+    val bmp = if (sample == null) {
+        null
+    } else if (style == 0) {
+        sample
+    } else {
+        cuStyled(sample, style) ?: sample
+    }
+
+    if (bmp != null) {
+        cuRect.set(left, top, left + size, top + size)
+        c.drawBitmap(bmp, null, cuRect, cuIcon)
+        return
+    }
+
+    // Sin icono de ejemplo: un cuadro con degradado
+    val colors = when (style) {
+        1 -> intArrayOf(0xFF3A3A3C.toInt(), 0xFF111113.toInt())
+        2 -> intArrayOf(0x00FFFFFF, 0x00FFFFFF)
+        3 -> intArrayOf(0xFF5B7FD6.toInt(), 0xFF2E4A9E.toInt())
+        else -> intArrayOf(0xFF3FA2F6.toInt(), 0xFF1769D6.toInt())
+    }
+
+    cuFill.shader = LinearGradient(
+        left,
+        top,
+        left,
+        top + size,
+        colors,
+        null,
+        Shader.TileMode.CLAMP
+    )
+
+    c.drawPath(squirclePath(left, top, size), cuFill)
+
+    cuFill.shader = null
 }
 
 // Sol (apariencia)
