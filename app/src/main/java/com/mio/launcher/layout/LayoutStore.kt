@@ -35,6 +35,11 @@ class LayoutStore(
 
     val folders = LinkedHashMap<String, AppFolder>()
 
+    // Nombres personalizados (Editar inicio): paquete -> nombre de la app
+    // y id de widget -> nombre del widget. Sin entrada = nombre original
+    val customNames = HashMap<String, String>()
+    val widgetNames = HashMap<Int, String>()
+
     var firstRun = false
         private set
 
@@ -143,8 +148,52 @@ class LayoutStore(
         }
 
         loadFolders()
+        loadNames()
 
         firstRun = saved == null
+    }
+
+    private fun loadNames() {
+        customNames.clear()
+        widgetNames.clear()
+
+        try {
+            val apps = JSONObject(prefs.getString("customNames", null) ?: "{}")
+
+            for (key in apps.keys()) {
+                val v = apps.optString(key, "")
+
+                if (v.isNotBlank()) customNames[key] = v
+            }
+
+            val wids = JSONObject(prefs.getString("widgetNames", null) ?: "{}")
+
+            for (key in wids.keys()) {
+                val id = key.toIntOrNull() ?: continue
+                val v = wids.optString(key, "")
+
+                if (v.isNotBlank()) widgetNames[id] = v
+            }
+        } catch (_: Exception) {
+            // Datos dañados: se vuelve a los nombres originales
+        }
+    }
+
+    // null o vacío = volver al nombre original
+    fun setAppName(pkg: String, name: String?) {
+        val clean = name?.trim().orEmpty()
+
+        if (clean.isEmpty()) customNames.remove(pkg) else customNames[pkg] = clean
+
+        save()
+    }
+
+    fun setWidgetName(id: Int, name: String?) {
+        val clean = name?.trim().orEmpty()
+
+        if (clean.isEmpty()) widgetNames.remove(id) else widgetNames[id] = clean
+
+        save()
     }
 
     private fun loadFolders() {
@@ -206,7 +255,15 @@ class LayoutStore(
                 h.cells.joinToString(",") { it ?: "" }
         }
 
+        val namesObj = JSONObject()
+        for ((k, v) in customNames) namesObj.put(k, v)
+
+        val widgetNamesObj = JSONObject()
+        for ((k, v) in widgetNames) widgetNamesObj.put(k.toString(), v)
+
         prefs.edit()
+            .putString("customNames", namesObj.toString())
+            .putString("widgetNames", widgetNamesObj.toString())
             .putString("pages", pageData)
             .putString("hiddenPages", hiddenData)
             .putString("dock", dockData)
