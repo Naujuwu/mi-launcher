@@ -1110,7 +1110,13 @@ class HomeView(internal val act: Activity) : View(act) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        // Bajo el panel "Customize" el inicio no se dibuja: ahí va el cristal
+        val keep = canvas.save()
+
+        clipOutCustomizePanel(canvas)
         drawHomeContent(canvas)
+
+        canvas.restoreToCount(keep)
 
         // Panel "Customize" por encima de todo
         drawCustomize(canvas, customize.t)
