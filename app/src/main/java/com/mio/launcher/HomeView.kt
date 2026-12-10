@@ -1626,6 +1626,14 @@ class HomeView(internal val act: Activity) : View(act) {
                         ) {
                             activateSlot(slot)
                         } else if (
+                            slot != null &&
+                            editMode &&
+                            !editJustEntered &&
+                            store.isFolderSlot(slot)
+                        ) {
+                            // En edición una carpeta también se abre al tocarla
+                            openFolder(slot)
+                        } else if (
                             slot == null &&
                             editMode &&
                             !editJustEntered
