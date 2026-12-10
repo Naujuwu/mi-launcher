@@ -1288,7 +1288,8 @@ class HomeView(internal val act: Activity) : View(act) {
         }
 
         if (editMode) {
-            drawEditBadges(canvas)
+            // Con una carpeta abierta no se dibujan los "−" del inicio
+            if (!folderOpen) drawEditBadges(canvas)
 
             // Las píldoras se desvanecen cuando sube la hoja de widgets
             val sheetShown = widgetSheetOpen ||
