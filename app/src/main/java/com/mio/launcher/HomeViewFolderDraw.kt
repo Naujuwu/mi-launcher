@@ -4,6 +4,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
@@ -97,16 +98,20 @@ internal fun HomeView.drawFolderIcon(
 // Geometría del panel abierto (medidas de la referencia de iOS 27)
 
 // Alto del panel respecto a su ancho
-private const val FOLDER_ASPECT = 1.16f
+private const val FOLDER_ASPECT = 1.14f
 
 // Tamaño del título (respecto al ancho de pantalla) y margen izquierdo
 // del título y de los iconos (respecto al ancho del panel)
 internal const val FOLDER_TITLE_SIZE = 0.09f
 internal const val FOLDER_INSET = 0.09f
 
-// Línea base del título, sobre el panel
+// Línea base del título, centrado y bastante por encima del panel
+// (en la referencia hay ~0,31 del ancho del panel entre título y panel)
 internal fun HomeView.folderTitleBaseline(): Float =
-    folderPanel.top - folderPanel.width() * 0.12f
+    max(
+        folderPanel.top - folderPanel.width() * 0.31f,
+        width * FOLDER_TITLE_SIZE * 1.3f
+    )
 
 // Contorno del panel. Devuelve el Path compartido de squirclePath: se usa
 // al momento, sin guardarlo.
@@ -124,16 +129,14 @@ internal fun HomeView.folderCount(): Int =
 // El panel siempre es de 3x3, como en iOS 26
 internal fun HomeView.folderRows(): Int = 3
 
-internal fun HomeView.folderIconSize(): Float = folderPanel.width() * 0.21f
+internal fun HomeView.folderIconSize(): Float = folderPanel.width() * 0.217f
 
-internal fun HomeView.folderCellH(): Float = folderPanel.width() * 0.3215f
+internal fun HomeView.folderCellH(): Float = folderPanel.width() * 0.331f
 
-// Margen superior de la cuadrícula. Los iconos + etiquetas miden ~0,914 del
-// ancho del panel y el panel mide 1,16: sobra 0,246, así que 0,123 arriba y
-// 0,123 abajo dejan todo centrado en vertical (antes eran 0,09 arriba y
-// ~0,15 abajo, y el contenido se veía subido)
+// Margen superior de la cuadrícula: en la referencia es igual al lateral
+// (~0,086 del ancho del panel); debajo queda sitio para etiquetas y puntos
 internal fun HomeView.folderGridTop(): Float =
-    folderPanel.top + folderPanel.width() * 0.123f
+    folderPanel.top + folderPanel.width() * 0.086f
 
 internal fun HomeView.folderGridBottom(): Float =
     folderGridTop() + folderRows() * folderCellH()
@@ -393,12 +396,15 @@ private fun HomeView.drawOpenFolderBody(c: Canvas) {
     val pageCount = max(1, (folder.apps.size + 8) / 9)
 
     if (renameEdit == null) {
+        // Título centrado sobre el panel
+        folderTitlePaint.textAlign = Paint.Align.CENTER
+
         c.drawText(
             fitFolderTitle(
                 folder.name,
                 folderPanel.width() * (1f - FOLDER_INSET * 2f)
             ),
-            folderPanel.left + folderPanel.width() * FOLDER_INSET,
+            folderPanel.centerX(),
             folderTitleBaseline(),
             folderTitlePaint
         )
@@ -470,7 +476,7 @@ private fun HomeView.drawOpenFolderBody(c: Canvas) {
                     cellW - dp(6f)
                 ),
                 cx,
-                top + icon + folderPanel.width() * 0.052f,
+                top + icon + folderPanel.width() * 0.056f,
                 folderLabelPaint
             )
         }
@@ -481,7 +487,8 @@ private fun HomeView.drawOpenFolderBody(c: Canvas) {
     c.restore()
 
     if (pageCount > 1) {
-        val dotGap = dp(12f)
+        val dotGap = folderPanel.width() * 0.058f
+        val dotR = folderPanel.width() * 0.014f
 
         val startX = folderPanel.centerX() -
             (pageCount - 1) * dotGap / 2f
@@ -491,13 +498,13 @@ private fun HomeView.drawOpenFolderBody(c: Canvas) {
                 if (i == folderPage) {
                     Color.WHITE
                 } else {
-                    0x66FFFFFF
+                    0x80FFFFFF.toInt()
                 }
 
             c.drawCircle(
                 startX + i * dotGap,
-                folderPanel.bottom - folderPanel.width() * 0.045f,
-                dp(3.5f),
+                folderPanel.bottom - folderPanel.width() * 0.056f,
+                dotR,
                 folderDotPaint
             )
         }
@@ -598,9 +605,14 @@ internal fun HomeView.folderCellAt(
     return if (allowEmpty || index in folder.apps.indices) index else -1
 }
 
-internal fun HomeView.folderTitleArea(): RectF = RectF(
-    folderPanel.left,
-    folderPanel.top - folderPanel.width() * 0.32f,
-    folderPanel.right,
-    folderPanel.top - dp(4f)
-)
+internal fun HomeView.folderTitleArea(): RectF {
+    val base = folderTitleBaseline()
+    val textPx = width * FOLDER_TITLE_SIZE
+
+    return RectF(
+        folderPanel.left,
+        base - textPx * 1.2f,
+        folderPanel.right,
+        base + textPx * 0.5f
+    )
+}

@@ -62,16 +62,17 @@ internal fun HomeView.startRename(folderId: String) {
             folderTitleTextSize(folder.name)
         )
         setTextColor(Color.WHITE)
-        // El texto arranca en el mismo punto que el título de la carpeta
-        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        // Texto centrado, igual que el título de la carpeta
+        gravity = Gravity.CENTER
         background = null
         setSingleLine(true)
         inputType = InputType.TYPE_CLASS_TEXT or
             InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         imeOptions = EditorInfo.IME_ACTION_DONE
         includeFontPadding = false
+        // Mismo margen a ambos lados para que el texto quede centrado
         setPadding(
-            (folderPanel.width() * FOLDER_INSET).toInt(),
+            (boxH * 0.9f).toInt(),
             0,
             (boxH * 0.9f).toInt(),
             0
