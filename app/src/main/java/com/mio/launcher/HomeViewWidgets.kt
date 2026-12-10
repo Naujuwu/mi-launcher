@@ -4373,8 +4373,12 @@ internal class HomeWidgets(
     internal fun renameWidget(item: WidgetItem) {
         val shown = activeOf(item)
 
+        val pkg = providerInfo(shown.id)?.provider?.packageName
+
         home.showRenameLabelDialog(
-            "Nombre del widget",
+            shown.label.ifEmpty { "Widget" },
+            "Widget",
+            pkg?.let { home.apps[it]?.icon },
             nameOf(shown),
             shown.label.ifEmpty { "Widget" },
             home.store.widgetNames.containsKey(shown.id)

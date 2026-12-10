@@ -6,6 +6,16 @@ import android.graphics.Paint
 import android.view.View
 import kotlin.math.min
 import android.app.AlertDialog
+import android.app.Dialog
+import android.graphics.Bitmap
+import android.graphics.Outline
+import android.graphics.drawable.ColorDrawable
+import android.view.ViewOutlineProvider
+import android.view.Window
+import android.view.WindowManager
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.text.InputType
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -209,48 +219,254 @@ internal fun HomeView.showRenameFolderDialog(folderId: String) {
         .show()
 }
 
-// Diálogo común para cambiar el nombre mostrado de una app o un widget.
-// onSave(null) = volver al nombre original
+// Diálogo para cambiar el nombre mostrado de una app o un widget: icono y
+// nombre arriba, campo de texto en medio, Cancel a la izquierda y Accept a
+// la derecha. onSave(null) = volver al nombre original
 internal fun HomeView.showRenameLabelDialog(
     title: String,
+    subtitle: String,
+    icon: Bitmap?,
     current: String,
     original: String,
     hasCustom: Boolean,
     onSave: (String?) -> Unit
 ) {
+    val dlg = Dialog(act)
+
+    dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+
+    val pad = dp(20f).toInt()
+
+    val root = LinearLayout(act).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(pad, pad, pad, pad)
+
+        background = GradientDrawable().apply {
+            setColor(0xFFFFFFFF.toInt())
+            cornerRadius = dp(32f)
+        }
+    }
+
+    // Cabecera: icono + nombre original + tipo
+    val header = LinearLayout(act).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+
+    if (icon != null) {
+        val iconSizePx = dp(48f).toInt()
+
+        val img = ImageView(act).apply {
+            setImageBitmap(icon)
+
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(
+                        0,
+                        0,
+                        view.width,
+                        view.height,
+                        view.width * 0.225f
+                    )
+                }
+            }
+
+            clipToOutline = true
+        }
+
+        header.addView(img, LinearLayout.LayoutParams(iconSizePx, iconSizePx))
+    }
+
+    val texts = LinearLayout(act).apply {
+        orientation = LinearLayout.VERTICAL
+
+        setPadding(
+            if (icon != null) dp(12f).toInt() else 0,
+            0,
+            0,
+            0
+        )
+    }
+
+    texts.addView(TextView(act).apply {
+        text = title
+        setTextColor(0xFF1C1C1E.toInt())
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(20f))
+        typeface = SfFont.bold()
+        setSingleLine(true)
+        ellipsize = android.text.TextUtils.TruncateAt.END
+    })
+
+    texts.addView(TextView(act).apply {
+        text = subtitle
+        setTextColor(0xFF8E8E93.toInt())
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(16f))
+        typeface = SfFont.regular()
+        setSingleLine(true)
+    })
+
+    header.addView(
+        texts,
+        LinearLayout.LayoutParams(
+            0,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            1f
+        )
+    )
+
+    root.addView(header)
+
+    // Campo de texto
     val input = EditText(act).apply {
         setText(current)
         setSelection(text.length)
         hint = original
+        setHintTextColor(0xFFB0B0B5.toInt())
+        setTextColor(0xFF1C1C1E.toInt())
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(18f))
+        typeface = SfFont.regular()
+        setSingleLine(true)
         inputType = InputType.TYPE_CLASS_TEXT or
             InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        setSingleLine(true)
+        imeOptions = EditorInfo.IME_ACTION_DONE
+        gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        includeFontPadding = false
+
+        setPadding(
+            dp(16f).toInt(),
+            dp(14f).toInt(),
+            dp(16f).toInt(),
+            dp(14f).toInt()
+        )
+
+        background = GradientDrawable().apply {
+            setColor(0xFFF2F2F7.toInt())
+            cornerRadius = dp(16f)
+        }
     }
 
-    val builder = AlertDialog.Builder(act)
-        .setTitle(title)
-        .setMessage("Original: $original")
-        .setView(input)
-        .setNegativeButton("Cancelar", null)
-        .setPositiveButton("Guardar") { _, _ ->
-            val name = input.text.toString().trim()
+    root.addView(
+        input,
+        LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(18f).toInt() }
+    )
 
-            // Vacío o igual al original: se quita el nombre personalizado
-            onSave(if (name.isEmpty() || name == original) null else name)
+    // Volver al nombre original (solo si hay uno personalizado)
+    if (hasCustom) {
+        val restore = TextView(act).apply {
+            text = "Restaurar nombre original"
+            setTextColor(0xFF0A84FF.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(15f))
+            typeface = SfFont.regular()
+            setPadding(dp(4f).toInt(), dp(10f).toInt(), dp(4f).toInt(), 0)
+
+            setOnClickListener {
+                dlg.dismiss()
+                onSave(null)
+            }
         }
 
-    if (hasCustom) {
-        builder.setNeutralButton("Restaurar") { _, _ -> onSave(null) }
+        root.addView(
+            restore,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
     }
 
-    builder.show()
+    fun pillButton(label: String, fill: Int, textColor: Int): TextView =
+        TextView(act).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextColor(textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, pillBtnText())
+            typeface = SfFont.bold()
+
+            background = GradientDrawable().apply {
+                setColor(fill)
+                cornerRadius = pillBtnH()
+            }
+        }
+
+    val cancel = pillButton("Cancel", 0xFFE9E9EE.toInt(), 0xFF1C1C1E.toInt())
+    val accept = pillButton("Accept", 0xFF0A84FF.toInt(), 0xFFFFFFFF.toInt())
+
+    val buttons = LinearLayout(act).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+
+    val pw = pillBtnW().toInt()
+    val ph = pillBtnH().toInt()
+
+    buttons.addView(cancel, LinearLayout.LayoutParams(pw, ph))
+
+    // Hueco entre los dos botones
+    buttons.addView(
+        View(act),
+        LinearLayout.LayoutParams(0, 1, 1f)
+    )
+
+    buttons.addView(accept, LinearLayout.LayoutParams(pw, ph))
+
+    root.addView(
+        buttons,
+        LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(20f).toInt() }
+    )
+
+    fun save() {
+        val name = input.text.toString().trim()
+
+        dlg.dismiss()
+
+        // Vacío o igual al original: se quita el nombre personalizado
+        onSave(if (name.isEmpty() || name == original) null else name)
+    }
+
+    cancel.setOnClickListener { dlg.dismiss() }
+    accept.setOnClickListener { save() }
+
+    input.setOnEditorActionListener { _, _, _ ->
+        save()
+        true
+    }
+
+    dlg.setContentView(root)
+
+    dlg.window?.apply {
+        setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        setDimAmount(0.45f)
+
+        setLayout(
+            minOf(this@showRenameLabelDialog.width * 0.88f, dp(380f)).toInt(),
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+
+        setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        )
+    }
+
+    dlg.show()
+
+    input.requestFocus()
+    input.selectAll()
 }
 
 internal fun HomeView.showRenameAppDialog(pkg: String) {
     val original = apps[pkg]?.label ?: pkg
 
     showRenameLabelDialog(
-        "Nombre de la app",
+        original,
+        "App",
+        apps[pkg]?.icon,
         appName(pkg),
         original,
         store.customNames.containsKey(pkg)
