@@ -298,6 +298,9 @@ class HomeView(internal val act: Activity) : View(act) {
     // Pantalla "Edit Wallpaper" (HomeViewWallpaperEdit.kt)
     internal val wallpaperEdit = WallpaperEditState()
 
+    // Panel inferior "Customize" (HomeViewCustomize.kt)
+    internal val customize = CustomizeState()
+
     // Para mantener los puntos de página visibles mientras se edita
     private var lastEditForDots = false
 
@@ -730,6 +733,8 @@ class HomeView(internal val act: Activity) : View(act) {
     // Botón Home
 
     fun goToFirstPage() {
+        if (customize.open) closeCustomize()
+
         if (wallpaperEdit.open) closeWallpaperEdit()
 
         if (pagesEdit.open) closePagesEdit()
@@ -753,6 +758,8 @@ class HomeView(internal val act: Activity) : View(act) {
 
     fun goBack() {
         when {
+            customize.open -> closeCustomize()
+
             wallpaperEdit.open -> closeWallpaperEdit()
 
             pagesEdit.open -> closePagesEdit()
@@ -1103,6 +1110,13 @@ class HomeView(internal val act: Activity) : View(act) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        drawHomeContent(canvas)
+
+        // Panel "Customize" por encima de todo
+        drawCustomize(canvas, customize.t)
+    }
+
+    private fun drawHomeContent(canvas: Canvas) {
         // Edit Wallpaper sustituye al inicio (con fundido)
         val wt = wallpaperEdit.t
 
@@ -1359,6 +1373,10 @@ class HomeView(internal val act: Activity) : View(act) {
             }
 
             return true
+        }
+
+        if (customize.open || customize.t > 0.01f) {
+            return handleCustomizeTouch(e)
         }
 
         if (wallpaperEdit.open || wallpaperEdit.t > 0.01f) {
