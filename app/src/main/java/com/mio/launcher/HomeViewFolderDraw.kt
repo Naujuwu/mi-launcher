@@ -111,7 +111,7 @@ internal const val FOLDER_INSET = 0.09f
 // (en la referencia hay ~0,31 del ancho del panel entre título y panel)
 internal fun HomeView.folderTitleBaseline(): Float =
     max(
-        folderPanel.top - folderPanel.width() * 0.31f,
+        folderPanel.top - folderPanel.width() * 0.25f,
         width * FOLDER_TITLE_SIZE * 1.3f
     )
 
@@ -131,7 +131,7 @@ internal fun HomeView.folderCount(): Int =
 // El panel siempre es de 3x3, como en iOS 26
 internal fun HomeView.folderRows(): Int = 3
 
-internal fun HomeView.folderIconSize(): Float = folderPanel.width() * 0.217f
+internal fun HomeView.folderIconSize(): Float = folderPanel.width() * 0.20f
 
 internal fun HomeView.folderCellH(): Float = folderPanel.width() * 0.331f
 
@@ -476,19 +476,26 @@ private fun HomeView.drawOpenFolderBody(c: Canvas) {
 
             // Nombre completo: si no cabe se reduce un poco la letra antes
             // de recortar con "…"
-            val fitted = cachedFolderLabel(appName(pkg), cellW - dp(2f))
-            val labelSize = folderLabelPaint.textSize
+            // Con iconos grandes las etiquetas se ocultan
+            val labelA = labelAlphaInt()
 
-            folderLabelPaint.textSize = labelSize * fitted.scale
+            if (labelA > 0) {
+                val fitted = cachedFolderLabel(appName(pkg), cellW - dp(2f))
+                val labelSize = folderLabelPaint.textSize
 
-            c.drawText(
-                fitted.text,
-                cx,
-                top + icon + folderPanel.width() * 0.056f,
-                folderLabelPaint
-            )
+                folderLabelPaint.textSize = labelSize * fitted.scale
+                folderLabelPaint.alpha = labelA
 
-            folderLabelPaint.textSize = labelSize
+                c.drawText(
+                    fitted.text,
+                    cx,
+                    top + icon + folderPanel.width() * 0.056f,
+                    folderLabelPaint
+                )
+
+                folderLabelPaint.alpha = 255
+                folderLabelPaint.textSize = labelSize
+            }
         }
 
         c.restore()
