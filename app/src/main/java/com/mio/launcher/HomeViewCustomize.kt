@@ -27,8 +27,9 @@ import kotlin.math.sqrt
 // Tocar una opción solo cambia la marca de selección; la función de cada
 // elemento se añadirá después.
 
-// Factor de tamaño de los iconos grandes (apps, widgets y dock)
-internal const val LARGE_ICON_SCALE = 1.19f
+// Factor de tamaño de los iconos grandes (apps, widgets y dock). Subirlo
+// hace crecer todo más; 1.0 = sin cambio
+internal const val LARGE_ICON_SCALE = 1.10f
 
 internal class CustomizeState {
     var open = false

@@ -346,13 +346,13 @@ private fun HomeView.libIconRect(h: LibHit): RectF {
     }
 
     if (r.width() >= baseIconSize * 1.2f) {
-        val off = (r.height() - baseIconSize - dp(18f)) / 2f
+        val off = (r.height() - iconSize - dp(18f)) / 2f
 
         return RectF(
-            r.centerX() - baseIconSize / 2f,
+            r.centerX() - iconSize / 2f,
             r.top + off,
-            r.centerX() + baseIconSize / 2f,
-            r.top + off + baseIconSize
+            r.centerX() + iconSize / 2f,
+            r.top + off + iconSize
         )
     }
 
@@ -874,6 +874,7 @@ internal fun HomeView.libBarRight(expanded: Boolean): Float =
 // Izquierda del texto cuando la lista está abierta: 46,7 pt desde la barra
 internal fun HomeView.libBarTextX(): Float = libBarSide() + 46.7f * libU()
 
+// La barra superior de la biblioteca no se mueve con los iconos grandes
 internal fun HomeView.libAreaTop(): Float =
     gridTop + (cellH - baseIconSize - dp(18f)) / 2f
 
@@ -1208,8 +1209,9 @@ private fun HomeView.drawLibraryOverview(
     val y = areaTop + libBarH() + dp(30f)
 
     val groups = lib.groups
-    val pad = cardW * 0.09f
-    val inner = cardW * 0.065f
+    // Con iconos grandes los iconos de cada tarjeta crecen un poco
+    val pad = cardW * (0.09f - 0.013f * largeP)
+    val inner = cardW * (0.065f - 0.0095f * largeP)
     val icon = (cardW - pad * 2f - inner) / 2f
 
     for (i in groups.indices) {
@@ -1398,14 +1400,14 @@ private fun HomeView.drawLibraryGroup(
 
     val pkgs = g.pkgs
     val title = g.name
-    val off = (cellH - baseIconSize - dp(18f)) / 2f
+    val off = (cellH - iconSize - dp(18f)) / 2f
     val rows = max(1, (pkgs.size + cols - 1) / cols)
 
     val baselineOff = dp(34f)
     val gapToIcons = dp(48f)
     val blockH = baselineOff + gapToIcons - off + rows * cellH
     val y0 = max(areaTop, height * 0.52f - blockH / 2f)
-    val iconLeft0 = gridLeft + (cellW - baseIconSize) / 2f
+    val iconLeft0 = gridLeft + (cellW - iconSize) / 2f
 
     c.drawText(title, iconLeft0, y0 + baselineOff, lib.title)
 
@@ -1421,9 +1423,9 @@ private fun HomeView.drawLibraryGroup(
         drawSlot(
             c,
             pkgs[i],
-            cellLeft + (cellW - baseIconSize) / 2f,
+            cellLeft + (cellW - iconSize) / 2f,
             iconTop,
-            baseIconSize,
+            iconSize,
             true
         )
 
@@ -1465,12 +1467,12 @@ internal fun HomeView.libLongPress() {
         val isCell = r.width() >= baseIconSize * 1.2f
 
         val icon = if (isCell) {
-            val off = (r.height() - baseIconSize - dp(18f)) / 2f
+            val off = (r.height() - iconSize - dp(18f)) / 2f
             RectF(
-                r.centerX() - baseIconSize / 2f,
+                r.centerX() - iconSize / 2f,
                 r.top + off,
-                r.centerX() + baseIconSize / 2f,
-                r.top + off + baseIconSize
+                r.centerX() + iconSize / 2f,
+                r.top + off + iconSize
             )
         } else {
             r
