@@ -28,7 +28,7 @@ import kotlin.math.sqrt
 // elemento se añadirá después.
 
 // Factor de tamaño de los iconos grandes (apps, widgets y dock)
-internal const val LARGE_ICON_SCALE = 1.2f
+internal const val LARGE_ICON_SCALE = 1.19f
 
 internal class CustomizeState {
     var open = false
