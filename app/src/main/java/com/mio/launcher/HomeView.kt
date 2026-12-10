@@ -1056,14 +1056,13 @@ class HomeView(internal val act: Activity) : View(act) {
         val availBottom = basePillTop - dp(12f)
         val avail = availBottom - availTop
 
-        // Con iconos grandes las filas se acercan (en iOS el paso de fila baja
-        // de ~0,25 a ~0,2375 del ancho) y los widgets quedan igual de
-        // alineados con los iconos
+        // Con iconos grandes las filas se acercan un poco para que los
+        // widgets sigan alineados con los iconos
         val baseCellH = minOf(avail / rows, w * 0.252f)
 
         cellH = minOf(
             avail / rows,
-            w * (0.252f - 0.0145f * largeP)
+            w * (0.252f - 0.0075f * largeP)
         )
 
         // La primera fila no se mueve: las filas se compactan hacia arriba
