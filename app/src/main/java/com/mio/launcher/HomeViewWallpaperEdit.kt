@@ -922,8 +922,8 @@ internal fun HomeView.drawWallpaperEdit(c: Canvas, t: Float) {
     c.drawColor(Color.BLACK)
 
     // ── Cancel / Done ──
-    val pillH = w * 0.0695f
-    val pillW = w * 0.171f
+    val pillH = pillBtnH()
+    val pillW = pillBtnW()
     val pillTop = topInset + dp(6f)
 
     val cancelRect = RectF(
@@ -2005,7 +2005,7 @@ private fun HomeView.drawWpPill(c: Canvas, rect: RectF, label: String) {
     c.drawRoundRect(rect, rad, rad, wpStroke)
 
     wpText.typeface = SfFont.bold()
-    wpText.textSize = width * 0.034f
+    wpText.textSize = pillBtnText()
     wpText.color = Color.WHITE
 
     val fm = wpText.fontMetrics

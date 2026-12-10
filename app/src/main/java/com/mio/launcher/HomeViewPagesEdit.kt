@@ -211,7 +211,7 @@ internal fun HomeView.drawPagesEdit(c: Canvas, t: Float) {
     val rows = (n + 1) / 2
     val content = rows * rowH + (rows - 1) * rowGap
 
-    val doneH = dp(34f)
+    val doneH = pillBtnH()
     val topLimit = editPillTop() + doneH + dp(24f)
     val avail = height - topLimit - dp(40f)
 
@@ -383,7 +383,7 @@ internal fun HomeView.drawPagesEdit(c: Canvas, t: Float) {
     c.restore()
 
     // Botón Done: texto negro, como el resto de menús
-    val dw = dp(76f)
+    val dw = pillBtnW()
     val right = width - dp(EDIT_PILL_MARGIN_DP)
     val dTop = editPillTop()
 
@@ -393,7 +393,7 @@ internal fun HomeView.drawPagesEdit(c: Canvas, t: Float) {
     c.drawRoundRect(pe.doneRect, doneH / 2f, doneH / 2f, menu.panelBorder)
 
     peDonePaint.typeface = SfFont.bold()
-    peDonePaint.textSize = dp(15f)
+    peDonePaint.textSize = pillBtnText()
     peDonePaint.color = EDIT_PILL_GLYPH
 
     val fm = peDonePaint.fontMetrics

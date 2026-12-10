@@ -315,10 +315,19 @@ internal const val EDIT_PILL_GLYPH = 0xFF111111.toInt()
 internal const val EDIT_PILL_BRUSH_BOX = 16f
 internal const val EDIT_PILL_CHECK_BOX = 13f
 
+// Medida única de TODAS las píldoras (Edit, Done, Cancel...): la de los
+// botones Cancel / Done de la pantalla de fondo de pantalla
+internal fun HomeView.pillBtnW(): Float = width * 0.171f
+
+internal fun HomeView.pillBtnH(): Float = width * 0.0695f
+
+// Tamaño del texto dentro de las píldoras
+internal fun HomeView.pillBtnText(): Float = width * 0.034f
+
 // Píldora "Edit" (pincel): misma medida y altura que "Done", a la izquierda
 internal fun HomeView.drawEditPill(c: Canvas) {
-    val w = dp(72f)
-    val h = dp(32f)
+    val w = pillBtnW()
+    val h = pillBtnH()
 
     val left = dp(EDIT_PILL_MARGIN_DP)
     val top = editPillTop()

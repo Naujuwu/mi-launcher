@@ -1416,8 +1416,8 @@ private fun drawSizeGlyph(c: Canvas, cx: Float, base: Float, i: Int, u: Float) {
 
 // Botón "Done" para salir del modo de edición
 internal fun HomeView.drawEditDone(c: Canvas) {
-    val w = dp(72f)
-    val h = dp(32f)
+    val w = pillBtnW()
+    val h = pillBtnH()
 
     val right = width - dp(EDIT_PILL_MARGIN_DP)
     val top = editPillTop()
