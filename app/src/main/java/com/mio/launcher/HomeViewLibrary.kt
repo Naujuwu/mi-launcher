@@ -345,14 +345,14 @@ private fun HomeView.libIconRect(h: LibHit): RectF {
         return RectF(side, top, side + il, top + il)
     }
 
-    if (r.width() >= iconSize * 1.2f) {
-        val off = (r.height() - iconSize - dp(18f)) / 2f
+    if (r.width() >= baseIconSize * 1.2f) {
+        val off = (r.height() - baseIconSize - dp(18f)) / 2f
 
         return RectF(
-            r.centerX() - iconSize / 2f,
+            r.centerX() - baseIconSize / 2f,
             r.top + off,
-            r.centerX() + iconSize / 2f,
-            r.top + off + iconSize
+            r.centerX() + baseIconSize / 2f,
+            r.top + off + baseIconSize
         )
     }
 
@@ -875,7 +875,7 @@ internal fun HomeView.libBarRight(expanded: Boolean): Float =
 internal fun HomeView.libBarTextX(): Float = libBarSide() + 46.7f * libU()
 
 internal fun HomeView.libAreaTop(): Float =
-    gridTop + (cellH - iconSize - dp(18f)) / 2f
+    gridTop + (cellH - baseIconSize - dp(18f)) / 2f
 
 private fun HomeView.libEnsureMasks(areaTop: Float) {
     val bar = libHasBar()
@@ -1398,14 +1398,14 @@ private fun HomeView.drawLibraryGroup(
 
     val pkgs = g.pkgs
     val title = g.name
-    val off = (cellH - iconSize - dp(18f)) / 2f
+    val off = (cellH - baseIconSize - dp(18f)) / 2f
     val rows = max(1, (pkgs.size + cols - 1) / cols)
 
     val baselineOff = dp(34f)
     val gapToIcons = dp(48f)
     val blockH = baselineOff + gapToIcons - off + rows * cellH
     val y0 = max(areaTop, height * 0.52f - blockH / 2f)
-    val iconLeft0 = gridLeft + (cellW - iconSize) / 2f
+    val iconLeft0 = gridLeft + (cellW - baseIconSize) / 2f
 
     c.drawText(title, iconLeft0, y0 + baselineOff, lib.title)
 
@@ -1421,9 +1421,9 @@ private fun HomeView.drawLibraryGroup(
         drawSlot(
             c,
             pkgs[i],
-            cellLeft + (cellW - iconSize) / 2f,
+            cellLeft + (cellW - baseIconSize) / 2f,
             iconTop,
-            iconSize,
+            baseIconSize,
             true
         )
 
@@ -1462,15 +1462,15 @@ internal fun HomeView.libLongPress() {
             return
         }
 
-        val isCell = r.width() >= iconSize * 1.2f
+        val isCell = r.width() >= baseIconSize * 1.2f
 
         val icon = if (isCell) {
-            val off = (r.height() - iconSize - dp(18f)) / 2f
+            val off = (r.height() - baseIconSize - dp(18f)) / 2f
             RectF(
-                r.centerX() - iconSize / 2f,
+                r.centerX() - baseIconSize / 2f,
                 r.top + off,
-                r.centerX() + iconSize / 2f,
-                r.top + off + iconSize
+                r.centerX() + baseIconSize / 2f,
+                r.top + off + baseIconSize
             )
         } else {
             r

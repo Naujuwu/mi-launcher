@@ -295,6 +295,10 @@ internal class WidgetItem(
     var lastT = -1
     var lastW = -1
     var lastH = -1
+
+    // Último tamaño comunicado al proveedor del widget
+    var notifiedW = -1
+    var notifiedH = -1
 }
 
 // Para llegar al controlador desde HomeView sin tocar HomeView.kt
@@ -466,7 +470,11 @@ internal class HomeRoot(
 
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             // Las pills van siempre primero: da igual qué haya debajo
-            target = if (w.pillCovers(ev.x, ev.y)) {
+            target = if (
+                w.home.customize.open ||
+                w.home.customize.t > 0.001f ||
+                w.pillCovers(ev.x, ev.y)
+            ) {
                 w.home
             } else if (w.menuLeader != null || w.wantsTouch(ev.x, ev.y)) {
                 w.layer
@@ -1389,12 +1397,20 @@ internal class WidgetLayer(
                     c.clipOutPath(labelClip)
                 }
 
-                c.drawText(
-                    shown,
-                    midX,
-                    bottom + home.dp(17f),
-                    home.labelPaint
-                )
+                val la = home.labelAlphaInt()
+
+                if (la > 0) {
+                    home.labelPaint.alpha = la
+
+                    c.drawText(
+                        shown,
+                        midX,
+                        bottom + home.dp(17f),
+                        home.labelPaint
+                    )
+
+                    home.labelPaint.alpha = 255
+                }
 
                 if (saved >= 0) c.restoreToCount(saved)
 
@@ -4453,6 +4469,18 @@ internal class HomeWidgets(
         if (layer.alpha != shownAlpha) layer.alpha = shownAlpha
         if (root.dragOverlay.alpha != shownAlpha) root.dragOverlay.alpha = shownAlpha
 
+        // Panel "Customize": los widgets no se dibujan encima del panel
+        if (home.customize.t > 0.001f) {
+            val ct = home.customize.panel.top.toInt().coerceIn(0, layer.height)
+            val cur = layer.clipBounds
+
+            if (cur == null || cur.bottom != ct || cur.right != layer.width) {
+                layer.clipBounds = Rect(0, 0, layer.width, ct)
+            }
+        } else if (layer.clipBounds != null) {
+            layer.clipBounds = null
+        }
+
         // Carpeta abierta: mismo radio que el desenfoque del resto del inicio
         // (HomeView.onDraw) y crece / baja con folderProgress. Edit Stack tiene
         // su propio desenfoque (applyStackBlur), así que no se pisa.
@@ -4541,15 +4569,25 @@ internal class HomeWidgets(
 
                 v.layoutParams = lp
 
-                // Para que el widget elija el diseño que mejor le cabe
-                if (v is AppWidgetHostView) {
-                    val wd = (wPx / density).roundToInt().coerceAtLeast(1)
-                    val hd = (hPx / density).roundToInt().coerceAtLeast(1)
+            }
 
-                    // Min y max iguales: el proveedor recibe el tamaño real
-                    // del hueco, sin un rango ambiguo que provoque otro layout.
-                    v.updateAppWidgetSize(Bundle(), wd, hd, wd, hd)
-                }
+            // Para que el widget elija el diseño que mejor le cabe. Mientras
+            // los iconos grandes se animan no se avisa en cada fotograma: se
+            // avisa una vez al terminar
+            if (
+                v is AppWidgetHostView &&
+                !home.scaleAnimating &&
+                (wPx != item.notifiedW || hPx != item.notifiedH)
+            ) {
+                item.notifiedW = wPx
+                item.notifiedH = hPx
+
+                val wd = (wPx / density).roundToInt().coerceAtLeast(1)
+                val hd = (hPx / density).roundToInt().coerceAtLeast(1)
+
+                // Min y max iguales: el proveedor recibe el tamaño real
+                // del hueco, sin un rango ambiguo que provoque otro layout.
+                v.updateAppWidgetSize(Bundle(), wd, hd, wd, hd)
             }
 
             val shift = pageShift(item)

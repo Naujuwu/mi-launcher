@@ -27,6 +27,9 @@ import kotlin.math.sqrt
 // Tocar una opción solo cambia la marca de selección; la función de cada
 // elemento se añadirá después.
 
+// Factor de tamaño de los iconos grandes (apps, widgets y dock)
+internal const val LARGE_ICON_SCALE = 1.2f
+
 internal class CustomizeState {
     var open = false
 
@@ -40,6 +43,10 @@ internal class CustomizeState {
     // Zonas de toque (se actualizan al dibujar)
     val panel = RectF()
     val items = Array(4) { RectF() }
+
+    // Zona del icono de dos cuadros (iconos grandes sí / no)
+    val toggle = RectF()
+    var pressToggle = false
 
     var pressItem = -1
     var pressOutside = false
@@ -167,7 +174,7 @@ private fun HomeView.layoutCustomize(t: Float): Float {
 
     val margin = dp(8f)
     val pw = w - margin * 2f
-    val ph = pw * 0.56f
+    val ph = pw * 0.52f
 
     val bottomGap = margin + min(bottomInset, dp(40f)) * 0.4f
     val restTop = h - bottomGap - ph
@@ -254,11 +261,22 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
     c.drawRoundRect(cs.panel, radius, radius, cuRim)
 
     // Cabecera: sol a la izquierda, título al centro, dos cuadros a la derecha
-    val headerY = top + ph * 0.15f
+    val headerY = top + ph * 0.155f
     val iconS = pw * 0.056f
 
     drawSunGlyph(c, left + pw * 0.09f, headerY, iconS)
-    drawSquaresGlyph(c, left + pw - pw * 0.09f, headerY, iconS)
+
+    val gx = left + pw - pw * 0.09f
+    val gs = iconS * 1.3f
+
+    cs.toggle.set(gx - gs, headerY - gs, gx + gs, headerY + gs)
+
+    // Con iconos grandes activados el icono queda marcado
+    if (largeOn) {
+        c.drawCircle(gx, headerY, gs * 0.85f, cuPill)
+    }
+
+    drawSquaresGlyph(c, gx, headerY, gs)
 
     cuTitle.typeface = SfFont.bold()
     cuTitle.textSize = pw * 0.043f
@@ -273,18 +291,19 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
 
     // Opciones (iconos más grandes)
     val sample = customizeSampleIcon()
-    val iconSize = pw * 0.185f
-    val iconTop = top + ph * 0.285f
-    val labelY = top + ph * 0.775f
+    // Mismo tamaño que los iconos del inicio
+    val iconSz = iconSize
+    val iconTop = top + ph * 0.30f
+    val labelY = top + ph * 0.745f
 
     cuLabel.textSize = pw * 0.036f
     cuLabel.setShadowLayer(dp(3f), 0f, dp(1f), 0x55000000)
 
     for (i in 0 until 4) {
         val cx = left + pw * (0.16f + i * 0.227f)
-        val il = cx - iconSize / 2f
+        val il = cx - iconSz / 2f
 
-        drawStyleIcon(c, sample, i, il, iconTop, iconSize)
+        drawStyleIcon(c, sample, i, il, iconTop, iconSz)
 
         val selected = i == cs.selected
 
@@ -480,9 +499,10 @@ private fun cuProcess(src: Bitmap, style: Int): Bitmap {
         when (style) {
             1 -> {
                 // Dark
-                val dbr = br * 0.16f + 0.05f
-                val dbg = bg * 0.16f + 0.05f
-                val dbb = bb * 0.16f + 0.05f
+                // Fondo totalmente oscuro y neutro (como iOS)
+                val dbr = 0.06f
+                val dbg = 0.06f
+                val dbb = 0.07f
 
                 // Dibujo blanco/gris → color de acento; colorido → se queda
                 val rec = 1f - cuSmooth((sat - 0.22f) / 0.4f)
@@ -587,7 +607,7 @@ private fun HomeView.drawStyleIcon(
 
     // Sin icono de ejemplo: un cuadro con degradado
     val colors = when (style) {
-        1 -> intArrayOf(0xFF3A3A3C.toInt(), 0xFF111113.toInt())
+        1 -> intArrayOf(0xFF161618.toInt(), 0xFF0A0A0B.toInt())
         2 -> intArrayOf(0x00FFFFFF, 0x00FFFFFF)
         3 -> intArrayOf(0xFF5B7FD6.toInt(), 0xFF2E4A9E.toInt())
         else -> intArrayOf(0xFF3FA2F6.toInt(), 0xFF1769D6.toInt())
@@ -674,6 +694,7 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
 
     when (e.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
+            cs.pressToggle = cs.open && cs.toggle.contains(e.x, e.y)
             cs.pressItem = if (cs.open) customizeItemAt(e.x, e.y) else -1
             cs.pressOutside = cs.open && !cs.panel.contains(e.x, e.y)
         }
@@ -682,7 +703,11 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
             if (cs.open) {
                 val hit = customizeItemAt(e.x, e.y)
 
-                if (cs.pressItem >= 0 && hit == cs.pressItem) {
+                if (cs.pressToggle && cs.toggle.contains(e.x, e.y)) {
+                    // Iconos grandes: alterna tamaño y etiquetas
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    setLargeIcons(!largeOn)
+                } else if (cs.pressItem >= 0 && hit == cs.pressItem) {
                     if (cs.selected != hit) {
                         cs.selected = hit
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -695,10 +720,12 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
             }
 
             cs.pressItem = -1
+            cs.pressToggle = false
             cs.pressOutside = false
         }
 
         MotionEvent.ACTION_CANCEL -> {
+            cs.pressToggle = false
             cs.pressItem = -1
             cs.pressOutside = false
         }

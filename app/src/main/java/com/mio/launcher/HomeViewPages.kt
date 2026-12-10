@@ -167,9 +167,11 @@ private fun HomeView.drawSlotContent(
     if (store.isFolderSlot(slot)) {
         drawFolderIcon(c, slot, left, top, size)
 
-        if (showLabel) {
+        if (showLabel && labelAlphaInt() > 0) {
             val folder = store.getFolderFromSlot(slot)
             val name = folder?.name ?: "Carpeta"
+
+            labelPaint.alpha = labelAlphaInt()
 
             c.drawText(
                 fit(name, cellW - dp(6f)),
@@ -177,6 +179,8 @@ private fun HomeView.drawSlotContent(
                 top + size + dp(17f),
                 labelPaint
             )
+
+            labelPaint.alpha = 255
         }
         return
     }
@@ -200,7 +204,7 @@ private fun HomeView.drawSlotContent(
         drawBadge(c, slot, left, top)
     }
 
-    if (showLabel) {
+    if (showLabel && labelAlphaInt() > 0) {
         val shown = app.shown ?: fit(
             appName(slot),
             cellW - dp(6f)
@@ -208,12 +212,16 @@ private fun HomeView.drawSlotContent(
             app.shown = it
         }
 
+        labelPaint.alpha = labelAlphaInt()
+
         c.drawText(
             shown,
             left + size / 2f,
             top + size + dp(17f),
             labelPaint
         )
+
+        labelPaint.alpha = 255
     }
 }
 
