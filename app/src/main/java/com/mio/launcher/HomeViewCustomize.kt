@@ -43,8 +43,17 @@ internal class CustomizeState {
 
 private val CU_LABELS = arrayOf("Default", "Dark", "Clear", "Tinted")
 
+// Panel (con shader): su color/alpha de Paint debe quedarse opaco, porque
+// el alpha de la Paint multiplica al del shader
+private val cuPanel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.FILL
+    color = Color.BLACK
+}
+
+// Iconos de muestra (relleno plano o con su propio shader)
 private val cuFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.FILL
+    color = Color.BLACK
 }
 
 private val cuRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -228,19 +237,20 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
     val radius = ph * 0.2f
 
     // Cristal: relleno azulado translúcido con un leve degradado y borde fino
-    cuFill.shader = LinearGradient(
+    // Casi opaco, para que no se vean el dock ni los puntos de página detrás
+    cuPanel.shader = LinearGradient(
         0f,
         top,
         0f,
         top + ph,
-        intArrayOf(0xC4568CB0.toInt(), 0xC44A7399.toInt()),
+        intArrayOf(0xE6578DB1.toInt(), 0xE64B7399.toInt()),
         null,
         Shader.TileMode.CLAMP
     )
 
-    c.drawRoundRect(cs.panel, radius, radius, cuFill)
+    c.drawRoundRect(cs.panel, radius, radius, cuPanel)
 
-    cuFill.shader = null
+    cuPanel.shader = null
 
     cuRim.strokeWidth = dp(1f)
     c.drawRoundRect(cs.panel, radius, radius, cuRim)
@@ -265,8 +275,8 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
     // Opciones
     val sample = customizeSampleIcon()
     val iconSize = pw * 0.15f
-    val iconTop = top + ph * 0.34f
-    val labelY = top + ph * 0.757f
+    val iconTop = top + ph * 0.33f
+    val labelY = top + ph * 0.74f
 
     cuLabel.textSize = pw * 0.033f
 
@@ -326,6 +336,7 @@ private fun HomeView.drawStyleIcon(
     if (style == 2) {
         cuFill.color = 0x38FFFFFF
         c.drawPath(squirclePath(left, top, size), cuFill)
+        cuFill.color = Color.BLACK
     }
 
     if (sample != null) {
@@ -389,28 +400,32 @@ private fun HomeView.drawSunGlyph(c: Canvas, cx: Float, cy: Float, s: Float) {
     }
 }
 
-// Dos cuadros: uno pequeño relleno y uno grande con contorno
+// Dos cuadros (como en iOS): uno pequeño relleno a la izquierda y uno grande
+// con contorno a la derecha, separados y alineados por abajo
 private fun HomeView.drawSquaresGlyph(
     c: Canvas,
     cx: Float,
     cy: Float,
     s: Float
 ) {
-    val big = s * 0.82f
-    val small = s * 0.4f
+    val big = s * 0.62f
+    val small = big * 0.5f
+    val gap = big * 0.22f
 
-    val right = cx + s * 0.5f
+    val total = small + gap + big
+
+    val l = cx - total / 2f
     val bottom = cy + big / 2f
 
     cuStroke.strokeWidth = max(dp(1.6f), s * 0.07f)
 
-    cuRect.set(right - big, bottom - big, right, bottom)
+    cuRect.set(l, bottom - small, l + small, bottom)
+    c.drawRoundRect(cuRect, small * 0.3f, small * 0.3f, cuSolid)
+
+    val bl = l + small + gap
+
+    cuRect.set(bl, bottom - big, bl + big, bottom)
     c.drawRoundRect(cuRect, big * 0.3f, big * 0.3f, cuStroke)
-
-    val sl = right - big - small * 0.5f
-
-    cuRect.set(sl, bottom - small, sl + small, bottom)
-    c.drawRoundRect(cuRect, small * 0.32f, small * 0.32f, cuSolid)
 }
 
 // ── Toques ──
