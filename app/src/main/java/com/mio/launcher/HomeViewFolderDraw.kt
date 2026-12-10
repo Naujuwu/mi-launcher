@@ -461,6 +461,9 @@ private fun HomeView.drawOpenFolderBody(c: Canvas) {
 
             drawBadge(c, pkg, left, top, icon)
 
+            // Modo edición: "−" en cada app de la carpeta
+            if (editMode) drawEditBadge(c, left, top, icon)
+
             c.drawText(
                 cachedFolderLabel(
                     appName(pkg),

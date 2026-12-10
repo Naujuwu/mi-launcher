@@ -50,7 +50,7 @@ private fun badgeCx(left: Float, size: Float): Float = left + size * 0.04f
 
 private fun badgeCy(top: Float, size: Float): Float = top + size * 0.04f
 
-private fun HomeView.drawEditBadge(
+internal fun HomeView.drawEditBadge(
     c: Canvas,
     left: Float,
     top: Float,
@@ -155,6 +155,46 @@ internal fun HomeView.drawEditBadges(c: Canvas) {
 
         drawEditBadge(c, left, top, dockIcon)
     }
+}
+
+// Toque sobre el "−" de una app dentro de la carpeta abierta (modo edición)
+internal fun HomeView.folderBadgeTap(
+    x: Float,
+    y: Float,
+    folder: com.mio.launcher.models.AppFolder
+): Boolean {
+    val cellW = folderPanel.width() * 0.30f
+    val icon = folderIconSize()
+    val slack = dp(8f)
+
+    for (i in 0 until 9) {
+        val index = folderPage * 9 + i
+
+        if (index >= folder.apps.size) break
+
+        val pkg = folder.apps[index]
+
+        if (!apps.containsKey(pkg)) continue
+
+        val cx = folderPanel.left + folderPanel.width() * 0.20f +
+            (i % 3) * cellW
+
+        val left = cx - icon / 2f
+        val top = folderGridTop() + (i / 3) * folderCellH()
+
+        val d = hypot(
+            x - badgeCx(left, icon),
+            y - badgeCy(top, icon)
+        )
+
+        if (d <= badgeRadius(icon) + slack) {
+            openRemoveAlert(pkg, true)
+
+            return true
+        }
+    }
+
+    return false
 }
 
 // Toque sobre el nombre de una app o carpeta en modo edición: abre el

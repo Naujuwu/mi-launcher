@@ -144,6 +144,13 @@ internal fun HomeView.handleFolderTouch(e: MotionEvent): Boolean {
                 return true
             }
 
+            // En edición solo funciona el "−": tocar una app no la abre
+            if (editMode) {
+                folderBadgeTap(e.x, e.y, folder)
+
+                return true
+            }
+
             val index = folderCellAt(e.x, e.y)
 
             if (index >= 0) {
