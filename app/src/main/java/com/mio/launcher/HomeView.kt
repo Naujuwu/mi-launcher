@@ -991,7 +991,9 @@ class HomeView(internal val act: Activity) : View(act) {
         // Proporciones medidas sobre el Dock de iOS 27 (en unidades de icono):
         // margen interior 0,305 en los cuatro lados, alto 1,61 y los iconos
         // repartidos con el paso de siempre
-        val dockPad = dockIcon * 0.353f
+        // El margen interior del Dock no crece con los iconos grandes (en iOS
+        // solo crece el icono), así el Dock sube lo justo
+        val dockPad = baseIconSize * 0.353f
         val dockH = dockIcon + 2f * dockPad
         val dockSlot = w * 0.2205f
         val dockSide = maxOf(
@@ -1054,12 +1056,18 @@ class HomeView(internal val act: Activity) : View(act) {
         val availBottom = basePillTop - dp(12f)
         val avail = availBottom - availTop
 
+        // Con iconos grandes las filas se acercan (en iOS el paso de fila baja
+        // de ~0,25 a ~0,2375 del ancho) y los widgets quedan igual de
+        // alineados con los iconos
+        val baseCellH = minOf(avail / rows, w * 0.252f)
+
         cellH = minOf(
             avail / rows,
-            w * 0.252f
+            w * (0.252f - 0.0145f * largeP)
         )
 
-        gridTop = availTop + (avail - cellH * rows) / 2f
+        // La primera fila no se mueve: las filas se compactan hacia arriba
+        gridTop = availTop + (avail - baseCellH * rows) / 2f
 
         for (a in apps.values) {
             a.shown = null
