@@ -594,13 +594,7 @@ internal fun HomeView.handleEditMenuTouch(e: MotionEvent): Boolean {
 
             EM_PAGES -> openPagesEdit()
 
-            EM_CUSTOMIZE -> {
-                Toast.makeText(
-                    act,
-                    emLabels[picked] + ": próximamente",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
+            EM_CUSTOMIZE -> openCustomize()
         }
     } else if (e.actionMasked == MotionEvent.ACTION_CANCEL) {
         closeEditMenu()
