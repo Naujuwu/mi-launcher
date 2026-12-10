@@ -86,7 +86,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
     // Tamaño normal de los iconos del inicio
     internal val baseIconSize =
-        (resources.displayMetrics.widthPixels * 0.16f).toInt().toFloat()
+        (resources.displayMetrics.widthPixels * 0.1624f).toInt().toFloat()
 
     // Los iconos se dibujan en el tamaño máximo (iconos grandes) para que no
     // se vean borrosos al crecer
@@ -988,14 +988,13 @@ class HomeView(internal val act: Activity) : View(act) {
 
         if (w == 0f || h == 0f) return
 
-        // Proporciones medidas sobre el Dock de iOS 27 (en unidades de icono):
-        // margen interior 0,305 en los cuatro lados, alto 1,61 y los iconos
-        // repartidos con el paso de siempre
-        // El margen interior del Dock no crece con los iconos grandes (en iOS
-        // solo crece el icono), así el Dock sube lo justo
-        val dockPad = baseIconSize * 0.353f
+        // Proporciones medidas sobre una captura de iOS (ancho 1170): margen
+        // interior de ~0,0415 del ancho (0,26 del icono) en los cuatro lados
+        // y los iconos del Dock alineados con las columnas del inicio. El
+        // margen no crece con los iconos grandes (solo crece el icono)
+        val dockPad = baseIconSize * 0.26f
         val dockH = dockIcon + 2f * dockPad
-        val dockSlot = w * 0.2205f
+        val dockSlot = w * 0.231f * (1f - 0.05f * largeP)
         val dockSide = maxOf(
             (w / 2f - 2f * dockSlot) +
                 (dockSlot - dockIcon) / 2f - dockPad,
@@ -1022,7 +1021,7 @@ class HomeView(internal val act: Activity) : View(act) {
             Shader.TileMode.CLAMP
         )
 
-        dockPitch = w * 0.2205f
+        dockPitch = dockSlot
         dockLeft = w / 2f - 2f * dockPitch
 
         // Pill de Search: 0,463 del icono de alto, como en iOS 27
