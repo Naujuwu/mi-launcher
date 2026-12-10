@@ -1257,7 +1257,19 @@ internal class WidgetLayer(
     private fun editUp(ev: MotionEvent) {
         val item = dragItem
 
-        if (item == null) return
+        if (item == null) {
+            // Toque (sin arrastrar) sobre el nombre de un widget: renombrar
+            if (
+                !dragging &&
+                !longFired &&
+                abs(ev.x - downX) <= slop &&
+                abs(ev.y - downY) <= slop
+            ) {
+                w.labelItemAt(ev.x, ev.y)?.let { w.renameWidget(it) }
+            }
+
+            return
+        }
 
         if (dragging) {
             w.dropWidget(item, dragDx, dragDy)
@@ -1335,7 +1347,7 @@ internal class WidgetLayer(
             val labelText = if (w.menuLeader === item || item.page == TODAY_PAGE) {
                 ""
             } else {
-                w.activeOf(item).label
+                w.nameOf(w.activeOf(item))
             }
 
             val shown = if (labelText.isNotEmpty()) {
@@ -3065,7 +3077,7 @@ internal class HomeWidgets(
         mLabels.clear()
 
         mKinds.add(WM_CONFIG)
-        mLabels.add("Edit \u201c" + shown.label.ifEmpty { "Widget" } + "\u201d")
+        mLabels.add("Edit \u201c" + nameOf(shown).ifEmpty { "Widget" } + "\u201d")
 
         if (stack) {
             mKinds.add(WM_STACK)
@@ -3911,7 +3923,7 @@ internal class HomeWidgets(
             return
         }
 
-        val name = item.label
+        val name = nameOf(item)
 
         home.openConfirmAlert(
             if (name.isEmpty()) {
@@ -3927,6 +3939,8 @@ internal class HomeWidgets(
     }
 
     internal fun removeWidget(item: WidgetItem) {
+        home.store.widgetNames.remove(item.id)
+
         dropItem(item)
 
         // Los widgets de abajo suben a tapar el hueco
@@ -4317,13 +4331,60 @@ internal class HomeWidgets(
 
         val slack = if (home.editMode) home.iconSize * BADGE_R else 0f
 
-        val item = itemAt(x, y, slack) ?: return false
+        val item = itemAt(x, y, slack)
+            ?: return home.editMode && labelItemAt(x, y) != null
 
         if (!home.editMode) return true
 
         // En edición el margen extra solo sirve para alcanzar el "−";
         // el resto del espacio vacío es de HomeView (salir de edición, etc.)
         return itemAt(x, y, 0f) != null || badgeHit(item, x, y)
+    }
+
+    // Nombre que se muestra del widget: el personalizado o el de la app
+    internal fun nameOf(item: WidgetItem): String =
+        home.store.widgetNames[item.id] ?: item.label
+
+    // Widget cuyo nombre (bajo el widget) está en (x, y). No hay nombres en
+    // la página de Widgets
+    internal fun labelItemAt(x: Float, y: Float): WidgetItem? {
+        refreshPlacements()
+
+        for (item in items.values) {
+            if (item.stackLeader >= 0 || item.page == TODAY_PAGE) continue
+            if (item.view == null || !baseRect(item, tmp)) continue
+            if (nameOf(activeOf(item)).isEmpty()) continue
+
+            val s = pageShift(item)
+
+            if (
+                x >= tmp.left + s &&
+                x <= tmp.right + s &&
+                y >= tmp.bottom + home.dp(2f) &&
+                y <= tmp.bottom + home.dp(28f)
+            ) {
+                return item
+            }
+        }
+
+        return null
+    }
+
+    internal fun renameWidget(item: WidgetItem) {
+        val shown = activeOf(item)
+
+        home.showRenameLabelDialog(
+            "Nombre del widget",
+            nameOf(shown),
+            shown.label.ifEmpty { "Widget" },
+            home.store.widgetNames.containsKey(shown.id)
+        ) { name ->
+            home.store.setWidgetName(shown.id, name)
+
+            layer.invalidate()
+            root.dragOverlay.invalidate()
+            home.invalidate()
+        }
     }
 
     internal fun badgeHit(item: WidgetItem, x: Float, y: Float): Boolean {

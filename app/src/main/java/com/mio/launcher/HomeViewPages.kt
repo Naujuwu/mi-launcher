@@ -202,7 +202,7 @@ private fun HomeView.drawSlotContent(
 
     if (showLabel) {
         val shown = app.shown ?: fit(
-            app.label,
+            appName(slot),
             cellW - dp(6f)
         ).also {
             app.shown = it

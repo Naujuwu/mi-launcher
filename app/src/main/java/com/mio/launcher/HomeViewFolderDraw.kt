@@ -462,7 +462,7 @@ private fun HomeView.drawOpenFolderBody(c: Canvas) {
 
             c.drawText(
                 cachedFolderLabel(
-                    app.label,
+                    appName(pkg),
                     cellW - dp(6f)
                 ),
                 cx,

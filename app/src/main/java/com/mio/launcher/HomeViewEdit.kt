@@ -157,6 +157,45 @@ internal fun HomeView.drawEditBadges(c: Canvas) {
     }
 }
 
+// Toque sobre el nombre de una app o carpeta en modo edición: abre el
+// diálogo para cambiarlo
+internal fun HomeView.editLabelTap(x: Float, y: Float): Boolean {
+    if (libOnPage()) return false
+
+    val page = store.pages.getOrNull(currentPage) ?: return false
+    val idx = gridCellAt(x, y)
+
+    if (idx < 0) return false
+
+    val slot = page.getOrNull(idx) ?: return false
+
+    if (store.isWidgetSlot(slot)) return false
+
+    val yy = y + pageScrollY(currentPage)
+
+    val iconTop = gridTop + (idx / cols) * cellH +
+        (cellH - iconSize - dp(18f)) / 2f
+
+    val labelTop = iconTop + iconSize
+    val labelBottom = labelTop + dp(28f)
+
+    if (yy < labelTop || yy > labelBottom) return false
+
+    if (store.isFolderSlot(slot)) {
+        val id = store.folderIdFromSlot(slot) ?: return false
+
+        showRenameFolderDialog(id)
+
+        return true
+    }
+
+    if (!apps.containsKey(slot)) return false
+
+    showRenameAppDialog(slot)
+
+    return true
+}
+
 // Toque sobre un "−": abre el diálogo de Remove App
 internal fun HomeView.editBadgeTap(x: Float, y: Float): Boolean {
     if (libOnPage()) return false

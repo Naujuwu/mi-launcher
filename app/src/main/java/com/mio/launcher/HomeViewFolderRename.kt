@@ -209,4 +209,59 @@ internal fun HomeView.showRenameFolderDialog(folderId: String) {
         .show()
 }
 
+// Diálogo común para cambiar el nombre mostrado de una app o un widget.
+// onSave(null) = volver al nombre original
+internal fun HomeView.showRenameLabelDialog(
+    title: String,
+    current: String,
+    original: String,
+    hasCustom: Boolean,
+    onSave: (String?) -> Unit
+) {
+    val input = EditText(act).apply {
+        setText(current)
+        setSelection(text.length)
+        hint = original
+        inputType = InputType.TYPE_CLASS_TEXT or
+            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        setSingleLine(true)
+    }
+
+    val builder = AlertDialog.Builder(act)
+        .setTitle(title)
+        .setMessage("Original: $original")
+        .setView(input)
+        .setNegativeButton("Cancelar", null)
+        .setPositiveButton("Guardar") { _, _ ->
+            val name = input.text.toString().trim()
+
+            // Vacío o igual al original: se quita el nombre personalizado
+            onSave(if (name.isEmpty() || name == original) null else name)
+        }
+
+    if (hasCustom) {
+        builder.setNeutralButton("Restaurar") { _, _ -> onSave(null) }
+    }
+
+    builder.show()
+}
+
+internal fun HomeView.showRenameAppDialog(pkg: String) {
+    val original = apps[pkg]?.label ?: pkg
+
+    showRenameLabelDialog(
+        "Nombre de la app",
+        appName(pkg),
+        original,
+        store.customNames.containsKey(pkg)
+    ) { name ->
+        store.setAppName(pkg, name)
+
+        // Se vuelve a calcular el texto ajustado al ancho
+        apps[pkg]?.shown = null
+
+        invalidate()
+    }
+}
+
 // Animación de páginas de carpeta
