@@ -989,6 +989,10 @@ class HomeView(internal val act: Activity) : View(act) {
         invalidate()
     }
 
+    // Nombre que se muestra de una app: el personalizado o el original
+    internal fun appName(pkg: String): String =
+        store.customNames[pkg] ?: apps[pkg]?.label ?: pkg
+
     internal fun gridCellAt(x: Float, yScreen: Float): Int {
         if (cellW <= 0f || cellH <= 0f) return -1
 
@@ -1599,6 +1603,14 @@ class HomeView(internal val act: Activity) : View(act) {
                         editBadgeTap(e.x, e.y)
                     ) {
                         // Se abrió el diálogo Remove App
+
+                    } else if (
+                        editMode &&
+                        !editJustEntered &&
+                        !pressInDock &&
+                        editLabelTap(e.x, e.y)
+                    ) {
+                        // Se abrió el diálogo para renombrar
 
                     } else {
                         val slot = pkgAt(
