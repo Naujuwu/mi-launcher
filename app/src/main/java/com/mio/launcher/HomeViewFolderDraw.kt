@@ -366,7 +366,8 @@ private fun HomeView.drawOpenFolderBody(c: Canvas) {
     folderPanelGeometry()
 
     folderTitlePaint.textSize = folderTitleTextSize(folder.name)
-    folderLabelPaint.textSize = folderPanel.width() * 0.037f
+    // Mismo tamaño que los nombres de las apps en el inicio
+    folderLabelPaint.textSize = labelPaint.textSize
 
     syncFolderShaders()
 
