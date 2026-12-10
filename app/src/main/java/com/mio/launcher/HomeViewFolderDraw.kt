@@ -98,6 +98,8 @@ internal fun HomeView.drawFolderIcon(
 // Geometría del panel abierto (medidas de la referencia de iOS 27)
 
 // Alto del panel respecto a su ancho
+// Ancho del panel de la carpeta abierta (fracción del ancho de pantalla)
+private const val FOLDER_WIDTH = 0.84f
 private const val FOLDER_ASPECT = 1.14f
 
 // Tamaño del título (respecto al ancho de pantalla) y margen izquierdo
@@ -142,7 +144,7 @@ internal fun HomeView.folderGridBottom(): Float =
     folderGridTop() + folderRows() * folderCellH()
 
 internal fun HomeView.folderPanelGeometry() {
-    val panelW = min(width * 0.76f, dp(420f))
+    val panelW = min(width * FOLDER_WIDTH, dp(460f))
     val panelH = panelW * FOLDER_ASPECT
 
     val left = (width - panelW) / 2f
@@ -173,7 +175,9 @@ private var fdPanelShader: LinearGradient? = null
 private var fdBorderShader: LinearGradient? = null
 
 // Etiquetas ya recortadas con "…" (medir texto en cada fotograma es caro)
-private val fdLabelCache = HashMap<String, String>()
+private class FdLabel(val text: String, val scale: Float)
+
+private val fdLabelCache = HashMap<String, FdLabel>()
 private var fdLabelWidth = -1f
 
 private val FD_PANEL_COLORS = intArrayOf(0x3DFFFFFF, 0x2BFFFFFF, 0x33FFFFFF)
@@ -470,15 +474,21 @@ private fun HomeView.drawOpenFolderBody(c: Canvas) {
             // Modo edición: "−" en cada app de la carpeta
             if (editMode) drawEditBadge(c, left, top, icon)
 
+            // Nombre completo: si no cabe se reduce un poco la letra antes
+            // de recortar con "…"
+            val fitted = cachedFolderLabel(appName(pkg), cellW - dp(2f))
+            val labelSize = folderLabelPaint.textSize
+
+            folderLabelPaint.textSize = labelSize * fitted.scale
+
             c.drawText(
-                cachedFolderLabel(
-                    appName(pkg),
-                    cellW - dp(6f)
-                ),
+                fitted.text,
                 cx,
                 top + icon + folderPanel.width() * 0.056f,
                 folderLabelPaint
             )
+
+            folderLabelPaint.textSize = labelSize
         }
 
         c.restore()
@@ -540,7 +550,7 @@ private fun HomeView.drawOpenFolderBody(c: Canvas) {
 
 // Igual que fitFolderLabel pero recuerda el resultado mientras el ancho y el
 // tamaño del texto no cambien
-private fun HomeView.cachedFolderLabel(label: String, maxWidth: Float): String {
+private fun HomeView.cachedFolderLabel(label: String, maxWidth: Float): FdLabel {
     val key = maxWidth + folderLabelPaint.textSize * 1000f
 
     if (key != fdLabelWidth) {
@@ -548,7 +558,24 @@ private fun HomeView.cachedFolderLabel(label: String, maxWidth: Float): String {
         fdLabelWidth = key
     }
 
-    return fdLabelCache.getOrPut(label) { fitFolderLabel(label, maxWidth) }
+    return fdLabelCache.getOrPut(label) {
+        val tw = folderLabelPaint.measureText(label)
+
+        if (tw <= maxWidth) {
+            FdLabel(label, 1f)
+        } else {
+            val s = (maxWidth / tw).coerceAtLeast(0.8f)
+            val saved = folderLabelPaint.textSize
+
+            folderLabelPaint.textSize = saved * s
+
+            val text = fitFolderLabel(label, maxWidth)
+
+            folderLabelPaint.textSize = saved
+
+            FdLabel(text, s)
+        }
+    }
 }
 
 internal fun HomeView.fitFolderLabel(

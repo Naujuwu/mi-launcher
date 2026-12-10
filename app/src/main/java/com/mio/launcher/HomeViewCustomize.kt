@@ -272,12 +272,7 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
 
     cs.toggle.set(gx - gs, headerY - gs, gx + gs, headerY + gs)
 
-    // Con iconos grandes activados el icono queda marcado
-    if (largeOn) {
-        c.drawCircle(gx, headerY, gs * 0.85f, cuPill)
-    }
-
-    drawSquaresGlyph(c, gx, headerY, gs)
+    drawSquaresGlyph(c, gx, headerY, gs, largeP)
 
     cuTitle.typeface = SfFont.bold()
     cuTitle.textSize = pw * 0.043f
@@ -650,13 +645,15 @@ private fun HomeView.drawSunGlyph(c: Canvas, cx: Float, cy: Float, s: Float) {
     }
 }
 
-// Dos cuadros (como en iOS): uno pequeño relleno a la izquierda y uno grande
-// con contorno a la derecha, separados y alineados por abajo
+// Dos cuadros (como en iOS): uno pequeño a la izquierda y uno grande a la
+// derecha, alineados por abajo. El relleno marca el modo activo: el pequeño
+// relleno = iconos pequeños, el grande relleno = iconos grandes
 private fun HomeView.drawSquaresGlyph(
     c: Canvas,
     cx: Float,
     cy: Float,
-    s: Float
+    s: Float,
+    large: Float
 ) {
     val big = s * 0.62f
     val small = big * 0.5f
@@ -669,12 +666,24 @@ private fun HomeView.drawSquaresGlyph(
 
     cuStroke.strokeWidth = max(dp(1.6f), s * 0.07f)
 
+    // Cuadro pequeño
     cuRect.set(l, bottom - small, l + small, bottom)
-    c.drawRoundRect(cuRect, small * 0.3f, small * 0.3f, cuSolid)
 
+    cuSolid.alpha = ((1f - large) * 255f).toInt().coerceIn(0, 255)
+    c.drawRoundRect(cuRect, small * 0.3f, small * 0.3f, cuSolid)
+    cuSolid.alpha = 255
+
+    c.drawRoundRect(cuRect, small * 0.3f, small * 0.3f, cuStroke)
+
+    // Cuadro grande
     val bl = l + small + gap
 
     cuRect.set(bl, bottom - big, bl + big, bottom)
+
+    cuSolid.alpha = (large * 255f).toInt().coerceIn(0, 255)
+    c.drawRoundRect(cuRect, big * 0.3f, big * 0.3f, cuSolid)
+    cuSolid.alpha = 255
+
     c.drawRoundRect(cuRect, big * 0.3f, big * 0.3f, cuStroke)
 }
 
