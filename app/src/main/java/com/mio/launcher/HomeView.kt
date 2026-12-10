@@ -84,16 +84,80 @@ class HomeView(internal val act: Activity) : View(act) {
 
     internal fun dp(v: Float) = v * resources.displayMetrics.density
 
-    internal val iconPx = (resources.displayMetrics.widthPixels * 0.16f).toInt()
-    internal val iconSize = iconPx.toFloat()
-    internal val dockIcon = iconSize
+    // Tamaño normal de los iconos del inicio
+    internal val baseIconSize =
+        (resources.displayMetrics.widthPixels * 0.16f).toInt().toFloat()
+
+    // Los iconos se dibujan en el tamaño máximo (iconos grandes) para que no
+    // se vean borrosos al crecer
+    internal val iconPx = (baseIconSize * LARGE_ICON_SCALE).toInt()
+
+    // Iconos grandes (panel Customize): 0 = tamaño normal, 1 = grandes.
+    // Con iconos grandes crecen apps, widgets y dock, y se ocultan las
+    // etiquetas
+    internal var largeP = if (
+        act.getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
+            .getBoolean("largeIcons", false)
+    ) 1f else 0f
+
+    internal var largeOn = largeP > 0.5f
+    internal var scaleAnimating = false
+    private var largeAnim: ValueAnimator? = null
+
+    internal val iconSize: Float
+        get() = baseIconSize * (1f + (LARGE_ICON_SCALE - 1f) * largeP)
+
+    internal val dockIcon: Float
+        get() = iconSize
+
+    // Opacidad de las etiquetas (se ocultan con los iconos grandes)
+    internal fun labelAlphaInt(): Int =
+        (255f * (1f - largeP)).toInt().coerceIn(0, 255)
+
+    internal fun setLargeIcons(on: Boolean) {
+        if (on == largeOn) return
+
+        largeOn = on
+
+        act.getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("largeIcons", on)
+            .apply()
+
+        largeAnim?.cancel()
+
+        scaleAnimating = true
+
+        val a = ValueAnimator.ofFloat(largeP, if (on) 1f else 0f)
+
+        Motion.standard(a, entering = true)
+
+        a.addUpdateListener {
+            largeP = it.animatedValue as Float
+            computeGeometry()
+        }
+
+        a.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: android.animation.Animator) {
+                if (largeAnim === a) {
+                    largeAnim = null
+                    scaleAnimating = false
+                    largeP = if (largeOn) 1f else 0f
+                    computeGeometry()
+                }
+            }
+        })
+
+        largeAnim = a
+        a.start()
+    }
 
     internal val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     internal val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
-        textSize = iconSize * 0.20f
+        textSize = baseIconSize * 0.20f
         typeface = SfFont.medium()
         letterSpacing = 0.05f
         setShadowLayer(dp(2f), 0f, dp(0.5f), 0x73000000)
@@ -139,7 +203,7 @@ class HomeView(internal val act: Activity) : View(act) {
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
         typeface = SfFont.bold()
-        textSize = iconSize * 0.40f * 0.62f
+        textSize = baseIconSize * 0.40f * 0.62f
     }
 
     internal val badgeRect = RectF()
@@ -407,7 +471,7 @@ class HomeView(internal val act: Activity) : View(act) {
     internal val targetRect = RectF()
 
     internal val squircle: Path by lazy {
-        IconRenderer.buildSquircle(iconSize, 5.0)
+        IconRenderer.buildSquircle(iconPx.toFloat(), 5.0)
     }
 
     internal val longPress = Runnable {
@@ -930,8 +994,11 @@ class HomeView(internal val act: Activity) : View(act) {
         val dockPad = dockIcon * 0.353f
         val dockH = dockIcon + 2f * dockPad
         val dockSlot = w * 0.2205f
-        val dockSide = (w / 2f - 2f * dockSlot) +
-            (dockSlot - dockIcon) / 2f - dockPad
+        val dockSide = maxOf(
+            (w / 2f - 2f * dockSlot) +
+                (dockSlot - dockIcon) / 2f - dockPad,
+            dp(4f)
+        )
         // En iOS el Dock queda a 0,0314 del ancho del borde inferior (sobre
         // el indicador de inicio), no por encima de la zona de gestos
         val dockBottom = h - minOf(bottomInset + dp(4f), w * 0.0314f)
@@ -957,7 +1024,7 @@ class HomeView(internal val act: Activity) : View(act) {
         dockLeft = w / 2f - 2f * dockPitch
 
         // Pill de Search: 0,463 del icono de alto, como en iOS 27
-        pillH = dockIcon * 0.461f
+        pillH = baseIconSize * 0.461f
         pillTop = dockRect.top - dp(18f) - pillH
 
         pillBorder.shader = LinearGradient(
@@ -979,7 +1046,12 @@ class HomeView(internal val act: Activity) : View(act) {
         gridLeft = (w - cellW * cols) / 2f
 
         val availTop = topInset + dp(8f)
-        val availBottom = pillTop - dp(12f)
+
+        // La cuadrícula no cambia con los iconos grandes: se calcula con el
+        // Dock de tamaño normal
+        val baseDockH = baseIconSize * (1f + 2f * 0.353f)
+        val basePillTop = dockBottom - baseDockH - dp(18f) - pillH
+        val availBottom = basePillTop - dp(12f)
         val avail = availBottom - availTop
 
         cellH = minOf(
