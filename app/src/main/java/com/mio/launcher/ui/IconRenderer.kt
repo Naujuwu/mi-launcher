@@ -10,6 +10,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathMeasure
+import android.graphics.PorterDuff
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -311,10 +312,6 @@ object IconRenderer {
     // superior ~57 %, abajo-derecha ~59 %, lados derecho e inferior ~20 %
     // y esquinas arriba-derecha / abajo-izquierda ~20 %.
 
-    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-    }
-
     // Ajuste rápido de la luz del borde (1f = igual que iOS; 0.6f más tenue)
     private const val CORNER_RIM_STRENGTH = 1f
 
@@ -419,6 +416,11 @@ object IconRenderer {
         val cx = left + size / 2f
         val cy = top + size / 2f
 
+        // Pincel propio: los iconos también se dibujan desde otro hilo
+        val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+        }
+
         c.save()
         c.clipPath(path)
 
@@ -436,8 +438,6 @@ object IconRenderer {
 
             c.drawPath(path, rimPaint)
         }
-
-        rimPaint.shader = null
 
         c.restore()
     }
@@ -504,7 +504,253 @@ object IconRenderer {
         c.restore()
     }
 
-    fun roundedIcon(d: Drawable, iconPx: Int, squircle: Path): Bitmap {
+    // ───────────── Modo oscuro (Customize > Dark) ─────────────
+    //
+    // Solo cambia el fondo del icono: pasa a ser casi negro. El dibujo se
+    // queda con sus colores; únicamente el dibujo blanco o gris (que en el
+    // icono original iba sobre un fondo de color) toma ese color del fondo.
+
+    private const val DARK_TOP = 0xFF1B1B1D.toInt()
+    private const val DARK_BOTTOM = 0xFF0B0B0C.toInt()
+
+    private fun mixf(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+    private fun smooth(x: Float): Float {
+        val v = x.coerceIn(0f, 1f)
+        return v * v * (3f - 2f * v)
+    }
+
+    private fun darkBgColor(t: Float): Int {
+        val k = t.coerceIn(0f, 1f)
+        val r = mixf(Color.red(DARK_TOP).toFloat(), Color.red(DARK_BOTTOM).toFloat(), k)
+        val g = mixf(Color.green(DARK_TOP).toFloat(), Color.green(DARK_BOTTOM).toFloat(), k)
+        val b = mixf(Color.blue(DARK_TOP).toFloat(), Color.blue(DARK_BOTTOM).toFloat(), k)
+        return Color.rgb(r.toInt(), g.toInt(), b.toInt())
+    }
+
+    /** Color del dibujo recoloreado (r, g, b en 0..1 y si el fondo era claro). */
+    private fun accentFromBg(r: Float, g: Float, b: Float): FloatArray {
+        val l = 0.299f * r + 0.587f * g + 0.114f * b
+
+        return if (l > 0.85f) {
+            floatArrayOf(0.92f, 0.92f, 0.94f, 1f)
+        } else {
+            floatArrayOf(
+                mixf(r, 1f, 0.30f),
+                mixf(g, 1f, 0.30f),
+                mixf(b, 1f, 0.30f),
+                if (l > 0.6f) 1f else 0f
+            )
+        }
+    }
+
+    /** Color medio (aclarado) del fondo original dibujado en [bmp]. */
+    private fun accentOf(bmp: Bitmap, s: Int): FloatArray {
+        var sr = 0L
+        var sg = 0L
+        var sb = 0L
+        var n = 0
+        val step = maxOf(1, s / 24)
+
+        var y = 0
+        while (y < s) {
+            var x = 0
+            while (x < s) {
+                val c = bmp.getPixel(x, y)
+
+                if (Color.alpha(c) >= 200) {
+                    sr += Color.red(c)
+                    sg += Color.green(c)
+                    sb += Color.blue(c)
+                    n++
+                }
+
+                x += step
+            }
+
+            y += step
+        }
+
+        if (n == 0) return floatArrayOf(0.92f, 0.92f, 0.94f, 1f)
+
+        return accentFromBg(sr / n / 255f, sg / n / 255f, sb / n / 255f)
+    }
+
+    /** Fracción de píxeles casi opacos. */
+    private fun opaqueFraction(bmp: Bitmap, s: Int): Float {
+        val px = IntArray(s * s)
+        bmp.getPixels(px, 0, s, 0, 0, s, s)
+
+        var n = 0
+        for (c in px) if ((c ushr 24) >= 200) n++
+
+        return n.toFloat() / px.size
+    }
+
+    /**
+     * Color de un píxel del dibujo en modo oscuro: lo colorido se queda
+     * como está y lo blanco/gris toma el color de acento. Devuelve r, g, b
+     * en 0..1.
+     */
+    private fun darkGlyph(
+        r: Float,
+        g: Float,
+        b: Float,
+        acc: FloatArray,
+        out: FloatArray
+    ) {
+        val mx = maxOf(r, maxOf(g, b))
+        val mn = minOf(r, minOf(g, b))
+        val sat = if (mx > 0.001f) (mx - mn) / mx else 0f
+        val l = 0.299f * r + 0.587f * g + 0.114f * b
+
+        val rec = 1f - smooth((sat - 0.22f) / 0.4f)
+
+        // Sobre un fondo claro el dibujo era oscuro: se aclara
+        val t = if (acc[3] > 0.5f) 1f - l else l
+        val k = 0.55f + 0.45f * t
+
+        out[0] = mixf(r, acc[0] * k, rec)
+        out[1] = mixf(g, acc[1] * k, rec)
+        out[2] = mixf(b, acc[2] * k, rec)
+    }
+
+    /** Recolorea la capa del primer plano (dibujo sobre transparente). */
+    private fun darkForeground(layer: Bitmap, s: Int, acc: FloatArray) {
+        val px = IntArray(s * s)
+        layer.getPixels(px, 0, s, 0, 0, s, s)
+
+        val o = FloatArray(3)
+
+        for (i in px.indices) {
+            val p = px[i]
+            val a = p ushr 24
+
+            if (a == 0) continue
+
+            darkGlyph(
+                Color.red(p) / 255f,
+                Color.green(p) / 255f,
+                Color.blue(p) / 255f,
+                acc,
+                o
+            )
+
+            px[i] = (a shl 24) or
+                ((o[0] * 255f).toInt().coerceIn(0, 255) shl 16) or
+                ((o[1] * 255f).toInt().coerceIn(0, 255) shl 8) or
+                (o[2] * 255f).toInt().coerceIn(0, 255)
+        }
+
+        layer.setPixels(px, 0, s, 0, 0, s, s)
+    }
+
+    /**
+     * Para iconos sin capas (o con un primer plano que ya trae su fondo):
+     * separa fondo y dibujo por la distancia al color del borde y pone el
+     * fondo oscuro.
+     */
+    private fun darkRecolorFull(src: Bitmap, s: Int): Bitmap {
+        val px = IntArray(s * s)
+        src.getPixels(px, 0, s, 0, 0, s, s)
+
+        val fx = floatArrayOf(0.10f, 0.5f, 0.90f, 0.08f, 0.92f, 0.10f, 0.5f, 0.90f)
+        val fy = floatArrayOf(0.10f, 0.08f, 0.10f, 0.5f, 0.5f, 0.90f, 0.92f, 0.90f)
+
+        val rs = ArrayList<Int>()
+        val gs = ArrayList<Int>()
+        val bs = ArrayList<Int>()
+
+        for (k in fx.indices) {
+            val p = px[(fy[k] * (s - 1)).toInt() * s + (fx[k] * (s - 1)).toInt()]
+
+            if ((p ushr 24) > 200) {
+                rs.add(Color.red(p))
+                gs.add(Color.green(p))
+                bs.add(Color.blue(p))
+            }
+        }
+
+        fun med(l: ArrayList<Int>): Float {
+            if (l.isEmpty()) return 0.5f
+            l.sort()
+            return l[l.size / 2] / 255f
+        }
+
+        val br = med(rs)
+        val bg = med(gs)
+        val bb = med(bs)
+
+        val acc = accentFromBg(br, bg, bb)
+        val o = FloatArray(3)
+
+        for (i in px.indices) {
+            val p = px[i]
+            val a = p ushr 24
+
+            if (a == 0) continue
+
+            val r = Color.red(p) / 255f
+            val g = Color.green(p) / 255f
+            val b = Color.blue(p) / 255f
+
+            val dr = r - br
+            val dg = g - bg
+            val db = b - bb
+
+            val dist = Math.sqrt((dr * dr + dg * dg + db * db).toDouble()).toFloat()
+            val w = smooth((dist - 0.16f) / 0.34f)
+
+            darkGlyph(r, g, b, acc, o)
+
+            val bgc = darkBgColor((i / s) / (s - 1f))
+
+            val outR = mixf(Color.red(bgc) / 255f, o[0], w)
+            val outG = mixf(Color.green(bgc) / 255f, o[1], w)
+            val outB = mixf(Color.blue(bgc) / 255f, o[2], w)
+
+            px[i] = (a shl 24) or
+                ((outR * 255f).toInt().coerceIn(0, 255) shl 16) or
+                ((outG * 255f).toInt().coerceIn(0, 255) shl 8) or
+                (outB * 255f).toInt().coerceIn(0, 255)
+        }
+
+        val out = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        out.setPixels(px, 0, s, 0, 0, s, s)
+
+        return out
+    }
+
+    /** Sustituye lo dibujado en [c] por el fondo oscuro. */
+    private fun drawDarkBackground(c: Canvas, s: Int) {
+        c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.shader = LinearGradient(
+            0f,
+            0f,
+            0f,
+            s.toFloat(),
+            DARK_TOP,
+            DARK_BOTTOM,
+            Shader.TileMode.CLAMP
+        )
+
+        c.drawRect(0f, 0f, s.toFloat(), s.toFloat(), p)
+    }
+
+    /**
+     * [dark] = true: fondo oscuro con el dibujo en sus colores (modo Dark
+     * de Customize). Se sincroniza porque los iconos se preparan también
+     * desde otro hilo y comparten pinceles.
+     */
+    @Synchronized
+    fun roundedIcon(
+        d: Drawable,
+        iconPx: Int,
+        squircle: Path,
+        dark: Boolean = false
+    ): Bitmap {
         val s = iconPx
 
         // La silueta se ajusta siempre al tamaño real del icono
@@ -521,20 +767,43 @@ object IconRenderer {
         val raw = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
         val rc = Canvas(raw)
 
+        // Modo oscuro: true si el icono se recolorea entero (sin capas que
+        // se puedan separar)
+        var darkFull = dark
+
         if (d is AdaptiveIconDrawable) {
             // las capas miden 108dp y solo se ven los 72dp centrales: ampliar para llenar
             val pad = (s * 0.25f).toInt()
+
             d.background?.let {
                 it.setBounds(-pad, -pad, s + pad, s + pad)
                 it.draw(rc)
             }
-            d.foreground?.let {
+
+            val layer = d.foreground?.let {
+                val l = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
                 it.setBounds(-pad, -pad, s + pad, s + pad)
+                it.draw(Canvas(l))
+                l
+            }
 
+            if (dark) {
+                if (layer != null && opaqueFraction(layer, s) > 0.85f) {
+                    // El primer plano ya trae su propio fondo
+                    darkFull = true
+                } else {
+                    val acc = accentOf(raw, s)
+
+                    drawDarkBackground(rc, s)
+
+                    if (layer != null) darkForeground(layer, s, acc)
+
+                    darkFull = false
+                }
+            }
+
+            if (layer != null) {
                 // El primer plano flota sobre el fondo con su propia sombra
-                val layer = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
-                it.draw(Canvas(layer))
-
                 dropShadow(rc, layer, s)
                 rc.drawBitmap(layer, 0f, 0f, null)
 
@@ -629,9 +898,18 @@ object IconRenderer {
         if (source !== raw) source.recycle()
         raw.recycle()
 
+        // Modo oscuro sin capas: se recolorea el icono ya compuesto
+        val shaded = if (darkFull) {
+            val dk = darkRecolorFull(composed, s)
+            composed.recycle()
+            dk
+        } else {
+            composed
+        }
+
         val out = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.shader = BitmapShader(composed, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        p.shader = BitmapShader(shaded, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
 
         val oc = Canvas(out)
         oc.drawPath(sq, p)
@@ -640,9 +918,9 @@ object IconRenderer {
         depthShading(oc, sq, s.toFloat())
 
         // Luz en las esquinas, como en iOS 26 (queda por encima del volumen)
-        cornerLight(oc, sq, 0f, 0f, s.toFloat(), rimTint(composed, sq, s))
+        cornerLight(oc, sq, 0f, 0f, s.toFloat(), rimTint(shaded, sq, s))
 
-        composed.recycle()
+        shaded.recycle()
         return out
     }
 }
