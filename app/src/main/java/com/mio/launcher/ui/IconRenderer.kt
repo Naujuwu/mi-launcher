@@ -13,6 +13,7 @@ import android.graphics.PathMeasure
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.SweepGradient
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
 import kotlin.math.sign
@@ -303,41 +304,63 @@ object IconRenderer {
     }
 
     // ───────────── Luz en las esquinas (iOS 26) ─────────────
+    //
+    // Medido sobre un icono real de iOS: el filo es una línea nítida de
+    // ~1,5 % del tamaño que cae rápido hacia dentro, y su intensidad depende
+    // de la dirección del borde: arriba-izquierda ~85 %, lados izquierdo y
+    // superior ~57 %, abajo-derecha ~59 %, lados derecho e inferior ~20 %
+    // y esquinas arriba-derecha / abajo-izquierda ~20 %.
 
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
     }
 
-    // Ajuste rápido de la luz del borde (1f = valor base; 0.6f más tenue)
+    // Ajuste rápido de la luz del borde (1f = igual que iOS; 0.6f más tenue)
     private const val CORNER_RIM_STRENGTH = 1f
 
-    // Posiciones a lo largo de la diagonal (arriba-izq = 0, abajo-der = 1)
-    private val rimPos = floatArrayOf(
-        0f, 0.07f, 0.17f, 0.30f,
-        0.66f, 0.80f, 0.92f, 1f
-    )
+    private const val RIM_STOPS = 90
 
-    // Intensidad relativa en cada posición: más fuerte en las dos esquinas
-    // y una línea muy tenue en el resto del contorno
-    private val rimLevel = floatArrayOf(
-        1.00f, 0.60f, 0.26f, 0.14f,
-        0.14f, 0.26f, 0.60f, 0.90f
-    )
+    // Profundidad visible de cada franja (fracción del tamaño), de la más
+    // fina a la más ancha, y la luz que debe tener cada una al sumarse
+    private val rimBandDepth = floatArrayOf(0.0060f, 0.0090f, 0.0120f, 0.0155f)
+    private val rimBandTarget = floatArrayOf(1.00f, 0.70f, 0.40f, 0.16f)
 
-    private fun rimColors(tint: Int, peak: Float): IntArray {
-        val rgb = tint and 0x00FFFFFF
-        val out = IntArray(rimLevel.size)
-        for (i in rimLevel.indices) {
-            val a = (rimLevel[i] * peak * 255f).toInt().coerceIn(0, 255)
-            out[i] = (a shl 24) or rgb
+    /** Intensidad del filo según el ángulo (0 = derecha, sentido horario). */
+    private fun rimIntensity(phi: Double): Float {
+        val s = (Math.cos(phi) + Math.sin(phi)) / Math.sqrt(2.0)
+        val tl = Math.max(0.0, -s) // hacia arriba-izquierda
+        val br = Math.max(0.0, s)  // hacia abajo-derecha
+        return (0.19 + 0.66 * Math.pow(tl, 1.6) + 0.40 * Math.pow(br, 6.0)).toFloat()
+    }
+
+    private fun buildRimAlpha(): Array<FloatArray> {
+        val n = rimBandTarget.size
+        val out = Array(n) { FloatArray(RIM_STOPS + 1) }
+
+        for (i in 0..RIM_STOPS) {
+            val phi = 2.0 * Math.PI * (i % RIM_STOPS) / RIM_STOPS
+            val peak = (rimIntensity(phi) * CORNER_RIM_STRENGTH).coerceIn(0f, 0.98f)
+            val comp = FloatArray(n) { rimBandTarget[it] * peak }
+
+            // Alfa de cada capa para que, apiladas, den justo la luz objetivo
+            for (k in n - 1 downTo 0) {
+                out[k][i] = if (k == n - 1) {
+                    comp[k]
+                } else {
+                    1f - (1f - comp[k]) / (1f - comp[k + 1])
+                }
+            }
         }
+
         return out
     }
 
+    private val rimAlpha: Array<FloatArray> = buildRimAlpha()
+
     /**
      * Color de la luz del borde: el color medio del contorno del icono,
-     * aclarado. Así el filo es un tono más claro del propio icono y no un
-     * blanco puro que se ve añadido.
+     * muy aclarado. Así el filo es casi blanco con un matiz del propio
+     * icono y no un blanco puro que se ve añadido.
      */
     private fun rimTint(bmp: Bitmap, path: Path, s: Int): Int {
         val pm = PathMeasure(path, true)
@@ -370,7 +393,7 @@ object IconRenderer {
 
         if (n == 0) return 0xFFFFFFFF.toInt()
 
-        val k = 0.42f // cuánto se acerca al blanco
+        val k = 0.80f // cuánto se acerca al blanco
         val r = (sr / n + (255 - sr / n) * k).toInt().coerceIn(0, 255)
         val g = (sg / n + (255 - sg / n) * k).toInt().coerceIn(0, 255)
         val b = (sb / n + (255 - sb / n) * k).toInt().coerceIn(0, 255)
@@ -379,11 +402,10 @@ object IconRenderer {
     }
 
     /**
-     * Luz de cristal estilo iOS, solo en el borde: un filo fino y un halo
-     * muy suave pegados al contorno, más marcados en las esquinas superior
-     * izquierda e inferior derecha. No ilumina el interior del icono.
-     * [path] ya está colocado en el lienzo; [left]/[top]/[size] son su caja;
-     * [tint] es el color de la luz (por defecto blanco).
+     * Luz de cristal estilo iOS, solo en el borde: un filo nítido que cae
+     * rápido hacia dentro, más fuerte arriba-izquierda y abajo-derecha.
+     * No ilumina el interior del icono. [path] ya está colocado en el
+     * lienzo; [left]/[top]/[size] son su caja; [tint] es el color de la luz.
      */
     fun cornerLight(
         c: Canvas,
@@ -393,28 +415,24 @@ object IconRenderer {
         size: Float,
         tint: Int = 0xFFFFFFFF.toInt()
     ) {
+        val rgb = tint and 0x00FFFFFF
+        val cx = left + size / 2f
+        val cy = top + size / 2f
+
         c.save()
         c.clipPath(path)
 
-        val r = CORNER_RIM_STRENGTH
-
-        // Dos pasadas: halo suave y línea fina. El recorte deja ver solo la
+        // De la franja más ancha a la más fina. El recorte deja ver solo la
         // mitad interior del trazo, justo en el borde.
-        val widths = floatArrayOf(0.044f, 0.020f)
-        val peaks = floatArrayOf(0.20f, 0.52f)
+        for (k in rimBandDepth.indices.reversed()) {
+            val al = rimAlpha[k]
 
-        for (i in widths.indices) {
-            rimPaint.strokeWidth = size * widths[i]
+            val cols = IntArray(al.size) {
+                ((al[it] * 255f).toInt().coerceIn(0, 255) shl 24) or rgb
+            }
 
-            rimPaint.shader = LinearGradient(
-                left,
-                top,
-                left + size,
-                top + size,
-                rimColors(tint, (peaks[i] * r).coerceAtMost(1f)),
-                rimPos,
-                Shader.TileMode.CLAMP
-            )
+            rimPaint.strokeWidth = size * rimBandDepth[k] * 2f
+            rimPaint.shader = SweepGradient(cx, cy, cols, null)
 
             c.drawPath(path, rimPaint)
         }
@@ -474,7 +492,7 @@ object IconRenderer {
             0f,
             0f,
             size * 0.55f,
-            0x0AFFFFFF,
+            0x10FFFFFF,
             0x00FFFFFF,
             Shader.TileMode.CLAMP
         )
