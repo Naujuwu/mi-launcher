@@ -227,7 +227,7 @@ private fun HomeView.placeholderIcon(e: InstallState.Entry): Bitmap {
         ColorDrawable(0xFFB9BEC6.toInt())
     }
 
-    return IconRenderer.roundedIcon(d, iconPx, squircle)
+    return IconRenderer.roundedIcon(d, iconPx, squircle, darkIcons)
 }
 
 // Reintenta si el usuario está en medio de un gesto

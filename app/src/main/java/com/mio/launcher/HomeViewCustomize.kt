@@ -14,6 +14,7 @@ import android.graphics.Shader
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import com.mio.launcher.ui.IconRenderer
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -136,6 +137,11 @@ internal fun HomeView.openCustomize() {
     cs.pressItem = -1
     cs.pressOutside = false
 
+    // La marca de selección refleja el modo de iconos guardado
+    if (cs.selected == 0 || cs.selected == 1) {
+        cs.selected = if (darkIcons) 1 else 0
+    }
+
     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
 
     animateCustomize(1f)
@@ -210,22 +216,70 @@ internal fun HomeView.clipOutCustomizePanel(c: Canvas) {
 }
 
 // Un icono real del launcher para previsualizar los estilos
-private fun HomeView.customizeSampleIcon(): Bitmap? {
-    for (pkg in store.dock) {
-        val b = pkg?.let { apps[it]?.icon }
+private var cuSamplePkg: String? = null
+private var cuSamplePx = -1
+private var cuSampleLight: Bitmap? = null
+private var cuSampleDark: Bitmap? = null
 
-        if (b != null) return b
+private fun HomeView.customizeSamplePkg(): String? {
+    for (pkg in store.dock) {
+        if (pkg != null && apps[pkg] != null) return pkg
     }
 
     for (page in store.pages) {
         for (slot in page) {
-            val b = slot?.let { apps[it]?.icon }
-
-            if (b != null) return b
+            if (slot != null && apps[slot] != null) return slot
         }
     }
 
     return null
+}
+
+// Las muestras se dibujan siempre desde el icono original (en modo Default
+// y en modo Dark), así no dependen de cuál esté activo en el inicio
+private fun HomeView.prepareSamples() {
+    val pkg = customizeSamplePkg()
+
+    if (pkg == null) {
+        cuSamplePkg = null
+        cuSampleLight = null
+        cuSampleDark = null
+        return
+    }
+
+    if (pkg == cuSamplePkg && cuSamplePx == iconPx && cuSampleLight != null) return
+
+    cuSamplePkg = pkg
+    cuSamplePx = iconPx
+    cuSampleLight = null
+    cuSampleDark = null
+
+    try {
+        val pm = act.packageManager
+
+        fun drawable() = pm.getLaunchIntentForPackage(pkg)
+            ?.let { pm.getActivityIcon(it) }
+            ?: pm.getApplicationIcon(pkg)
+
+        cuSampleLight = IconRenderer.roundedIcon(drawable(), iconPx, squircle, false)
+        cuSampleDark = IconRenderer.roundedIcon(drawable(), iconPx, squircle, true)
+    } catch (_: Throwable) {
+        // Sin muestra propia: se usa el icono del inicio si está en Default
+        cuSampleLight = if (darkIcons) null else apps[pkg]?.icon
+        cuSampleDark = null
+    }
+}
+
+private fun HomeView.customizeSampleIcon(): Bitmap? {
+    prepareSamples()
+
+    return cuSampleLight
+}
+
+private fun HomeView.customizeSampleDark(): Bitmap? {
+    prepareSamples()
+
+    return cuSampleDark
 }
 
 // ── Dibujo ──
@@ -299,6 +353,7 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
 
     // Opciones (iconos más grandes)
     val sample = customizeSampleIcon()
+    val sampleDark = customizeSampleDark()
     // Mismo tamaño que los iconos del inicio
     val iconSz = iconSize
     val iconTop = top + ph * 0.30f
@@ -311,7 +366,7 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
         val cx = left + pw * (0.16f + i * 0.227f)
         val il = cx - iconSz / 2f
 
-        drawStyleIcon(c, sample, i, il, iconTop, iconSz)
+        drawStyleIcon(c, sample, sampleDark, i, il, iconTop, iconSz)
 
         val selected = i == cs.selected
 
@@ -572,6 +627,7 @@ private fun cuProcess(src: Bitmap, style: Int): Bitmap {
 private fun HomeView.drawStyleIcon(
     c: Canvas,
     sample: Bitmap?,
+    sampleDark: Bitmap?,
     style: Int,
     left: Float,
     top: Float,
@@ -603,6 +659,9 @@ private fun HomeView.drawStyleIcon(
         null
     } else if (style == 0) {
         sample
+    } else if (style == 1 && sampleDark != null) {
+        // Dark: exactamente el icono que se verá en el inicio
+        sampleDark
     } else {
         cuStyled(sample, style) ?: sample
     }
@@ -749,6 +808,10 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
                     if (cs.selected != hit) {
                         cs.selected = hit
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+
+                        // Dark: fondo oscuro con el dibujo en sus colores
+                        setDarkIcons(hit == 1)
+
                         invalidate()
                     }
                 } else if (cs.pressOutside && !cs.panel.contains(e.x, e.y)) {
