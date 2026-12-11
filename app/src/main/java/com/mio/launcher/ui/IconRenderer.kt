@@ -359,7 +359,7 @@ object IconRenderer {
      * muy aclarado. Así el filo es casi blanco con un matiz del propio
      * icono y no un blanco puro que se ve añadido.
      */
-    private fun rimTint(bmp: Bitmap, path: Path, s: Int): Int {
+    private fun rimTint(bmp: Bitmap, path: Path, s: Int, white: Float = 0.80f): Int {
         val pm = PathMeasure(path, true)
         val len = pm.length
         if (len <= 0f) return 0xFFFFFFFF.toInt()
@@ -390,7 +390,7 @@ object IconRenderer {
 
         if (n == 0) return 0xFFFFFFFF.toInt()
 
-        val k = 0.80f // cuánto se acerca al blanco
+        val k = white // cuánto se acerca al blanco
         val r = (sr / n + (255 - sr / n) * k).toInt().coerceIn(0, 255)
         val g = (sg / n + (255 - sg / n) * k).toInt().coerceIn(0, 255)
         val b = (sb / n + (255 - sb / n) * k).toInt().coerceIn(0, 255)
@@ -852,17 +852,23 @@ object IconRenderer {
                 // Los píxeles del contorno del símbolo mezclan símbolo y
                 // fondo: se reparten para que no quede un halo claro
                 var nb = -1
+                var far = false
 
-                for (oy in -1..1) {
-                    for (ox in -1..1) {
-                        if (nb >= 0 || (ox == 0 && oy == 0)) continue
+                for (rad in 1..2) {
+                    for (oy in -rad..rad) {
+                        for (ox in -rad..rad) {
+                            if (nb >= 0 || (ox == 0 && oy == 0)) continue
 
-                        val nx = x + ox
-                        val ny = y + oy
+                            val nx = x + ox
+                            val ny = y + oy
 
-                        if (nx < 0 || ny < 0 || nx >= s || ny >= s) continue
+                            if (nx < 0 || ny < 0 || nx >= s || ny >= s) continue
 
-                        if (isBg[ny * s + nx]) nb = ny * s + nx
+                            if (isBg[ny * s + nx]) {
+                                nb = ny * s + nx
+                                far = rad == 2
+                            }
+                        }
                     }
                 }
 
@@ -870,8 +876,12 @@ object IconRenderer {
 
                 if (nb >= 0) {
                     w = smooth(
-                        (cdist(rr[nb], rg[nb], rb[nb], cr[i], cg[i], cb[i]) - 0.06f) / 0.30f
+                        (cdist(rr[nb], rg[nb], rb[nb], cr[i], cg[i], cb[i]) - 0.10f) / 0.30f
                     )
+
+                    // A 2 px del fondo el píxel ya es casi del símbolo
+                    if (far) w = mixf(w, 1f, 0.5f)
+
                     darkBackdrop(t, rr[nb], rg[nb], rb[nb], bo)
                 } else {
                     darkBackdrop(t, cr[i], cg[i], cb[i], bo)
@@ -1145,7 +1155,12 @@ object IconRenderer {
         depthShading(oc, sq, s.toFloat())
 
         // Luz en las esquinas, como en iOS 26 (queda por encima del volumen)
-        cornerLight(oc, sq, 0f, 0f, s.toFloat(), rimTint(shaded, sq, s), if (dark) 0.40f else 1f)
+        if (dark) {
+            // Superficie oscura limpia: filo suave, del color del propio icono
+            cornerLight(oc, sq, 0f, 0f, s.toFloat(), rimTint(shaded, sq, s, 0.30f), 0.20f)
+        } else {
+            cornerLight(oc, sq, 0f, 0f, s.toFloat(), rimTint(shaded, sq, s))
+        }
 
         shaded.recycle()
         return out
