@@ -243,7 +243,7 @@ internal fun HomeView.showRenameLabelDialog(
         setPadding(pad, pad, pad, pad)
 
         background = GradientDrawable().apply {
-            setColor(0xFFFFFFFF.toInt())
+            setColor(ios.secondarySystemGroupedBackground(elevated = true))
             cornerRadius = dp(32f)
         }
     }
@@ -291,7 +291,7 @@ internal fun HomeView.showRenameLabelDialog(
 
     texts.addView(TextView(act).apply {
         text = title
-        setTextColor(0xFF1C1C1E.toInt())
+        setTextColor(ios.label)
         setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(20f))
         typeface = SfFont.bold()
         setSingleLine(true)
@@ -300,7 +300,7 @@ internal fun HomeView.showRenameLabelDialog(
 
     texts.addView(TextView(act).apply {
         text = subtitle
-        setTextColor(0xFF8E8E93.toInt())
+        setTextColor(ios.secondaryLabel)
         setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(16f))
         typeface = SfFont.regular()
         setSingleLine(true)
@@ -322,8 +322,8 @@ internal fun HomeView.showRenameLabelDialog(
         setText(current)
         setSelection(text.length)
         hint = original
-        setHintTextColor(0xFFB0B0B5.toInt())
-        setTextColor(0xFF1C1C1E.toInt())
+        setHintTextColor(ios.placeholderText)
+        setTextColor(ios.label)
         setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(18f))
         typeface = SfFont.regular()
         setSingleLine(true)
@@ -341,7 +341,7 @@ internal fun HomeView.showRenameLabelDialog(
         )
 
         background = GradientDrawable().apply {
-            setColor(0xFFF2F2F7.toInt())
+            setColor(ios.gray6)
             cornerRadius = dp(16f)
         }
     }
@@ -358,7 +358,7 @@ internal fun HomeView.showRenameLabelDialog(
     if (hasCustom) {
         val restore = TextView(act).apply {
             text = "Restaurar nombre original"
-            setTextColor(0xFF0A84FF.toInt())
+            setTextColor(ios.blue)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(15f))
             typeface = SfFont.regular()
             setPadding(dp(4f).toInt(), dp(10f).toInt(), dp(4f).toInt(), 0)
@@ -392,8 +392,11 @@ internal fun HomeView.showRenameLabelDialog(
             }
         }
 
-    val cancel = pillButton("Cancel", 0xFFE9E9EE.toInt(), 0xFF1C1C1E.toInt())
-    val accept = pillButton("Accept", 0xFF0A84FF.toInt(), 0xFFFFFFFF.toInt())
+    // En oscuro el panel ya es gray5: el botón sube a gray4 para distinguirse
+    val cancelFill = if (ios.dark) ios.gray4 else ios.gray5
+
+    val cancel = pillButton("Cancel", cancelFill, ios.label)
+    val accept = pillButton("Accept", ios.blue, ios.onTint)
 
     val buttons = LinearLayout(act).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -442,7 +445,7 @@ internal fun HomeView.showRenameLabelDialog(
 
     dlg.window?.apply {
         setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        setDimAmount(0.45f)
+        setDimAmount(if (ios.dark) 0.6f else 0.45f)
 
         setLayout(
             minOf(this@showRenameLabelDialog.width * 0.88f, dp(380f)).toInt(),

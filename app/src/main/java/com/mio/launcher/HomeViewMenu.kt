@@ -66,7 +66,7 @@ internal class MenuItem(
     val icon: Drawable? = null
 )
 
-internal class MenuState(density: Float) {
+internal class MenuState(density: Float, val ios: IosColors) {
     var open = false
 
     // El dedo que abrió el menú sigue pulsado
@@ -107,31 +107,31 @@ internal class MenuState(density: Float) {
     var items: List<MenuItem> = emptyList()
 
     val dim = Paint().apply {
-        color = 0x4D000000
+        color = ios.menuDim
     }
 
     val panelFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xEBF3F6FA.toInt()
+        color = ios.menuFill
     }
 
     // Cristal del menú (con degradado, se ajusta al abrir)
     val panelGlass = Paint(Paint.ANTI_ALIAS_FLAG)
 
     val panelBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xB3FFFFFF.toInt()
+        color = ios.menuBorder
         style = Paint.Style.STROKE
         strokeWidth = 1.2f * density
     }
 
     val alertTitleText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF111111.toInt()
+        color = ios.label
         textSize = 18f * density
         textAlign = Paint.Align.LEFT
         typeface = SfFont.bold()
     }
 
     val alertBodyText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF5F6670.toInt()
+        color = ios.alertBody
         textSize = 14f * density
         textAlign = Paint.Align.LEFT
         typeface = SfFont.regular()
@@ -144,7 +144,7 @@ internal class MenuState(density: Float) {
 
     // iOS 26: cristal del diálogo, borde de brillo y botones tipo píldora
     val alertDim = Paint().apply {
-        color = 0x26000000
+        color = ios.alertDim
     }
 
     val alertGlass = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -155,16 +155,16 @@ internal class MenuState(density: Float) {
     }
 
     val alertPillFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x8CFFFFFF.toInt()
+        color = ios.alertPill
     }
 
     val alertPillCancel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xB3FFFFFF.toInt()
+        color = ios.alertPillCancel
     }
 
     // Botones del diálogo ancho: gris translúcido, iguales los dos
     val alertPillWide = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x38000000
+        color = ios.alertPillWide
     }
 
     // Botón "−" del modo de edición (cristal gris con borde claro)
@@ -186,29 +186,29 @@ internal class MenuState(density: Float) {
     }
 
     val alertDivider = Paint().apply {
-        color = 0x26000000
+        color = ios.alertDivider
         strokeWidth = density
     }
 
     val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF111111.toInt()
+        color = ios.label
         textSize = 17f * density
         typeface = SfFont.regular()
     }
 
     val textRed = Paint(text).apply {
-        color = 0xFFE53935.toInt()
+        color = ios.red
     }
 
     val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF111111.toInt()
+        color = ios.label
         style = Paint.Style.STROKE
         strokeWidth = 1.8f * density
         strokeCap = Paint.Cap.ROUND
     }
 
     val glyphRed = Paint(glyph).apply {
-        color = 0xFFE53935.toInt()
+        color = ios.red
     }
 
     val glyphBold = Paint(glyph).apply {
@@ -435,8 +435,8 @@ internal fun HomeView.openAppMenu(
         top,
         left + panelW,
         top + panelH,
-        0xF4EEF3FF.toInt(),
-        0xF2E3F3F2.toInt(),
+        ios.menuGlassA,
+        ios.menuGlassB,
         Shader.TileMode.CLAMP
     )
 
@@ -704,8 +704,8 @@ internal fun HomeView.openRemoveAlert(pkg: String, withHide: Boolean) {
 
 private fun HomeView.showRemoveAlert(pkg: String, withHide: Boolean = false) {
     val label = apps[pkg]?.label ?: pkg
-    val blue = 0xFF0A84FF.toInt()
-    val red = 0xFFE53935.toInt()
+    val blue = ios.blue
+    val red = ios.red
 
     menu.alertBtns.clear()
 
@@ -714,7 +714,7 @@ private fun HomeView.showRemoveAlert(pkg: String, withHide: Boolean = false) {
     menu.alertAction = null
     menu.alertTitleText.textSize = 18f * dp(1f)
     menu.alertBodyText.textSize = 14f * dp(1f)
-    menu.alertBodyText.color = 0xFF5F6670.toInt()
+    menu.alertBodyText.color = ios.alertBody
     menu.alertBtnText.textSize = 16f * dp(1f)
 
     val message: String
@@ -776,8 +776,8 @@ private fun HomeView.layoutAlert(message: String) {
         top,
         left + panelW,
         top + panelH,
-        0xD9E9EDF4.toInt(),
-        0xD9DFE5EF.toInt(),
+        ios.alertGlassA,
+        ios.alertGlassB,
         Shader.TileMode.CLAMP
     )
 
@@ -786,8 +786,8 @@ private fun HomeView.layoutAlert(message: String) {
         top,
         left,
         top + panelH,
-        0xF2FFFFFF.toInt(),
-        0x2EFFFFFF,
+        ios.rimTop,
+        ios.rimBottom,
         Shader.TileMode.CLAMP
     )
 
@@ -806,7 +806,7 @@ private fun HomeView.layoutAlert(message: String) {
 // Diálogo al pulsar el "−" de una carpeta en el modo de edición
 internal fun HomeView.openFolderRemoveAlert(slot: String) {
     val name = store.getFolderFromSlot(slot)?.name ?: "Folder"
-    val blue = 0xFF0A84FF.toInt()
+    val blue = ios.blue
 
     menu.items = emptyList()
     menu.rows.clear()
@@ -822,7 +822,7 @@ internal fun HomeView.openFolderRemoveAlert(slot: String) {
     menu.alertAction = null
     menu.alertTitleText.textSize = 18f * dp(1f)
     menu.alertBodyText.textSize = 14f * dp(1f)
-    menu.alertBodyText.color = 0xFF5F6670.toInt()
+    menu.alertBodyText.color = ios.alertBody
     menu.alertBtnText.textSize = 16f * dp(1f)
 
     menu.alertTitle = "Remove \u201c$name\u201d?"
@@ -840,7 +840,7 @@ internal fun HomeView.openFolderRemoveAlert(slot: String) {
 // Diálogo de Require Face ID (estilo iOS): Require / Hide and Require / Cancel
 private fun HomeView.showLockAlert(pkg: String) {
     val label = apps[pkg]?.label ?: pkg
-    val blue = 0xFF0A84FF.toInt()
+    val blue = ios.blue
 
     menu.alertBtns.clear()
 
@@ -848,7 +848,7 @@ private fun HomeView.showLockAlert(pkg: String) {
     menu.alertAction = null
     menu.alertTitleText.textSize = 18f * dp(1f)
     menu.alertBodyText.textSize = 14f * dp(1f)
-    menu.alertBodyText.color = 0xFF5F6670.toInt()
+    menu.alertBodyText.color = ios.alertBody
     menu.alertBtnText.textSize = 16f * dp(1f)
 
     menu.alertTitle = "Require Face ID for \u201c$label\u201d?"
@@ -888,7 +888,7 @@ internal fun HomeView.openConfirmAlert(
 
     menu.alertTitleText.textSize = 50f * s
     menu.alertBodyText.textSize = 42f * s
-    menu.alertBodyText.color = 0xFF776C68.toInt()
+    menu.alertBodyText.color = ios.alertBodyWide
     menu.alertBtnText.textSize = 48f * s
 
     val panelW = 960f * s
@@ -914,8 +914,8 @@ internal fun HomeView.openConfirmAlert(
         top,
         left + panelW,
         top + panelH,
-        0xCCEEE4DE.toInt(),
-        0xCCE4DAD4.toInt(),
+        ios.alertWideGlassA,
+        ios.alertWideGlassB,
         Shader.TileMode.CLAMP
     )
 
@@ -924,13 +924,13 @@ internal fun HomeView.openConfirmAlert(
         top,
         left,
         top + panelH,
-        0xF2FFFFFF.toInt(),
-        0x2EFFFFFF,
+        ios.rimTop,
+        ios.rimBottom,
         Shader.TileMode.CLAMP
     )
 
-    val blue = 0xFF0A84FF.toInt()
-    val red = 0xFFE53935.toInt()
+    val blue = ios.blue
+    val red = ios.red
 
     menu.alertBtns.clear()
 
@@ -1053,7 +1053,7 @@ private fun HomeView.drawWideAlert(c: Canvas) {
 
         c.drawRoundRect(b.rect, h, h, menu.alertPillWide)
 
-        tp.color = if (b.kind == ALERT_DELETE) 0xFFE53935.toInt() else 0xFF000000.toInt()
+        tp.color = if (b.kind == ALERT_DELETE) ios.red else ios.label
 
         c.drawText(
             b.label,
@@ -1102,7 +1102,7 @@ private fun HomeView.drawRemoveAlert(c: Canvas) {
     for (b in menu.alertBtns) {
         val h = b.rect.height() / 2f
         val fill = when (b.kind) {
-            ALERT_LOCK, ALERT_REMOVE_FOLDER -> lockBluePill
+            ALERT_LOCK, ALERT_REMOVE_FOLDER -> lockBluePill.also { it.color = ios.blue }
             ALERT_CANCEL -> menu.alertPillCancel
             else -> menu.alertPillFill
         }
@@ -1113,9 +1113,9 @@ private fun HomeView.drawRemoveAlert(c: Canvas) {
 
         // Texto negro; rojo en la acción destructiva; blanco sobre el botón azul
         tp.color = when (b.kind) {
-            ALERT_DELETE -> 0xFFE53935.toInt()
-            ALERT_LOCK, ALERT_REMOVE_FOLDER -> 0xFFFFFFFF.toInt()
-            else -> 0xFF000000.toInt()
+            ALERT_DELETE -> ios.red
+            ALERT_LOCK, ALERT_REMOVE_FOLDER -> ios.onTint
+            else -> ios.label
         }
         tp.typeface = SfFont.medium()
 
@@ -1185,7 +1185,7 @@ internal fun HomeView.drawAppMenu(c: Canvas) {
         val red = item.kind == MENU_REMOVE ||
             item.kind == MENU_REMOVE_FOLDER
         val tp = if (red) menu.textRed else menu.text
-        val glyphColor = if (red) 0xFFE53935.toInt() else 0xFF111111.toInt()
+        val glyphColor = if (red) ios.red else ios.label
 
         val cy = row.centerY()
         val ix = row.left + dp(36f)
@@ -1310,6 +1310,11 @@ internal fun HomeView.drawSizeRow(
     selected: Int
 ) {
     val u = width / SZ_REF_W
+
+    // Colores según el modo claro / oscuro
+    szStroke.color = ios.label
+    szFill.color = ios.label
+    szHighlight.color = ios.highlight
 
     for (i in btns.indices) {
         val b = btns[i]
