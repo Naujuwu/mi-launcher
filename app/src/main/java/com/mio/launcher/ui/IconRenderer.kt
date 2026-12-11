@@ -672,11 +672,11 @@ object IconRenderer {
         val mx = maxOf(r, maxOf(g, b))
         val mn = minOf(r, minOf(g, b))
         val sat = if (mx > 0.001f) (mx - mn) / mx else 0f
-        val k = 0.6f * sat
+        val k = 0.5f * sat
 
-        o[0] = mixf(Color.red(bc) / 255f, r * 0.32f, k)
-        o[1] = mixf(Color.green(bc) / 255f, g * 0.32f, k)
-        o[2] = mixf(Color.blue(bc) / 255f, b * 0.32f, k)
+        o[0] = mixf(Color.red(bc) / 255f, r * 0.26f, k)
+        o[1] = mixf(Color.green(bc) / 255f, g * 0.26f, k)
+        o[2] = mixf(Color.blue(bc) / 255f, b * 0.26f, k)
     }
 
     /**
@@ -731,6 +731,12 @@ object IconRenderer {
         val dxs = intArrayOf(1, -1, 0, 0)
         val dys = intArrayOf(0, 0, 1, -1)
 
+        // Franja exterior: muchos iconos traen ahí un marco claro de cristal
+        // que corta el relleno y quedaba como contorno blanco
+        val band = maxOf(2, (s * 0.045f).toInt())
+        fun inBand(px0: Int, py0: Int): Boolean =
+            px0 < band || py0 < band || px0 >= s - band || py0 >= s - band
+
         while (qh < qt) {
             val i = queue[qh++]
             val x = i % s
@@ -748,8 +754,18 @@ object IconRenderer {
 
                 val step = cdist(cr[i], cg[i], cb[i], cr[j], cg[j], cb[j])
                 val drift = cdist(rr[i], rg[i], rb[i], cr[j], cg[j], cb[j])
+                val cross = inBand(x, y) && !inBand(nx, ny)
 
-                if (step < 0.05f && drift < 0.5f) {
+                if (cross) {
+                    // Pasa el marco: el fondo de dentro conserva su propio color
+                    if (step < 0.30f) {
+                        isBg[j] = true
+                        rr[j] = cr[j]
+                        rg[j] = cg[j]
+                        rb[j] = cb[j]
+                        queue[qt++] = j
+                    }
+                } else if (step < 0.05f && drift < 0.5f) {
                     isBg[j] = true
                     rr[j] = rr[i]
                     rg[j] = rg[i]
@@ -783,17 +799,38 @@ object IconRenderer {
             total++
         }
 
-        // No se pudo separar el fondo (fotos, texturas): solo se atenúa
-        if (total < n * 0.12f) {
+        // Varianza de color del fondo encontrado: si hay varias zonas de
+        // colores distintos (mapas, escenas) es parte del dibujo
+        var varSum = 0f
+
+        if (total > 0) {
+            val mr = sumR / total
+            val mg = sumG / total
+            val mb = sumB / total
+
+            for (i in 0 until n) {
+                if (!isBg[i]) continue
+
+                val dd = cdist(rr[i], rg[i], rb[i], mr, mg, mb)
+                varSum += dd * dd
+            }
+        }
+
+        val spreadStd = if (total > 0) Math.sqrt((varSum / total).toDouble()).toFloat() else 0f
+        val isScene = spreadStd > 0.30f || total < n * 0.25f
+
+        // No se pudo separar el fondo (fotos, texturas, escenas): solo se
+        // atenúa, sin tocar el dibujo ni crear contornos
+        if (total < n * 0.12f || isScene) {
             for (i in 0 until n) {
                 val p = px[i]
                 val a = p ushr 24
 
                 if (a == 0) continue
 
-                val r = (Color.red(p) * 0.5f).toInt()
-                val g = (Color.green(p) * 0.5f).toInt()
-                val b = (Color.blue(p) * 0.5f).toInt()
+                val r = (Color.red(p) * 0.52f).toInt()
+                val g = (Color.green(p) * 0.52f).toInt()
+                val b = (Color.blue(p) * 0.52f).toInt()
 
                 px[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
             }
@@ -1162,7 +1199,7 @@ object IconRenderer {
         // Luz en las esquinas, como en iOS 26 (queda por encima del volumen)
         if (dark) {
             // Superficie oscura limpia: filo suave, del color del propio icono
-            cornerLight(oc, sq, 0f, 0f, s.toFloat(), rimTint(shaded, sq, s, 0.30f), 0.20f)
+            cornerLight(oc, sq, 0f, 0f, s.toFloat(), rimTint(shaded, sq, s, 0.30f), 0.15f)
         } else {
             cornerLight(oc, sq, 0f, 0f, s.toFloat(), rimTint(shaded, sq, s))
         }
