@@ -443,6 +443,93 @@ object IconRenderer {
         c.restore()
     }
 
+    // ───────────── Bordes blancos en modo Dark ─────────────
+
+    /**
+     * Quita el halo claro que a veces queda en el borde de un icono Dark
+     * (sobre todo en las esquinas: restos del fondo original del icono que
+     * asoman por fuera de su forma redondeada). En un icono Dark el borde es
+     * siempre oscuro, así que todo lo claramente más claro que el aro del
+     * borde se pinta del color del aro.
+     */
+    private fun defringeDark(bmp: Bitmap, s: Int): Bitmap {
+        val m = if (bmp.isMutable) bmp else bmp.copy(Bitmap.Config.ARGB_8888, true)
+        val px = IntArray(s * s)
+        m.getPixels(px, 0, s, 0, 0, s, s)
+
+        val half = s / 2f
+
+        // Color del aro: mediana de 72 puntos algo dentro del borde
+        val rs = ArrayList<Int>()
+        val gs = ArrayList<Int>()
+        val bs = ArrayList<Int>()
+
+        for (i in 0 until 72) {
+            val t = 2.0 * Math.PI * i / 72
+            val ct = Math.cos(t)
+            val st = Math.sin(t)
+            val ex = sign(ct) * absPow(ct, 2.0 / 5.0)
+            val ey = sign(st) * absPow(st, 2.0 / 5.0)
+
+            val x = (half + ex * 0.89 * half).toInt().coerceIn(0, s - 1)
+            val y = (half + ey * 0.89 * half).toInt().coerceIn(0, s - 1)
+            val c = px[y * s + x]
+
+            if (Color.alpha(c) < 200) continue
+
+            rs.add(Color.red(c))
+            gs.add(Color.green(c))
+            bs.add(Color.blue(c))
+        }
+
+        if (rs.size < 12) return m
+
+        rs.sort()
+        gs.sort()
+        bs.sort()
+
+        val rr = rs[rs.size / 2]
+        val rg = gs[gs.size / 2]
+        val rb = bs[bs.size / 2]
+        val ringLum = (rr * 299 + rg * 587 + rb * 114) / 1000
+
+        // Si el aro no es oscuro no es un icono Dark normal: no se toca
+        if (ringLum > 110) return m
+
+        val ring = (0xFF shl 24) or (rr shl 16) or (rg shl 8) or rb
+        val inner = Math.pow(1.0 - 0.085, 5.0)
+
+        for (y in 0 until s) {
+            val v = (y + 0.5f - half) / half
+            val av = Math.abs(v.toDouble())
+            val v5 = av * av * av * av * av
+
+            for (x in 0 until s) {
+                val u = (x + 0.5f - half) / half
+                val au = Math.abs(u.toDouble())
+
+                // Solo la banda del borde (superelipse n = 5)
+                if (au * au * au * au * au + v5 <= inner) continue
+
+                val c = px[y * s + x]
+                val a = Color.alpha(c)
+
+                if (a == 0) continue
+
+                val lum = (Color.red(c) * 299 + Color.green(c) * 587 +
+                    Color.blue(c) * 114) / 1000
+
+                if (lum > ringLum + 40) {
+                    px[y * s + x] = (a shl 24) or (ring and 0x00FFFFFF)
+                }
+            }
+        }
+
+        m.setPixels(px, 0, s, 0, 0, s, s)
+
+        return m
+    }
+
     // ───────────── Profundidad 3D ─────────────
 
     private val depthPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -1178,12 +1265,21 @@ object IconRenderer {
         raw.recycle()
 
         // Modo oscuro sin capas: se recolorea el icono ya compuesto
-        val shaded = if (darkFull) {
+        val shadedRaw = if (darkFull) {
             val dk = darkRecolorFull(composed, s)
             composed.recycle()
             dk
         } else {
             composed
+        }
+
+        // Dark: fuera los bordes blancos que asoman en las esquinas
+        val shaded = if (dark) {
+            val clean = defringeDark(shadedRaw, s)
+            if (clean !== shadedRaw) shadedRaw.recycle()
+            clean
+        } else {
+            shadedRaw
         }
 
         val out = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
