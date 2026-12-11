@@ -119,7 +119,22 @@ class HomeView(internal val act: Activity) : View(act) {
     internal var dimOn = dimP > 0.5f
     private var dimAnim: ValueAnimator? = null
 
-    private val dimPaint = Paint().apply { color = Color.BLACK }
+    // El velo va en el fondo de la VENTANA (MainActivity lo usa como
+    // windowBackground), debajo de todas las vistas: oscurece solo el
+    // wallpaper. Dibujarlo en onDraw tapaba también los widgets, que viven
+    // en una capa detrás de esta vista.
+    internal val dimBackground = android.graphics.drawable.ColorDrawable(
+        Color.argb((DIM_WALLPAPER_ALPHA * dimP).toInt(), 0, 0, 0)
+    )
+
+    private fun applyDimBackground() {
+        dimBackground.color = Color.argb(
+            (DIM_WALLPAPER_ALPHA * dimP).toInt().coerceIn(0, 255),
+            0,
+            0,
+            0
+        )
+    }
 
     internal fun setDimWallpaper(on: Boolean) {
         if (on == dimOn) return
@@ -139,7 +154,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
         a.addUpdateListener {
             dimP = it.animatedValue as Float
-            invalidate()
+            applyDimBackground()
         }
 
         dimAnim = a
@@ -1224,13 +1239,6 @@ class HomeView(internal val act: Activity) : View(act) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        // Fondo de pantalla oscurecido (Dim wallpaper)
-        if (dimP > 0.001f) {
-            dimPaint.alpha = (DIM_WALLPAPER_ALPHA * dimP).toInt()
-
-            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), dimPaint)
-        }
-
         // Bajo el panel "Customize" el inicio no se dibuja: ahí va el cristal
         val keep = canvas.save()
 
