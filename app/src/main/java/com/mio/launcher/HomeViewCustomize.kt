@@ -31,6 +31,9 @@ import kotlin.math.sqrt
 // hace crecer todo más; 1.0 = sin cambio
 internal const val LARGE_ICON_SCALE = 1.10f
 
+// Opacidad del oscurecido del fondo (0-255) con "Dim wallpaper" activado
+internal const val DIM_WALLPAPER_ALPHA = 0x66
+
 internal class CustomizeState {
     var open = false
 
@@ -48,6 +51,10 @@ internal class CustomizeState {
     // Zona del icono de dos cuadros (iconos grandes sí / no)
     val toggle = RectF()
     var pressToggle = false
+
+    // Zona del icono del sol (oscurecer el fondo de pantalla)
+    val sun = RectF()
+    var pressSun = false
 
     var pressItem = -1
     var pressOutside = false
@@ -265,7 +272,12 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
     val headerY = top + ph * 0.155f
     val iconS = pw * 0.056f
 
-    drawSunGlyph(c, left + pw * 0.09f, headerY, iconS)
+    val sx = left + pw * 0.09f
+
+    cs.sun.set(sx - iconS * 1.3f, headerY - iconS * 1.3f, sx + iconS * 1.3f, headerY + iconS * 1.3f)
+
+    // Relleno cuando "Dim wallpaper" está activo
+    drawSunGlyph(c, sx, headerY, iconS, dimP)
 
     val gx = left + pw - pw * 0.09f
     val gs = iconS * 1.3f
@@ -625,8 +637,19 @@ private fun HomeView.drawStyleIcon(
 }
 
 // Sol (apariencia)
-private fun HomeView.drawSunGlyph(c: Canvas, cx: Float, cy: Float, s: Float) {
+private fun HomeView.drawSunGlyph(
+    c: Canvas,
+    cx: Float,
+    cy: Float,
+    s: Float,
+    fill: Float
+) {
     cuStroke.strokeWidth = max(dp(1.6f), s * 0.07f)
+
+    // Centro relleno con el modo activo
+    cuSolid.alpha = (fill * 255f).toInt().coerceIn(0, 255)
+    c.drawCircle(cx, cy, s * 0.2f, cuSolid)
+    cuSolid.alpha = 255
 
     c.drawCircle(cx, cy, s * 0.2f, cuStroke)
 
@@ -705,6 +728,7 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
     when (e.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
             cs.pressToggle = cs.open && cs.toggle.contains(e.x, e.y)
+            cs.pressSun = cs.open && cs.sun.contains(e.x, e.y)
             cs.pressItem = if (cs.open) customizeItemAt(e.x, e.y) else -1
             cs.pressOutside = cs.open && !cs.panel.contains(e.x, e.y)
         }
@@ -717,6 +741,10 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
                     // Iconos grandes: alterna tamaño y etiquetas
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     setLargeIcons(!largeOn)
+                } else if (cs.pressSun && cs.sun.contains(e.x, e.y)) {
+                    // Dim wallpaper: oscurece el fondo de pantalla
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    setDimWallpaper(!dimOn)
                 } else if (cs.pressItem >= 0 && hit == cs.pressItem) {
                     if (cs.selected != hit) {
                         cs.selected = hit
@@ -731,11 +759,13 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
 
             cs.pressItem = -1
             cs.pressToggle = false
+            cs.pressSun = false
             cs.pressOutside = false
         }
 
         MotionEvent.ACTION_CANCEL -> {
             cs.pressToggle = false
+            cs.pressSun = false
             cs.pressItem = -1
             cs.pressOutside = false
         }
