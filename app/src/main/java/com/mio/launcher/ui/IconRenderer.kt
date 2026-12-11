@@ -674,7 +674,7 @@ object IconRenderer {
 
         // Color del fondo arriba, en medio y abajo (mediana de cada grupo)
         fun group(vararg idx: Int): FloatArray? {
-            val v = idx.mapNotNull { sm[it] }
+            val v = idx.toList().mapNotNull { sm[it] }
             if (v.isEmpty()) return null
 
             fun med(c: Int): Float {
