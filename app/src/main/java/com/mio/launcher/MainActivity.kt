@@ -50,6 +50,10 @@ class MainActivity : Activity() {
 
         home = HomeView(this)
 
+        // "Dim wallpaper": el velo es el fondo de la ventana, así solo
+        // oscurece el wallpaper y no los widgets
+        window.setBackgroundDrawable(home.dimBackground)
+
         // Los widgets viven en una capa detrás del inicio (HomeViewWidgets.kt)
         widgets = HomeWidgets(this, home)
         setContentView(widgets.root)
