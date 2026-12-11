@@ -161,6 +161,62 @@ class HomeView(internal val act: Activity) : View(act) {
         a.start()
     }
 
+    // Iconos oscuros (Customize > Dark): fondo casi negro y el dibujo en sus
+    // colores. Se guarda y los iconos se rehacen en segundo plano
+    internal var darkIcons = act
+        .getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
+        .getBoolean("darkIcons", false)
+
+    internal fun setDarkIcons(on: Boolean) {
+        if (on == darkIcons) return
+
+        darkIcons = on
+
+        act.getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("darkIcons", on)
+            .apply()
+
+        val pm = act.packageManager
+        val dark = on
+
+        Thread {
+            val icons = HashMap<String, Bitmap>()
+
+            try {
+                val intent = Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER)
+
+                for (ri in pm.queryIntentActivities(intent, 0)) {
+                    val pkg = ri.activityInfo.packageName
+
+                    if (pkg == act.packageName || icons.containsKey(pkg)) continue
+
+                    icons[pkg] = appIcon(ri, pm, dark)
+                }
+            } catch (e: Throwable) {
+                // Se queda lo que se haya podido preparar
+            }
+
+            post {
+                // Si el modo cambió otra vez mientras tanto, este resultado sobra
+                if (darkIcons != dark) return@post
+
+                for ((pkg, bmp) in icons) {
+                    val old = apps[pkg] ?: continue
+
+                    val item = AppItem(old.label, pkg, bmp)
+                    item.shown = old.shown
+
+                    apps[pkg] = item
+                }
+
+                reloadApps()
+                invalidate()
+            }
+        }.start()
+    }
+
     // Opacidad de las etiquetas (se ocultan con los iconos grandes)
     internal fun labelAlphaInt(): Int =
         (255f * (1f - largeP)).toInt().coerceIn(0, 255)
@@ -979,7 +1035,11 @@ class HomeView(internal val act: Activity) : View(act) {
 
     // Icono ya dibujado de una app: se lee de la caché en disco si existe;
     // si no, se dibuja (lo costoso) y se guarda para las próximas veces
-    private fun appIcon(ri: ResolveInfo, pm: PackageManager): Bitmap {
+    private fun appIcon(
+        ri: ResolveInfo,
+        pm: PackageManager,
+        dark: Boolean = darkIcons
+    ): Bitmap {
         val pkg = ri.activityInfo.packageName
 
         val stamp = try {
@@ -989,7 +1049,8 @@ class HomeView(internal val act: Activity) : View(act) {
         }
 
         val dir = File(act.cacheDir, "icons")
-        val file = File(dir, "$pkg@$stamp@$iconPx@$buildStamp.png")
+        val tag = if (dark) "d" else "l"
+        val file = File(dir, "$pkg@$stamp@$iconPx@$buildStamp@$tag.png")
 
         if (stamp != 0L && file.exists()) {
             try {
@@ -999,15 +1060,18 @@ class HomeView(internal val act: Activity) : View(act) {
             }
         }
 
-        val bmp = IconRenderer.roundedIcon(ri.loadIcon(pm), iconPx, squircle)
+        val bmp = IconRenderer.roundedIcon(ri.loadIcon(pm), iconPx, squircle, dark)
 
         if (stamp != 0L) {
             try {
                 dir.mkdirs()
 
-                // Versiones antiguas del mismo icono
+                // Versiones antiguas del mismo icono (solo del mismo modo: el
+                // otro modo conserva su caché al cambiar de Default a Dark)
                 dir.listFiles()?.forEach {
-                    if (it.name.startsWith("$pkg@")) it.delete()
+                    if (it.name.startsWith("$pkg@") && it.name.endsWith("@$tag.png")) {
+                        it.delete()
+                    }
                 }
 
                 FileOutputStream(file).use {
