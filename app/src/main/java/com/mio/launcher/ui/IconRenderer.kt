@@ -801,9 +801,10 @@ object IconRenderer {
 
         for (y in 0 until s) {
             if (rowN[y] > 0) {
-                rowR[y] /= rowN[y]
-                rowG[y] /= rowN[y]
-                rowB[y] /= rowN[y]
+                val cnt = rowN[y].toFloat()
+                rowR[y] = rowR[y] / cnt
+                rowG[y] = rowG[y] / cnt
+                rowB[y] = rowB[y] / cnt
             }
         }
 
