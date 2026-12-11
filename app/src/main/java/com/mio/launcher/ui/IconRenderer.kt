@@ -536,9 +536,9 @@ object IconRenderer {
             floatArrayOf(0.92f, 0.92f, 0.94f, 1f)
         } else {
             floatArrayOf(
-                mixf(r, 1f, 0.30f),
-                mixf(g, 1f, 0.30f),
-                mixf(b, 1f, 0.30f),
+                mixf(r, 1f, 0.45f),
+                mixf(g, 1f, 0.45f),
+                mixf(b, 1f, 0.45f),
                 if (l > 0.6f) 1f else 0f
             )
         }
@@ -608,7 +608,7 @@ object IconRenderer {
 
         // Sobre un fondo claro el dibujo era oscuro: se aclara
         val t = if (acc[3] > 0.5f) 1f - l else l
-        val k = 0.55f + 0.45f * t
+        val k = 0.82f + 0.18f * t
 
         out[0] = mixf(r, acc[0] * k, rec)
         out[1] = mixf(g, acc[1] * k, rec)
@@ -681,6 +681,36 @@ object IconRenderer {
         val bg = med(gs)
         val bb = med(bs)
 
+        // Borde no uniforme (degradados, texturas, fotos): separar fondo y
+        // dibujo deforma el icono, así que solo se atenúa
+        var spread = 0f
+        for (k in rs.indices) {
+            val dr0 = rs[k] / 255f - br
+            val dg0 = gs[k] / 255f - bg
+            val db0 = bs[k] / 255f - bb
+            spread = maxOf(spread, Math.sqrt((dr0 * dr0 + dg0 * dg0 + db0 * db0).toDouble()).toFloat())
+        }
+
+        if (spread > 0.14f || rs.size < 4) {
+            for (i in px.indices) {
+                val p = px[i]
+                val a = p ushr 24
+
+                if (a == 0) continue
+
+                val r = (Color.red(p) * 0.58f).toInt()
+                val g = (Color.green(p) * 0.58f).toInt()
+                val b = (Color.blue(p) * 0.58f).toInt()
+
+                px[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+            }
+
+            val dimmed = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+            dimmed.setPixels(px, 0, s, 0, 0, s, s)
+
+            return dimmed
+        }
+
         val acc = accentFromBg(br, bg, bb)
         val o = FloatArray(3)
 
@@ -699,7 +729,7 @@ object IconRenderer {
             val db = b - bb
 
             val dist = Math.sqrt((dr * dr + dg * dg + db * db).toDouble()).toFloat()
-            val w = smooth((dist - 0.16f) / 0.34f)
+            val w = smooth((dist - 0.10f) / 0.26f)
 
             darkGlyph(r, g, b, acc, o)
 
