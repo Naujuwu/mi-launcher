@@ -536,10 +536,15 @@ object IconRenderer {
         return if (l > 0.85f) {
             floatArrayOf(0.92f, 0.92f, 0.94f, 1f)
         } else {
+            // El color original del fondo es la referencia: se sube su brillo
+            // sin quitarle saturación y solo se mezcla un poco de blanco
+            val mx = maxOf(r, maxOf(g, b))
+            val up = if (mx > 0.001f) maxOf(1f, 0.82f / mx) else 1f
+
             floatArrayOf(
-                mixf(r, 1f, 0.45f),
-                mixf(g, 1f, 0.45f),
-                mixf(b, 1f, 0.45f),
+                mixf(minOf(1f, r * up), 1f, 0.08f),
+                mixf(minOf(1f, g * up), 1f, 0.08f),
+                mixf(minOf(1f, b * up), 1f, 0.08f),
                 if (l > 0.6f) 1f else 0f
             )
         }
@@ -605,7 +610,7 @@ object IconRenderer {
         val sat = if (mx > 0.001f) (mx - mn) / mx else 0f
         val l = 0.299f * r + 0.587f * g + 0.114f * b
 
-        val rec = 1f - smooth((sat - 0.22f) / 0.4f)
+        val rec = 1f - smooth((sat - 0.12f) / 0.18f)
 
         // Sobre un fondo claro el dibujo era oscuro: se aclara
         val t = if (acc[3] > 0.5f) 1f - l else l
