@@ -410,7 +410,8 @@ object IconRenderer {
         left: Float,
         top: Float,
         size: Float,
-        tint: Int = 0xFFFFFFFF.toInt()
+        tint: Int = 0xFFFFFFFF.toInt(),
+        strength: Float = 1f
     ) {
         val rgb = tint and 0x00FFFFFF
         val cx = left + size / 2f
@@ -430,7 +431,7 @@ object IconRenderer {
             val al = rimAlpha[k]
 
             val cols = IntArray(al.size) {
-                ((al[it] * 255f).toInt().coerceIn(0, 255) shl 24) or rgb
+                ((al[it] * strength * 255f).toInt().coerceIn(0, 255) shl 24) or rgb
             }
 
             rimPaint.strokeWidth = size * rimBandDepth[k] * 2f
@@ -645,83 +646,149 @@ object IconRenderer {
         layer.setPixels(px, 0, s, 0, 0, s, s)
     }
 
+    /** Distancia entre dos colores (componentes 0..1). */
+    private fun cdist(
+        r1: Float, g1: Float, b1: Float,
+        r2: Float, g2: Float, b2: Float
+    ): Float {
+        val d0 = r1 - r2
+        val d1 = g1 - g2
+        val d2 = b1 - b2
+        return Math.sqrt((d0 * d0 + d1 * d1 + d2 * d2).toDouble()).toFloat()
+    }
+
+    /**
+     * Fondo oscuro que conserva el matiz del fondo original: los colores
+     * vivos dan un negro teñido y los neutros un negro neutro. [t] es la
+     * altura (0 arriba, 1 abajo). Devuelve r, g, b en 0..1.
+     */
+    private fun darkBackdrop(t: Float, r: Float, g: Float, b: Float, o: FloatArray) {
+        val bc = darkBgColor(t)
+        val mx = maxOf(r, maxOf(g, b))
+        val mn = minOf(r, minOf(g, b))
+        val sat = if (mx > 0.001f) (mx - mn) / mx else 0f
+        val k = 0.6f * sat
+
+        o[0] = mixf(Color.red(bc) / 255f, r * 0.32f, k)
+        o[1] = mixf(Color.green(bc) / 255f, g * 0.32f, k)
+        o[2] = mixf(Color.blue(bc) / 255f, b * 0.32f, k)
+    }
+
     /**
      * Para iconos sin capas (o con un primer plano que ya trae su fondo):
-     * separa fondo y dibujo por la distancia al color del borde y pone el
-     * fondo oscuro.
+     * el fondo es la región conectada con el borde que cambia con suavidad
+     * (sigue degradados y se detiene en el contorno del símbolo). Ese
+     * fondo pasa a una versión oscura de su propio color y el símbolo
+     * conserva sus colores. Si no se puede separar, solo se atenúa.
      */
     private fun darkRecolorFull(src: Bitmap, s: Int): Bitmap {
-        val px = IntArray(s * s)
+        val n = s * s
+        val px = IntArray(n)
         src.getPixels(px, 0, s, 0, 0, s, s)
 
-        val fx = floatArrayOf(0.10f, 0.5f, 0.90f, 0.08f, 0.92f, 0.10f, 0.5f, 0.90f)
-        val fy = floatArrayOf(0.10f, 0.08f, 0.10f, 0.5f, 0.5f, 0.90f, 0.92f, 0.90f)
+        val cr = FloatArray(n)
+        val cg = FloatArray(n)
+        val cb = FloatArray(n)
 
-        // Color del borde en 8 puntos (null si es transparente)
-        val sm = arrayOfNulls<FloatArray>(fx.size)
+        for (i in 0 until n) {
+            val p = px[i]
+            cr[i] = Color.red(p) / 255f
+            cg[i] = Color.green(p) / 255f
+            cb[i] = Color.blue(p) / 255f
+        }
 
-        for (k in fx.indices) {
-            val p = px[(fy[k] * (s - 1)).toInt() * s + (fx[k] * (s - 1)).toInt()]
+        // 1) Fondo: relleno desde el borde. Cada píxel de fondo recuerda el
+        // color del punto del borde del que viene.
+        val isBg = BooleanArray(n)
+        val rr = FloatArray(n)
+        val rg = FloatArray(n)
+        val rb = FloatArray(n)
+        val queue = IntArray(n)
+        var qh = 0
+        var qt = 0
+        val ring = maxOf(1, s / 64)
 
-            if ((p ushr 24) > 200) {
-                sm[k] = floatArrayOf(
-                    Color.red(p) / 255f,
-                    Color.green(p) / 255f,
-                    Color.blue(p) / 255f
-                )
+        for (y in 0 until s) {
+            for (x in 0 until s) {
+                if (x >= ring && y >= ring && x < s - ring && y < s - ring) continue
+
+                val i = y * s + x
+                if ((px[i] ushr 24) < 200) continue
+
+                isBg[i] = true
+                rr[i] = cr[i]
+                rg[i] = cg[i]
+                rb[i] = cb[i]
+                queue[qt++] = i
             }
         }
 
-        // Color del fondo arriba, en medio y abajo (mediana de cada grupo)
-        fun group(vararg idx: Int): FloatArray? {
-            val v = idx.toList().mapNotNull { sm[it] }
-            if (v.isEmpty()) return null
+        val dxs = intArrayOf(1, -1, 0, 0)
+        val dys = intArrayOf(0, 0, 1, -1)
 
-            fun med(c: Int): Float {
-                val l = v.map { it[c] }.sorted()
-                return l[l.size / 2]
+        while (qh < qt) {
+            val i = queue[qh++]
+            val x = i % s
+            val y = i / s
+
+            for (k in 0 until 4) {
+                val nx = x + dxs[k]
+                val ny = y + dys[k]
+
+                if (nx < 0 || ny < 0 || nx >= s || ny >= s) continue
+
+                val j = ny * s + nx
+
+                if (isBg[j] || (px[j] ushr 24) < 200) continue
+
+                val step = cdist(cr[i], cg[i], cb[i], cr[j], cg[j], cb[j])
+                val drift = cdist(rr[i], rg[i], rb[i], cr[j], cg[j], cb[j])
+
+                if (step < 0.05f && drift < 0.5f) {
+                    isBg[j] = true
+                    rr[j] = rr[i]
+                    rg[j] = rg[i]
+                    rb[j] = rb[i]
+                    queue[qt++] = j
+                }
             }
-
-            return floatArrayOf(med(0), med(1), med(2))
         }
 
-        fun dist3(x: FloatArray, y: FloatArray): Float {
-            val d0 = x[0] - y[0]
-            val d1 = x[1] - y[1]
-            val d2 = x[2] - y[2]
-            return Math.sqrt((d0 * d0 + d1 * d1 + d2 * d2).toDouble()).toFloat()
+        // Color medio del fondo en cada fila y en total
+        val rowR = FloatArray(s)
+        val rowG = FloatArray(s)
+        val rowB = FloatArray(s)
+        val rowN = IntArray(s)
+        var sumR = 0f
+        var sumG = 0f
+        var sumB = 0f
+        var total = 0
+
+        for (i in 0 until n) {
+            if (!isBg[i]) continue
+
+            val y = i / s
+            rowR[y] += rr[i]
+            rowG[y] += rg[i]
+            rowB[y] += rb[i]
+            rowN[y]++
+            sumR += rr[i]
+            sumG += rg[i]
+            sumB += rb[i]
+            total++
         }
 
-        val top = group(0, 1, 2)
-        val mid = group(3, 4)
-        val bot = group(5, 6, 7)
-
-        val any = top ?: mid ?: bot
-
-        // Si el borde cambia de lado a lado (fotos, texturas) no se puede
-        // separar fondo y dibujo sin deformar el icono: solo se atenúa
-        var uneven = any == null
-
-        fun check(x: Int, y: Int) {
-            val u = sm[x]
-            val v = sm[y]
-            if (u != null && v != null && dist3(u, v) > 0.22f) uneven = true
-        }
-
-        check(0, 2)
-        check(3, 4)
-        check(5, 7)
-
-        if (uneven) {
-            for (i in px.indices) {
+        // No se pudo separar el fondo (fotos, texturas): solo se atenúa
+        if (total < n * 0.12f) {
+            for (i in 0 until n) {
                 val p = px[i]
                 val a = p ushr 24
 
                 if (a == 0) continue
 
-                val r = (Color.red(p) * 0.45f).toInt()
-                val g = (Color.green(p) * 0.45f).toInt()
-                val b = (Color.blue(p) * 0.45f).toInt()
+                val r = (Color.red(p) * 0.5f).toInt()
+                val g = (Color.green(p) * 0.5f).toInt()
+                val b = (Color.blue(p) * 0.5f).toInt()
 
                 px[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
             }
@@ -732,49 +799,89 @@ object IconRenderer {
             return dimmed
         }
 
-        val cTop = top ?: mid ?: bot!!
-        val cMid = mid ?: top ?: bot!!
-        val cBot = bot ?: mid ?: top!!
-
-        // El fondo puede ser un degradado vertical: se calcula por fila
-        fun bgAt(y: Int, c: Int): Float {
-            val t = y / (s - 1f)
-
-            return if (t < 0.5f) {
-                mixf(cTop[c], cMid[c], t * 2f)
-            } else {
-                mixf(cMid[c], cBot[c], (t - 0.5f) * 2f)
+        for (y in 0 until s) {
+            if (rowN[y] > 0) {
+                rowR[y] /= rowN[y]
+                rowG[y] /= rowN[y]
+                rowB[y] /= rowN[y]
             }
         }
 
-        val acc = accentFromBg(cMid[0], cMid[1], cMid[2])
-        val o = FloatArray(3)
+        // Fondo encerrado dentro del símbolo (por ejemplo el hueco de una
+        // letra): se reconoce por el color medio del fondo de su fila
+        for (i in 0 until n) {
+            if (isBg[i] || (px[i] ushr 24) < 200) continue
 
-        for (i in px.indices) {
+            val y = i / s
+            if (rowN[y] == 0) continue
+
+            if (cdist(rowR[y], rowG[y], rowB[y], cr[i], cg[i], cb[i]) < 0.07f) {
+                isBg[i] = true
+                rr[i] = rowR[y]
+                rg[i] = rowG[y]
+                rb[i] = rowB[y]
+            }
+        }
+
+        val acc = accentFromBg(sumR / total, sumG / total, sumB / total)
+        val o = FloatArray(3)
+        val bo = FloatArray(3)
+
+        for (i in 0 until n) {
             val p = px[i]
             val a = p ushr 24
 
             if (a == 0) continue
 
-            val r = Color.red(p) / 255f
-            val g = Color.green(p) / 255f
-            val b = Color.blue(p) / 255f
+            val x = i % s
+            val y = i / s
+            val t = y / (s - 1f)
 
-            val row = i / s
-            val dr = r - bgAt(row, 0)
-            val dg = g - bgAt(row, 1)
-            val db = b - bgAt(row, 2)
+            var outR: Float
+            var outG: Float
+            var outB: Float
 
-            val dist = Math.sqrt((dr * dr + dg * dg + db * db).toDouble()).toFloat()
-            val w = smooth((dist - 0.10f) / 0.26f)
+            if (isBg[i]) {
+                darkBackdrop(t, rr[i], rg[i], rb[i], bo)
 
-            darkGlyph(r, g, b, acc, o)
+                outR = bo[0]
+                outG = bo[1]
+                outB = bo[2]
+            } else {
+                // Los píxeles del contorno del símbolo mezclan símbolo y
+                // fondo: se reparten para que no quede un halo claro
+                var nb = -1
 
-            val bgc = darkBgColor((i / s) / (s - 1f))
+                for (oy in -1..1) {
+                    for (ox in -1..1) {
+                        if (nb >= 0 || (ox == 0 && oy == 0)) continue
 
-            val outR = mixf(Color.red(bgc) / 255f, o[0], w)
-            val outG = mixf(Color.green(bgc) / 255f, o[1], w)
-            val outB = mixf(Color.blue(bgc) / 255f, o[2], w)
+                        val nx = x + ox
+                        val ny = y + oy
+
+                        if (nx < 0 || ny < 0 || nx >= s || ny >= s) continue
+
+                        if (isBg[ny * s + nx]) nb = ny * s + nx
+                    }
+                }
+
+                var w = 1f
+
+                if (nb >= 0) {
+                    w = smooth(
+                        (cdist(rr[nb], rg[nb], rb[nb], cr[i], cg[i], cb[i]) - 0.06f) / 0.30f
+                    )
+                    darkBackdrop(t, rr[nb], rg[nb], rb[nb], bo)
+                } else {
+                    darkBackdrop(t, cr[i], cg[i], cb[i], bo)
+                }
+
+                darkGlyph(cr[i], cg[i], cb[i], acc, o)
+
+                outR = mixf(bo[0], o[0], w)
+                outG = mixf(bo[1], o[1], w)
+                outB = mixf(bo[2], o[2], w)
+            }
 
             px[i] = (a shl 24) or
                 ((outR * 255f).toInt().coerceIn(0, 255) shl 16) or
@@ -788,9 +895,61 @@ object IconRenderer {
         return out
     }
 
-    /** Sustituye lo dibujado en [c] por el fondo oscuro. */
-    private fun drawDarkBackground(c: Canvas, s: Int) {
+    /** Color medio (r, g, b en 0..1) de lo opaco dibujado en [bmp]. */
+    private fun meanColor(bmp: Bitmap, s: Int): FloatArray? {
+        var sr = 0L
+        var sg = 0L
+        var sb = 0L
+        var n = 0
+        val step = maxOf(1, s / 24)
+
+        var y = 0
+        while (y < s) {
+            var x = 0
+            while (x < s) {
+                val c = bmp.getPixel(x, y)
+
+                if (Color.alpha(c) >= 200) {
+                    sr += Color.red(c)
+                    sg += Color.green(c)
+                    sb += Color.blue(c)
+                    n++
+                }
+
+                x += step
+            }
+
+            y += step
+        }
+
+        if (n == 0) return null
+
+        return floatArrayOf(sr / n / 255f, sg / n / 255f, sb / n / 255f)
+    }
+
+    /** Sustituye lo dibujado en [c] por el fondo oscuro (con el matiz de [mean]). */
+    private fun drawDarkBackground(c: Canvas, s: Int, mean: FloatArray?) {
         c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+
+        val o = FloatArray(3)
+        var top = DARK_TOP
+        var bottom = DARK_BOTTOM
+
+        if (mean != null) {
+            darkBackdrop(0f, mean[0], mean[1], mean[2], o)
+            top = Color.rgb(
+                (o[0] * 255f).toInt().coerceIn(0, 255),
+                (o[1] * 255f).toInt().coerceIn(0, 255),
+                (o[2] * 255f).toInt().coerceIn(0, 255)
+            )
+
+            darkBackdrop(1f, mean[0], mean[1], mean[2], o)
+            bottom = Color.rgb(
+                (o[0] * 255f).toInt().coerceIn(0, 255),
+                (o[1] * 255f).toInt().coerceIn(0, 255),
+                (o[2] * 255f).toInt().coerceIn(0, 255)
+            )
+        }
 
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         p.shader = LinearGradient(
@@ -798,8 +957,8 @@ object IconRenderer {
             0f,
             0f,
             s.toFloat(),
-            DARK_TOP,
-            DARK_BOTTOM,
+            top,
+            bottom,
             Shader.TileMode.CLAMP
         )
 
@@ -861,7 +1020,7 @@ object IconRenderer {
                 } else {
                     val acc = accentOf(raw, s)
 
-                    drawDarkBackground(rc, s)
+                    drawDarkBackground(rc, s, meanColor(raw, s))
 
                     if (layer != null) darkForeground(layer, s, acc)
 
@@ -985,7 +1144,7 @@ object IconRenderer {
         depthShading(oc, sq, s.toFloat())
 
         // Luz en las esquinas, como en iOS 26 (queda por encima del volumen)
-        cornerLight(oc, sq, 0f, 0f, s.toFloat(), rimTint(shaded, sq, s))
+        cornerLight(oc, sq, 0f, 0f, s.toFloat(), rimTint(shaded, sq, s), if (dark) 0.40f else 1f)
 
         shaded.recycle()
         return out
