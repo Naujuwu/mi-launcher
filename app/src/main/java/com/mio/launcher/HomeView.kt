@@ -110,6 +110,42 @@ class HomeView(internal val act: Activity) : View(act) {
     internal val dockIcon: Float
         get() = iconSize
 
+    // Oscurecer el fondo de pantalla (icono del sol del panel Customize)
+    internal var dimP = if (
+        act.getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
+            .getBoolean("dimWallpaper", false)
+    ) 1f else 0f
+
+    internal var dimOn = dimP > 0.5f
+    private var dimAnim: ValueAnimator? = null
+
+    private val dimPaint = Paint().apply { color = Color.BLACK }
+
+    internal fun setDimWallpaper(on: Boolean) {
+        if (on == dimOn) return
+
+        dimOn = on
+
+        act.getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("dimWallpaper", on)
+            .apply()
+
+        dimAnim?.cancel()
+
+        val a = ValueAnimator.ofFloat(dimP, if (on) 1f else 0f)
+
+        a.duration = 250L
+
+        a.addUpdateListener {
+            dimP = it.animatedValue as Float
+            invalidate()
+        }
+
+        dimAnim = a
+        a.start()
+    }
+
     // Opacidad de las etiquetas (se ocultan con los iconos grandes)
     internal fun labelAlphaInt(): Int =
         (255f * (1f - largeP)).toInt().coerceIn(0, 255)
@@ -1188,6 +1224,13 @@ class HomeView(internal val act: Activity) : View(act) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        // Fondo de pantalla oscurecido (Dim wallpaper)
+        if (dimP > 0.001f) {
+            dimPaint.alpha = (DIM_WALLPAPER_ALPHA * dimP).toInt()
+
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), dimPaint)
+        }
+
         // Bajo el panel "Customize" el inicio no se dibuja: ahí va el cristal
         val keep = canvas.save()
 
