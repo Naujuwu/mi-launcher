@@ -167,7 +167,7 @@ class HomeView(internal val act: Activity) : View(act) {
         .getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
         .getBoolean("darkIcons", false)
 
-    internal fun setDarkIcons(on: Boolean) {
+    internal fun applyDarkIcons(on: Boolean) {
         if (on == darkIcons) return
 
         darkIcons = on
