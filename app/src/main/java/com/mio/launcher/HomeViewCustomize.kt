@@ -810,7 +810,7 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
 
                         // Dark: fondo oscuro con el dibujo en sus colores
-                        setDarkIcons(hit == 1)
+                        applyDarkIcons(hit == 1)
 
                         invalidate()
                     }
