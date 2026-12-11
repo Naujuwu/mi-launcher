@@ -496,7 +496,10 @@ class HomeView(internal val act: Activity) : View(act) {
 
     // Menú y modo de edición
 
-    internal val menu = MenuState(resources.displayMetrics.density)
+    // Colores de iOS en modo claro u oscuro, según el sistema
+    internal val ios = IosColors.of(context)
+
+    internal val menu = MenuState(resources.displayMetrics.density, ios)
 
     init {
         SfSymbols.init(act.applicationContext) { postInvalidate() }
