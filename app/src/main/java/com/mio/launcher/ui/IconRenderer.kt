@@ -697,7 +697,9 @@ object IconRenderer {
         val sat = if (mx > 0.001f) (mx - mn) / mx else 0f
         val l = 0.299f * r + 0.587f * g + 0.114f * b
 
-        val rec = 1f - smooth((sat - 0.12f) / 0.18f)
+        // Lo blanco y lo pastel pasan al color de acento; solo lo muy vivo
+        // conserva el suyo
+        val rec = 1f - smooth((sat - 0.22f) / 0.40f)
 
         // Sobre un fondo claro el dibujo era oscuro: se aclara
         val t = if (acc[3] > 0.5f) 1f - l else l
@@ -759,11 +761,13 @@ object IconRenderer {
         val mx = maxOf(r, maxOf(g, b))
         val mn = minOf(r, minOf(g, b))
         val sat = if (mx > 0.001f) (mx - mn) / mx else 0f
-        val k = 0.5f * sat
+        // Casi negro como los iconos Dark de iOS: del color original solo
+        // queda un toque muy leve
+        val k = 0.18f * sat
 
-        o[0] = mixf(Color.red(bc) / 255f, r * 0.26f, k)
-        o[1] = mixf(Color.green(bc) / 255f, g * 0.26f, k)
-        o[2] = mixf(Color.blue(bc) / 255f, b * 0.26f, k)
+        o[0] = mixf(Color.red(bc) / 255f, r * 0.22f, k)
+        o[1] = mixf(Color.green(bc) / 255f, g * 0.22f, k)
+        o[2] = mixf(Color.blue(bc) / 255f, b * 0.22f, k)
     }
 
     /**
@@ -859,6 +863,39 @@ object IconRenderer {
                     rb[j] = rb[i]
                     queue[qt++] = j
                 }
+            }
+        }
+
+        // Fondo de dos tipos (por ejemplo una página blanca con una franja de
+        // color): manda el grupo mayoritario y el otro se queda como dibujo,
+        // con su propio color. Sin esto se tomaba por una escena y el icono
+        // solo se atenuaba, quedando gris
+        var neutralN = 0
+        var colorN = 0
+
+        for (i in 0 until n) {
+            if (!isBg[i]) continue
+
+            val mx = maxOf(rr[i], maxOf(rg[i], rb[i]))
+            val mn = minOf(rr[i], minOf(rg[i], rb[i]))
+            val sat = if (mx > 0.001f) (mx - mn) / mx else 0f
+
+            if (sat < 0.18f) neutralN++ else colorN++
+        }
+
+        val bgCount = neutralN + colorN
+
+        if (bgCount > 0 && minOf(neutralN, colorN) > bgCount * 0.08f) {
+            val keepNeutral = neutralN >= colorN
+
+            for (i in 0 until n) {
+                if (!isBg[i]) continue
+
+                val mx = maxOf(rr[i], maxOf(rg[i], rb[i]))
+                val mn = minOf(rr[i], minOf(rg[i], rb[i]))
+                val sat = if (mx > 0.001f) (mx - mn) / mx else 0f
+
+                if ((sat < 0.18f) != keepNeutral) isBg[i] = false
             }
         }
 
