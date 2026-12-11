@@ -386,8 +386,8 @@ internal fun HomeView.syncStatusBar() {
 // Más alto = más hacia el centro
 internal const val EDIT_PILL_MARGIN_DP = 32f
 
-// Color de los iconos de las píldoras
-internal const val EDIT_PILL_GLYPH = 0xFF111111.toInt()
+// Color de los iconos de las píldoras (label: negro en claro, blanco en oscuro)
+internal fun HomeView.pillGlyph(): Int = ios.label
 
 // Tamaño (lado mayor, en dp) de cada icono de las píldoras. drawFit escala
 // cada símbolo a este lado, así el pincel y el check se ven del mismo tamaño
@@ -425,7 +425,7 @@ internal fun HomeView.drawEditPill(c: Canvas) {
         editPillRect.centerX(),
         editPillRect.centerY(),
         dp(EDIT_PILL_BRUSH_BOX),
-        EDIT_PILL_GLYPH
+        pillGlyph()
     )
 }
 
@@ -473,8 +473,8 @@ internal fun HomeView.openEditMenu() {
         top,
         left + panelW,
         top + panelH,
-        0xF4EEF3FF.toInt(),
-        0xF2E3F3F2.toInt(),
+        ios.menuGlassA,
+        ios.menuGlassB,
         Shader.TileMode.CLAMP
     )
 
@@ -495,6 +495,13 @@ internal fun HomeView.drawEditMenu(c: Canvas) {
     if (p <= 0.001f) return
 
     val pill = editPillRect
+
+    // Colores de los iconos según el modo claro / oscuro
+    emStroke.color = ios.label
+    emFill.color = ios.label
+
+    // El "+" del icono de widget es el hueco: del color del panel
+    emWhite.color = if (ios.dark) 0xFF2C2C2E.toInt() else 0xFFFFFFFF.toInt()
 
     // La píldora crece hasta ser el menú
     emBox.set(
@@ -525,7 +532,7 @@ internal fun HomeView.drawEditMenu(c: Canvas) {
             pill.centerX(),
             pill.centerY(),
             dp(EDIT_PILL_BRUSH_BOX),
-            EDIT_PILL_GLYPH,
+            pillGlyph(),
             (255 * labelAlpha).toInt()
         )
     }

@@ -1438,7 +1438,7 @@ internal fun HomeView.drawEditDone(c: Canvas) {
         editDoneRect.centerX(),
         editDoneRect.centerY(),
         dp(EDIT_PILL_CHECK_BOX),
-        EDIT_PILL_GLYPH,
+        pillGlyph(),
         255,
         0.09f
     )

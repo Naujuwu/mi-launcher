@@ -426,18 +426,18 @@ private class IosEditMenu(
         }
 
         private val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF111111.toInt()
+            color = home.ios.label
             textSize = 16f * d
             typeface = SfFont.regular()
         }
 
         private val line = Paint().apply {
-            color = 0x26000000
+            color = home.ios.alertDivider
             strokeWidth = d
         }
 
         private val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF111111.toInt()
+            color = home.ios.label
             style = Paint.Style.STROKE
             strokeWidth = 2f * d
             strokeCap = Paint.Cap.ROUND
@@ -445,7 +445,7 @@ private class IosEditMenu(
         }
 
         private val press = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x14000000
+            color = home.ios.highlight
         }
 
         private val path = Path()

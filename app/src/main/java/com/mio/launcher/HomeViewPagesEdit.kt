@@ -88,7 +88,7 @@ private val peShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 }
 
 private val peDonePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = EDIT_PILL_GLYPH
+    color = 0xFF000000.toInt()
     textAlign = Paint.Align.CENTER
 }
 
@@ -394,7 +394,7 @@ internal fun HomeView.drawPagesEdit(c: Canvas, t: Float) {
 
     peDonePaint.typeface = SfFont.bold()
     peDonePaint.textSize = pillBtnText()
-    peDonePaint.color = EDIT_PILL_GLYPH
+    peDonePaint.color = pillGlyph()
 
     val fm = peDonePaint.fontMetrics
 
