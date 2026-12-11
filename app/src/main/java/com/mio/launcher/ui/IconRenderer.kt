@@ -657,50 +657,71 @@ object IconRenderer {
         val fx = floatArrayOf(0.10f, 0.5f, 0.90f, 0.08f, 0.92f, 0.10f, 0.5f, 0.90f)
         val fy = floatArrayOf(0.10f, 0.08f, 0.10f, 0.5f, 0.5f, 0.90f, 0.92f, 0.90f)
 
-        val rs = ArrayList<Int>()
-        val gs = ArrayList<Int>()
-        val bs = ArrayList<Int>()
+        // Color del borde en 8 puntos (null si es transparente)
+        val sm = arrayOfNulls<FloatArray>(fx.size)
 
         for (k in fx.indices) {
             val p = px[(fy[k] * (s - 1)).toInt() * s + (fx[k] * (s - 1)).toInt()]
 
             if ((p ushr 24) > 200) {
-                rs.add(Color.red(p))
-                gs.add(Color.green(p))
-                bs.add(Color.blue(p))
+                sm[k] = floatArrayOf(
+                    Color.red(p) / 255f,
+                    Color.green(p) / 255f,
+                    Color.blue(p) / 255f
+                )
             }
         }
 
-        fun med(l: ArrayList<Int>): Float {
-            if (l.isEmpty()) return 0.5f
-            l.sort()
-            return l[l.size / 2] / 255f
+        // Color del fondo arriba, en medio y abajo (mediana de cada grupo)
+        fun group(vararg idx: Int): FloatArray? {
+            val v = idx.mapNotNull { sm[it] }
+            if (v.isEmpty()) return null
+
+            fun med(c: Int): Float {
+                val l = v.map { it[c] }.sorted()
+                return l[l.size / 2]
+            }
+
+            return floatArrayOf(med(0), med(1), med(2))
         }
 
-        val br = med(rs)
-        val bg = med(gs)
-        val bb = med(bs)
-
-        // Borde no uniforme (degradados, texturas, fotos): separar fondo y
-        // dibujo deforma el icono, así que solo se atenúa
-        var spread = 0f
-        for (k in rs.indices) {
-            val dr0 = rs[k] / 255f - br
-            val dg0 = gs[k] / 255f - bg
-            val db0 = bs[k] / 255f - bb
-            spread = maxOf(spread, Math.sqrt((dr0 * dr0 + dg0 * dg0 + db0 * db0).toDouble()).toFloat())
+        fun dist3(x: FloatArray, y: FloatArray): Float {
+            val d0 = x[0] - y[0]
+            val d1 = x[1] - y[1]
+            val d2 = x[2] - y[2]
+            return Math.sqrt((d0 * d0 + d1 * d1 + d2 * d2).toDouble()).toFloat()
         }
 
-        if (spread > 0.14f || rs.size < 4) {
+        val top = group(0, 1, 2)
+        val mid = group(3, 4)
+        val bot = group(5, 6, 7)
+
+        val any = top ?: mid ?: bot
+
+        // Si el borde cambia de lado a lado (fotos, texturas) no se puede
+        // separar fondo y dibujo sin deformar el icono: solo se atenúa
+        var uneven = any == null
+
+        fun check(x: Int, y: Int) {
+            val u = sm[x]
+            val v = sm[y]
+            if (u != null && v != null && dist3(u, v) > 0.22f) uneven = true
+        }
+
+        check(0, 2)
+        check(3, 4)
+        check(5, 7)
+
+        if (uneven) {
             for (i in px.indices) {
                 val p = px[i]
                 val a = p ushr 24
 
                 if (a == 0) continue
 
-                val r = (Color.red(p) * 0.58f).toInt()
-                val g = (Color.green(p) * 0.58f).toInt()
-                val b = (Color.blue(p) * 0.58f).toInt()
+                val r = (Color.red(p) * 0.45f).toInt()
+                val g = (Color.green(p) * 0.45f).toInt()
+                val b = (Color.blue(p) * 0.45f).toInt()
 
                 px[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
             }
@@ -711,7 +732,22 @@ object IconRenderer {
             return dimmed
         }
 
-        val acc = accentFromBg(br, bg, bb)
+        val cTop = top ?: mid ?: bot!!
+        val cMid = mid ?: top ?: bot!!
+        val cBot = bot ?: mid ?: top!!
+
+        // El fondo puede ser un degradado vertical: se calcula por fila
+        fun bgAt(y: Int, c: Int): Float {
+            val t = y / (s - 1f)
+
+            return if (t < 0.5f) {
+                mixf(cTop[c], cMid[c], t * 2f)
+            } else {
+                mixf(cMid[c], cBot[c], (t - 0.5f) * 2f)
+            }
+        }
+
+        val acc = accentFromBg(cMid[0], cMid[1], cMid[2])
         val o = FloatArray(3)
 
         for (i in px.indices) {
@@ -724,9 +760,10 @@ object IconRenderer {
             val g = Color.green(p) / 255f
             val b = Color.blue(p) / 255f
 
-            val dr = r - br
-            val dg = g - bg
-            val db = b - bb
+            val row = i / s
+            val dr = r - bgAt(row, 0)
+            val dg = g - bgAt(row, 1)
+            val db = b - bgAt(row, 2)
 
             val dist = Math.sqrt((dr * dr + dg * dg + db * db).toDouble()).toFloat()
             val w = smooth((dist - 0.10f) / 0.26f)
