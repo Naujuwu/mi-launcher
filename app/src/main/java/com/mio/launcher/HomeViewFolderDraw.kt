@@ -29,11 +29,19 @@ internal fun HomeView.drawFolderIcon(
         top,
         left + size,
         top + size,
-        intArrayOf(
-            0xDDF4FFFF.toInt(),
-            0xCDE5FFFF.toInt(),
-            0xBBD5F5FF.toInt()
-        ),
+        if (darkIcons) {
+            intArrayOf(
+                0xF22A2A2E.toInt(),
+                0xF21E1E21.toInt(),
+                0xF2131315.toInt()
+            )
+        } else {
+            intArrayOf(
+                0xDDF4FFFF.toInt(),
+                0xCDE5FFFF.toInt(),
+                0xBBD5F5FF.toInt()
+            )
+        },
         null,
         Shader.TileMode.CLAMP
     )
