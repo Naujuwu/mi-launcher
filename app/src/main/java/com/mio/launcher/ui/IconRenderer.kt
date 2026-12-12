@@ -743,7 +743,8 @@ object IconRenderer {
         g: Float,
         b: Float,
         acc: FloatArray,
-        out: FloatArray
+        out: FloatArray,
+        ty: Float = 0.5f
     ) {
         // Fondo original oscuro: el dibujo ya se distingue, no se toca
         if (acc[3] < 0f) {
@@ -772,12 +773,18 @@ object IconRenderer {
 
         // Sobre un fondo claro el dibujo era oscuro: se aclara. El brillo
         // original da relieve al color, para no dejar manchas planas
+        // Contraste ampliado: las partes del dibujo más claras u oscuras
+        // que el resto (pliegues, líneas, páginas) siguen distinguiéndose
+        // en vez de quedar en un color plano. Además un degradado vertical
+        // suave da volumen (más luz arriba, algo menos abajo)
         val t = if (acc[3] > 0.5f) 1f - l else l
-        val k = 0.60f + 0.40f * t
+        val tt = smooth((t - 0.45f) / 0.55f)
+        val shade = 1.10f - 0.26f * ty.coerceIn(0f, 1f)
+        val k = (0.50f + 0.50f * tt) * shade
 
-        out[0] = mixf(r, acc[0] * k, rec)
-        out[1] = mixf(g, acc[1] * k, rec)
-        out[2] = mixf(b, acc[2] * k, rec)
+        out[0] = mixf(r, minOf(1f, acc[0] * k), rec)
+        out[1] = mixf(g, minOf(1f, acc[1] * k), rec)
+        out[2] = mixf(b, minOf(1f, acc[2] * k), rec)
     }
 
     /**
@@ -815,7 +822,8 @@ object IconRenderer {
                 Color.green(p) / 255f,
                 Color.blue(p) / 255f,
                 acc,
-                o
+                o,
+                (i / s) / (s - 1f)
             )
 
             // Solo el dibujo sólido: las sombras suaves no se levantan
@@ -1048,7 +1056,7 @@ object IconRenderer {
                 // el dibujo se sigue distinguiendo
                 val du = Math.abs((i % s + 0.5f - hs) / hs)
                 val dv = Math.abs((i / s + 0.5f - hs) / hs)
-                val f = mixf(0.90f, 0.42f, smooth((maxOf(du, dv) - 0.35f) / 0.55f))
+                val f = mixf(1.0f, 0.45f, smooth((maxOf(du, dv) - 0.50f) / 0.45f))
 
                 val r = (Color.red(p) * f).toInt()
                 val g = (Color.green(p) * f).toInt()
@@ -1139,19 +1147,22 @@ object IconRenderer {
                 var w = 1f
 
                 if (nb >= 0) {
+                    // Umbral bajo: un trazo fino o pastel (sobre fondo blanco)
+                    // no debe mezclarse con el fondo oscuro, o se ve
+                    // transparente. Solo el píxel pegado al fondo se reparte
                     w = smooth(
-                        (cdist(rr[nb], rg[nb], rb[nb], cr[i], cg[i], cb[i]) - 0.10f) / 0.30f
+                        (cdist(rr[nb], rg[nb], rb[nb], cr[i], cg[i], cb[i]) - 0.06f) / 0.22f
                     )
 
                     // A 2 px del fondo el píxel ya es casi del símbolo
-                    if (far) w = mixf(w, 1f, 0.5f)
+                    if (far) w = mixf(w, 1f, 0.8f)
 
                     darkBackdrop(t, rr[nb], rg[nb], rb[nb], bo)
                 } else {
                     darkBackdrop(t, cr[i], cg[i], cb[i], bo)
                 }
 
-                darkGlyph(cr[i], cg[i], cb[i], acc, o)
+                darkGlyph(cr[i], cg[i], cb[i], acc, o, t)
                 lift(o, 0.30f)
 
                 outR = mixf(bo[0], o[0], w)
