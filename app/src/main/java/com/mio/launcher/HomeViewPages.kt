@@ -296,6 +296,22 @@ internal fun HomeView.squirclePath(
 internal fun HomeView.drawDragged(c: Canvas) {
     val slot = dragPkg ?: return
 
+    // La carpeta se agranda cambiando su tamaño y posición, no la escala del
+    // canvas: así el cristal sigue alineado con el fondo
+    if (store.isFolderSlot(slot)) {
+        val k = 1.15f
+
+        drawFolderIcon(
+            c,
+            slot,
+            dragX - iconSize * k / 2f,
+            dragY + k * (-iconSize / 2f - dp(8f)),
+            iconSize * k
+        )
+
+        return
+    }
+
     c.save()
 
     c.scale(
@@ -305,16 +321,7 @@ internal fun HomeView.drawDragged(c: Canvas) {
         dragY
     )
 
-    if (store.isFolderSlot(slot)) {
-        drawFolderIcon(
-            c,
-            slot,
-            dragX - iconSize / 2f,
-            dragY - iconSize / 2f - dp(8f),
-            iconSize,
-            false
-        )
-    } else {
+    run {
         val app = apps[slot]
 
         if (app == null) {

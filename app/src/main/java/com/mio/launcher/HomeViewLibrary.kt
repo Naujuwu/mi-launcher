@@ -1251,13 +1251,14 @@ private fun HomeView.drawLibraryOverview(
             c.scale(sc, sc, card.centerX(), card.centerY())
         }
 
-        // Con la tarjeta animándose (canvas escalado) no se usa cristal
-        // El canvas viene trasladado por la página y el scroll de la lista
-        val cardGlass = !moving && drawGlass(
+        // El canvas viene trasladado por la página, el scroll de la lista y,
+        // mientras la tarjeta se posa, el leve ascenso (la escala 0,94 → 1
+        // apenas se nota en el cristal, así que no se compensa)
+        val cardGlass = drawGlass(
             c, card.left, card.top, card.right, card.bottom, dp(24f),
             glassKey(GLASS_KEY_LIB_CARD), GLASS_WALLPAPER,
             ox = (store.pages.size - currentPage) * width + pageOffset,
-            oy = -lib.scroll
+            oy = -lib.scroll + if (moving) dp(12f) * (1f - e) else 0f
         )
 
         if (!cardGlass) {
