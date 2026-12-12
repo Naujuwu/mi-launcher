@@ -446,11 +446,11 @@ object IconRenderer {
     // ───────────── Bordes blancos en modo Dark ─────────────
 
     /**
-     * Quita el halo claro que a veces queda en el borde de un icono Dark
-     * (sobre todo en las esquinas: restos del fondo original del icono que
-     * asoman por fuera de su forma redondeada). En un icono Dark el borde es
-     * siempre oscuro, así que todo lo claramente más claro que el aro del
-     * borde se pinta del color del aro.
+     * Quita el halo blanco que a veces queda en las ESQUINAS de un icono
+     * Dark (restos del fondo original que asoman por fuera de su forma
+     * redondeada). Es muy estricto para no recortar el dibujo: solo toca
+     * píxeles casi blancos y sin color, en una franja muy fina del borde y
+     * solo en las cuatro esquinas.
      */
     private fun defringeDark(bmp: Bitmap, s: Int): Bitmap {
         val m = if (bmp.isMutable) bmp else bmp.copy(Bitmap.Config.ARGB_8888, true)
@@ -497,7 +497,7 @@ object IconRenderer {
         if (ringLum > 110) return m
 
         val ring = (0xFF shl 24) or (rr shl 16) or (rg shl 8) or rb
-        val inner = Math.pow(1.0 - 0.085, 5.0)
+        val inner = Math.pow(1.0 - 0.04, 5.0)
 
         for (y in 0 until s) {
             val v = (y + 0.5f - half) / half
@@ -508,6 +508,9 @@ object IconRenderer {
                 val u = (x + 0.5f - half) / half
                 val au = Math.abs(u.toDouble())
 
+                // Solo las esquinas: en el resto del borde puede haber dibujo
+                if (au < 0.5 || av < 0.5) continue
+
                 // Solo la banda del borde (superelipse n = 5)
                 if (au * au * au * au * au + v5 <= inner) continue
 
@@ -516,10 +519,15 @@ object IconRenderer {
 
                 if (a == 0) continue
 
-                val lum = (Color.red(c) * 299 + Color.green(c) * 587 +
-                    Color.blue(c) * 114) / 1000
+                val cr = Color.red(c)
+                val cg = Color.green(c)
+                val cb = Color.blue(c)
 
-                if (lum > ringLum + 40) {
+                val lum = (cr * 299 + cg * 587 + cb * 114) / 1000
+                val spread = maxOf(cr, maxOf(cg, cb)) - minOf(cr, minOf(cg, cb))
+
+                // Casi blanco y sin color (lo coloreado es dibujo)
+                if (lum > 190 && spread < 40 && lum > ringLum + 80) {
                     px[y * s + x] = (a shl 24) or (ring and 0x00FFFFFF)
                 }
             }
@@ -622,6 +630,12 @@ object IconRenderer {
 
         return if (l > 0.85f) {
             floatArrayOf(0.92f, 0.92f, 0.94f, 1f)
+        } else if (l < 0.30f) {
+            // Fondo original ya oscuro: el dibujo era claro o de color y se
+            // deja tal cual (el cuarto valor negativo lo indica). Antes se
+            // recoloreaba con un color sacado de ese fondo oscuro y el
+            // dibujo quedaba apagado o invisible
+            floatArrayOf(0.92f, 0.92f, 0.94f, -1f)
         } else {
             // El color original del fondo es la referencia: se sube su brillo
             // sin quitarle saturación y solo se mezcla un poco de blanco
@@ -692,18 +706,35 @@ object IconRenderer {
         acc: FloatArray,
         out: FloatArray
     ) {
+        // Fondo original oscuro: el dibujo ya se distingue, no se toca
+        if (acc[3] < 0f) {
+            out[0] = r
+            out[1] = g
+            out[2] = b
+            return
+        }
+
         val mx = maxOf(r, maxOf(g, b))
         val mn = minOf(r, minOf(g, b))
         val sat = if (mx > 0.001f) (mx - mn) / mx else 0f
         val l = 0.299f * r + 0.587f * g + 0.114f * b
 
-        // Lo blanco y lo pastel pasan al color de acento; solo lo muy vivo
-        // conserva el suyo
-        val rec = 1f - smooth((sat - 0.22f) / 0.40f)
+        val amx = maxOf(acc[0], maxOf(acc[1], acc[2]))
+        val amn = minOf(acc[0], minOf(acc[1], acc[2]))
+        val accSat = if (amx > 0.001f) (amx - amn) / amx else 0f
 
-        // Sobre un fondo claro el dibujo era oscuro: se aclara
+        // Fondo de color: lo blanco y lo pastel pasan al color pleno del
+        // fondo. Fondo neutro: los pasteles del dibujo se respetan
+        val colored = accSat > 0.25f
+        val lo = if (colored) 0.22f else 0.14f
+        val span = if (colored) 0.40f else 0.22f
+
+        val rec = 1f - smooth((sat - lo) / span)
+
+        // Sobre un fondo claro el dibujo era oscuro: se aclara. El brillo
+        // original da relieve al color, para no dejar manchas planas
         val t = if (acc[3] > 0.5f) 1f - l else l
-        val k = 0.82f + 0.18f * t
+        val k = 0.60f + 0.40f * t
 
         out[0] = mixf(r, acc[0] * k, rec)
         out[1] = mixf(g, acc[1] * k, rec)
@@ -730,6 +761,9 @@ object IconRenderer {
                 acc,
                 o
             )
+
+            // Solo el dibujo sólido: las sombras suaves no se levantan
+            if (a >= 230) lift(o, 0.30f)
 
             px[i] = (a shl 24) or
                 ((o[0] * 255f).toInt().coerceIn(0, 255) shl 16) or
@@ -946,15 +980,23 @@ object IconRenderer {
         // No se pudo separar el fondo (fotos, texturas, escenas): solo se
         // atenúa, sin tocar el dibujo ni crear contornos
         if (total < n * 0.12f || isScene) {
+            val hs = s / 2f
+
             for (i in 0 until n) {
                 val p = px[i]
                 val a = p ushr 24
 
                 if (a == 0) continue
 
-                val r = (Color.red(p) * 0.52f).toInt()
-                val g = (Color.green(p) * 0.52f).toInt()
-                val b = (Color.blue(p) * 0.52f).toInt()
+                // Más oscuro en el borde y casi sin tocar en el centro: así
+                // el dibujo se sigue distinguiendo
+                val du = Math.abs((i % s + 0.5f - hs) / hs)
+                val dv = Math.abs((i / s + 0.5f - hs) / hs)
+                val f = mixf(0.90f, 0.42f, smooth((maxOf(du, dv) - 0.35f) / 0.55f))
+
+                val r = (Color.red(p) * f).toInt()
+                val g = (Color.green(p) * f).toInt()
+                val b = (Color.blue(p) * f).toInt()
 
                 px[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
             }
@@ -1054,6 +1096,7 @@ object IconRenderer {
                 }
 
                 darkGlyph(cr[i], cg[i], cb[i], acc, o)
+                lift(o, 0.30f)
 
                 outR = mixf(bo[0], o[0], w)
                 outG = mixf(bo[1], o[1], w)
