@@ -446,11 +446,12 @@ object IconRenderer {
     // ───────────── Bordes blancos en modo Dark ─────────────
 
     /**
-     * Quita el halo blanco que a veces queda en las ESQUINAS de un icono
-     * Dark (restos del fondo original que asoman por fuera de su forma
-     * redondeada). Es muy estricto para no recortar el dibujo: solo toca
-     * píxeles casi blancos y sin color, en una franja muy fina del borde y
-     * solo en las cuatro esquinas.
+     * Quita los restos que a veces quedan en las ESQUINAS de un icono Dark
+     * (lo que asoma por fuera de su forma redondeada): el halo casi blanco
+     * y el filo de COLOR del icono original (verde en LINE, amarillo en
+     * Snapchat, naranja en Reddit...). Es estricto para no recortar el
+     * dibujo: solo toca una franja fina del borde y solo en las cuatro
+     * esquinas.
      */
     private fun defringeDark(bmp: Bitmap, s: Int): Bitmap {
         val m = if (bmp.isMutable) bmp else bmp.copy(Bitmap.Config.ARGB_8888, true)
@@ -499,6 +500,13 @@ object IconRenderer {
         val ring = (0xFF shl 24) or (rr shl 16) or (rg shl 8) or rb
         val inner = Math.pow(1.0 - 0.04, 5.0)
 
+        // Banda más ancha para los restos de COLOR (el filo del icono
+        // original, p. ej. el verde de LINE o el amarillo de Snapchat)
+        val innerWide = Math.pow(1.0 - 0.08, 5.0)
+
+        // Copia sin tocar: de ahí se toma el color de relleno
+        val src = px.copyOf()
+
         for (y in 0 until s) {
             val v = (y + 0.5f - half) / half
             val av = Math.abs(v.toDouble())
@@ -511,8 +519,10 @@ object IconRenderer {
                 // Solo las esquinas: en el resto del borde puede haber dibujo
                 if (au < 0.5 || av < 0.5) continue
 
+                val edge = au * au * au * au * au + v5
+
                 // Solo la banda del borde (superelipse n = 5)
-                if (au * au * au * au * au + v5 <= inner) continue
+                if (edge <= innerWide) continue
 
                 val c = px[y * s + x]
                 val a = Color.alpha(c)
@@ -523,12 +533,41 @@ object IconRenderer {
                 val cg = Color.green(c)
                 val cb = Color.blue(c)
 
-                val lum = (cr * 299 + cg * 587 + cb * 114) / 1000
-                val spread = maxOf(cr, maxOf(cg, cb)) - minOf(cr, minOf(cg, cb))
+                // 1) Casi blanco y sin color (halo del fondo original)
+                if (edge > inner) {
+                    val lum = (cr * 299 + cg * 587 + cb * 114) / 1000
+                    val spread = maxOf(cr, maxOf(cg, cb)) - minOf(cr, minOf(cg, cb))
 
-                // Casi blanco y sin color (lo coloreado es dibujo)
-                if (lum > 190 && spread < 40 && lum > ringLum + 80) {
-                    px[y * s + x] = (a shl 24) or (ring and 0x00FFFFFF)
+                    if (lum > 190 && spread < 40 && lum > ringLum + 80) {
+                        px[y * s + x] = (a shl 24) or (ring and 0x00FFFFFF)
+                        continue
+                    }
+                }
+
+                // 2) Resto de color pegado al contorno: el filo claro y
+                // coloreado que traía el icono original. Es muy distinto
+                // del aro oscuro y solo vive en la banda fina de la esquina
+                val dr = cr - rr
+                val dg = cg - rg
+                val db = cb - rb
+                val dist = Math.sqrt((dr * dr + dg * dg + db * db).toDouble())
+
+                if (dist > 70.0) {
+                    // Color de relleno: el fondo oscuro un poco más adentro
+                    // (así se respeta el degradado arriba/abajo); si ahí
+                    // también hay algo raro, el color del aro
+                    val xi = (half + (u * 0.88f) * half).toInt().coerceIn(0, s - 1)
+                    val yi = (half + (v * 0.88f) * half).toInt().coerceIn(0, s - 1)
+                    val inn = src[yi * s + xi]
+
+                    val ir = Color.red(inn) - rr
+                    val ig = Color.green(inn) - rg
+                    val ib = Color.blue(inn) - rb
+                    val idist = Math.sqrt((ir * ir + ig * ig + ib * ib).toDouble())
+
+                    val fill = if (Color.alpha(inn) >= 200 && idist < 40.0) inn else ring
+
+                    px[y * s + x] = (a shl 24) or (fill and 0x00FFFFFF)
                 }
             }
         }
