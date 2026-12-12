@@ -1719,7 +1719,7 @@ internal class WidgetLayer(
 
             val red = kind == WM_REMOVE
             val tp = if (red) home.menu.textRed else home.menu.text
-            val color = if (red) 0xFFE53935.toInt() else 0xFF111111.toInt()
+            val color = if (red) home.ios.red else home.ios.label
 
             val cy = row.centerY()
             val ix = row.left + home.dp(36f)
@@ -3173,8 +3173,8 @@ internal class HomeWidgets(
             top,
             left + panelW,
             top + panelH,
-            0xF4EEF3FF.toInt(),
-            0xF2E3F3F2.toInt(),
+            home.ios.menuGlassA,
+            home.ios.menuGlassB,
             Shader.TileMode.CLAMP
         )
 

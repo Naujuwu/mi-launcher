@@ -53,10 +53,13 @@ internal fun HomeView.drawFolderIcon(
 
     folderIconBgPaint.shader = null
 
-    c.drawPath(
-        squirclePath(left, top, size),
-        folderIconBorderPaint
-    )
+    // Con iconos Dark no hay borde blanco alrededor de la carpeta
+    if (!darkIcons) {
+        c.drawPath(
+            squirclePath(left, top, size),
+            folderIconBorderPaint
+        )
+    }
 
     // Misma luz de esquinas que los iconos de las apps
     IconRenderer.cornerLight(
