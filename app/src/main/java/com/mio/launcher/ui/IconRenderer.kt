@@ -741,6 +741,23 @@ object IconRenderer {
         out[2] = mixf(b, acc[2] * k, rec)
     }
 
+    /**
+     * Sube el brillo de un color del dibujo hasta una luminosidad mínima,
+     * mezclándolo con blanco lo justo (conserva el matiz). Así un dibujo
+     * oscuro no desaparece sobre el fondo oscuro. [o] es r, g, b en 0..1.
+     */
+    private fun lift(o: FloatArray, minL: Float) {
+        val l = 0.299f * o[0] + 0.587f * o[1] + 0.114f * o[2]
+
+        if (l >= minL) return
+
+        val t = (minL - l) / (1f - l)
+
+        o[0] = mixf(o[0], 1f, t)
+        o[1] = mixf(o[1], 1f, t)
+        o[2] = mixf(o[2], 1f, t)
+    }
+
     /** Recolorea la capa del primer plano (dibujo sobre transparente). */
     private fun darkForeground(layer: Bitmap, s: Int, acc: FloatArray) {
         val px = IntArray(s * s)
