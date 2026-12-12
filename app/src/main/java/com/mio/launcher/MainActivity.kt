@@ -127,7 +127,7 @@ class MainActivity : Activity() {
         onScreen = true
         home.specular.start()
 
-        if (appsNeedReload()) home.reloadApps()
+        if (appsNeedReload()) home.reloadAppsAsync()
 
         widgets.reload()
 

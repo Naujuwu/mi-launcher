@@ -964,6 +964,51 @@ class HomeView(internal val act: Activity) : View(act) {
     }
 
     fun reloadApps() {
+        applyApps(buildFreshApps(HashMap(apps)))
+    }
+
+    private var reloadRunning = false
+    private var reloadAgain = false
+
+    // Igual que reloadApps, pero lo costoso (leer apps e iconos) va en otro
+    // hilo: al arrancar en frío el inicio aparece enseguida en vez de dejar
+    // la pantalla en negro mientras se leen todas las apps
+    fun reloadAppsAsync() {
+        if (reloadRunning) {
+            reloadAgain = true
+            return
+        }
+
+        reloadRunning = true
+
+        val known = HashMap(apps)
+
+        Thread {
+            val fresh = try {
+                buildFreshApps(known)
+            } catch (e: Throwable) {
+                null
+            }
+
+            act.runOnUiThread {
+                reloadRunning = false
+
+                if (fresh != null) {
+                    applyApps(fresh)
+                    invalidate()
+                }
+
+                if (reloadAgain) {
+                    reloadAgain = false
+                    reloadAppsAsync()
+                }
+            }
+        }.start()
+    }
+
+    private fun buildFreshApps(
+        known: Map<String, AppItem>
+    ): LinkedHashMap<String, AppItem> {
         val pm = act.packageManager
 
         val intent = Intent(Intent.ACTION_MAIN)
@@ -985,13 +1030,17 @@ class HomeView(internal val act: Activity) : View(act) {
 
             if (fresh.containsKey(pkg)) continue
 
-            fresh[pkg] = apps[pkg] ?: AppItem(
+            fresh[pkg] = known[pkg] ?: AppItem(
                 label,
                 pkg,
                 appIcon(ri, pm)
             )
         }
 
+        return fresh
+    }
+
+    private fun applyApps(fresh: LinkedHashMap<String, AppItem>) {
         // Apps que la tienda está descargando: icono provisional con progreso
         addInstallPlaceholders(fresh)
 
