@@ -24,6 +24,9 @@ class MainActivity : Activity() {
 
     private var appDragOverlay: AppDragOverlayView? = null
 
+    // Fondo de pantalla que dibuja el propio inicio (lo que refracta el cristal)
+    private var wallpaperBackdrop: WallpaperBackdropView? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -47,6 +50,19 @@ class MainActivity : Activity() {
         widgets = HomeWidgets(this, home)
         setContentView(widgets.root)
         widgets.attach()
+
+        // Capa más profunda: el fondo de pantalla del cristal. Solo dibuja
+        // cuando el cristal está listo; si no, se ve el fondo del sistema.
+        wallpaperBackdrop = WallpaperBackdropView(this).also {
+            widgets.root.addView(
+                it,
+                0,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
 
         // Última capa visual: la app/carpeta sostenida siempre queda encima
         // de HomeView, los widgets y las decoraciones de dragOverlay.
@@ -94,7 +110,14 @@ class MainActivity : Activity() {
 
         home.reloadApps()
         widgets.reload()
-        checkNotificationAccess()
+
+        val askedNotif = checkNotificationAccess()
+
+        // Cristal líquido: carga el fondo (y pide el permiso una sola vez,
+        // sin apilarse con el diálogo de notificaciones)
+        wallpaperBackdrop?.let {
+            LiquidGlassSetup.refresh(this, home, it, !askedNotif)
+        }
     }
 
     @Deprecated("Resultado de añadir/configurar un widget")
@@ -120,7 +143,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun checkNotificationAccess() {
+    // Devuelve true si mostró el diálogo de notificaciones
+    private fun checkNotificationAccess(): Boolean {
         if (hasNotifAccess()) {
             if (!NotifService.connected) {
                 try {
@@ -135,7 +159,7 @@ class MainActivity : Activity() {
                 }
             }
 
-            return
+            return false
         }
 
         val prefs = getSharedPreferences(
@@ -143,7 +167,7 @@ class MainActivity : Activity() {
             Context.MODE_PRIVATE
         )
 
-        if (prefs.getBoolean("askedNotif", false)) return
+        if (prefs.getBoolean("askedNotif", false)) return false
 
         prefs.edit()
             .putBoolean("askedNotif", true)
@@ -163,6 +187,8 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Ahora no", null)
             .show()
+
+        return true
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -182,6 +208,15 @@ class MainActivity : Activity() {
             }
         }
         appDragOverlay = null
+
+        wallpaperBackdrop?.let {
+            if (::widgets.isInitialized) {
+                widgets.root.removeView(it)
+            }
+        }
+        wallpaperBackdrop = null
+
+        LiquidGlassSetup.release()
 
         widgets.detach()
 
