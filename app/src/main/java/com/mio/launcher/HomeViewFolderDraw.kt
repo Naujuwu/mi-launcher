@@ -18,57 +18,68 @@ internal fun HomeView.drawFolderIcon(
     slot: String,
     left: Float,
     top: Float,
-    size: Float
+    size: Float,
+    glass: Boolean = true
 ) {
     val folder = store.getFolderFromSlot(slot) ?: return
     val rect = RectF(left, top, left + size, top + size)
     val radius = size * 0.25f
 
-    folderIconBgPaint.shader = LinearGradient(
-        left,
-        top,
-        left + size,
-        top + size,
-        if (darkIcons) {
-            intArrayOf(
-                0xF22A2A2E.toInt(),
-                0xF21E1E21.toInt(),
-                0xF2131315.toInt()
-            )
-        } else {
-            intArrayOf(
-                0xDDF4FFFF.toInt(),
-                0xCDE5FFFF.toInt(),
-                0xBBD5F5FF.toInt()
-            )
-        },
-        null,
-        Shader.TileMode.CLAMP
+    // Cristal líquido (se dibuja dentro de las páginas: solo ve el fondo).
+    // Con el canvas escalado (arrastre) o con iconos Dark no se usa.
+    val glassOk = glass && !darkIcons && drawGlass(
+        c, left, top, left + size, top + size, size * 0.24f,
+        glassKey(GLASS_KEY_FOLDER), GLASS_WALLPAPER,
+        0, squirclePath(left, top, size)
     )
 
-    c.drawPath(
-        squirclePath(left, top, size),
-        folderIconBgPaint
-    )
+    if (!glassOk) {
+        folderIconBgPaint.shader = LinearGradient(
+            left,
+            top,
+            left + size,
+            top + size,
+            if (darkIcons) {
+                intArrayOf(
+                    0xF22A2A2E.toInt(),
+                    0xF21E1E21.toInt(),
+                    0xF2131315.toInt()
+                )
+            } else {
+                intArrayOf(
+                    0xDDF4FFFF.toInt(),
+                    0xCDE5FFFF.toInt(),
+                    0xBBD5F5FF.toInt()
+                )
+            },
+            null,
+            Shader.TileMode.CLAMP
+        )
 
-    folderIconBgPaint.shader = null
-
-    // Con iconos Dark no hay borde blanco alrededor de la carpeta
-    if (!darkIcons) {
         c.drawPath(
             squirclePath(left, top, size),
-            folderIconBorderPaint
+            folderIconBgPaint
+        )
+
+        folderIconBgPaint.shader = null
+
+        // Con iconos Dark no hay borde blanco alrededor de la carpeta
+        if (!darkIcons) {
+            c.drawPath(
+                squirclePath(left, top, size),
+                folderIconBorderPaint
+            )
+        }
+
+        // Misma luz de esquinas que los iconos de las apps
+        IconRenderer.cornerLight(
+            c,
+            squirclePath(left, top, size),
+            left,
+            top,
+            size
         )
     }
-
-    // Misma luz de esquinas que los iconos de las apps
-    IconRenderer.cornerLight(
-        c,
-        squirclePath(left, top, size),
-        left,
-        top,
-        size
-    )
 
     val padding = size * 0.13f
     val gap = size * 0.055f

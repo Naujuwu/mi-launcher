@@ -1066,9 +1066,17 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
 
     val rad = barH / 2f
 
-    c.drawRoundRect(field, rad, rad, lib.cardTint)
-    c.drawRoundRect(field, rad, rad, lib.card)
-    c.drawRoundRect(field, rad, rad, lib.cardBorder)
+    // Cristal líquido (dentro de las páginas: solo refracta el fondo)
+    val barGlass = drawGlass(
+        c, field.left, field.top, field.right, field.bottom, rad,
+        GLASS_KEY_LIB_BAR, GLASS_WALLPAPER, ox = offX
+    )
+
+    if (!barGlass) {
+        c.drawRoundRect(field, rad, rad, lib.cardTint)
+        c.drawRoundRect(field, rad, rad, lib.card)
+        c.drawRoundRect(field, rad, rad, lib.cardBorder)
+    }
 
     val rowY = field.centerY()
     val iconSize = 18f * u
@@ -1120,8 +1128,15 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
 
         lib.clearRect.set(cx - 16f * u, field.top, cx + 16f * u, field.bottom)
 
-        libClearFill.color = Color.WHITE
-        c.drawCircle(cx, rowY, r, libClearFill)
+        val xGlass = drawGlass(
+            c, cx - r, rowY - r, cx + r, rowY + r, r,
+            GLASS_KEY_LIB_X, GLASS_WALLPAPER, ox = offX
+        )
+
+        if (!xGlass) {
+            libClearFill.color = Color.WHITE
+            c.drawCircle(cx, rowY, r, libClearFill)
+        }
 
         libClearStroke.strokeWidth = dp(2f)
         val d = r * 0.36f
@@ -1236,9 +1251,20 @@ private fun HomeView.drawLibraryOverview(
             c.scale(sc, sc, card.centerX(), card.centerY())
         }
 
-        c.drawRoundRect(card, dp(24f), dp(24f), lib.cardTint)
-        c.drawRoundRect(card, dp(24f), dp(24f), lib.card)
-        c.drawRoundRect(card, dp(24f), dp(24f), lib.cardBorder)
+        // Con la tarjeta animándose (canvas escalado) no se usa cristal
+        // El canvas viene trasladado por la página y el scroll de la lista
+        val cardGlass = !moving && drawGlass(
+            c, card.left, card.top, card.right, card.bottom, dp(24f),
+            glassKey(GLASS_KEY_LIB_CARD), GLASS_WALLPAPER,
+            ox = (store.pages.size - currentPage) * width + pageOffset,
+            oy = -lib.scroll
+        )
+
+        if (!cardGlass) {
+            c.drawRoundRect(card, dp(24f), dp(24f), lib.cardTint)
+            c.drawRoundRect(card, dp(24f), dp(24f), lib.card)
+            c.drawRoundRect(card, dp(24f), dp(24f), lib.cardBorder)
+        }
 
         lib.hits.add(LibHit(RectF(card), LIB_GROUP, g.name))
 

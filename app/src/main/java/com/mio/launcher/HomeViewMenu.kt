@@ -1175,8 +1175,18 @@ internal fun HomeView.drawAppMenu(c: Canvas) {
     // Panel de cristal
     val rad = dp(28f)
 
-    c.drawRoundRect(menu.panel, rad, rad, menu.panelGlass)
-    c.drawRoundRect(menu.panel, rad, rad, menu.panelBorder)
+    val glassOk = drawGlassSurface(c, menu.panel, rad)
+
+    if (glassOk) {
+        // Velo encima del cristal para leer el texto
+        val oldAlpha = menu.panelGlass.alpha
+        menu.panelGlass.alpha = 170
+        c.drawRoundRect(menu.panel, rad, rad, menu.panelGlass)
+        menu.panelGlass.alpha = oldAlpha
+    } else {
+        c.drawRoundRect(menu.panel, rad, rad, menu.panelGlass)
+        c.drawRoundRect(menu.panel, rad, rad, menu.panelBorder)
+    }
 
     for (i in menu.items.indices) {
         val item = menu.items[i]
@@ -1429,8 +1439,10 @@ internal fun HomeView.drawEditDone(c: Canvas) {
 
     editDoneRect.set(right - w, top, right, top + h)
 
-    c.drawRoundRect(editDoneRect, h / 2f, h / 2f, menu.panelFill)
-    c.drawRoundRect(editDoneRect, h / 2f, h / 2f, menu.panelBorder)
+    if (!drawGlassSurface(c, editDoneRect, h / 2f)) {
+        c.drawRoundRect(editDoneRect, h / 2f, h / 2f, menu.panelFill)
+        c.drawRoundRect(editDoneRect, h / 2f, h / 2f, menu.panelBorder)
+    }
 
     SfSymbols.drawFit(
         c,

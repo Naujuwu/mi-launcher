@@ -54,12 +54,42 @@ internal fun HomeView.drawEditBadge(
     c: Canvas,
     left: Float,
     top: Float,
-    size: Float
+    size: Float,
+    ox: Float = 0f
 ) {
     val r = badgeRadius(size)
     val cx = badgeCx(left, size)
     val cy = badgeCy(top, size)
 
+    // Cristal líquido; si no hay, el cristal plano de siempre
+    val glass = drawGlass(
+        c, cx - r, cy - r, cx + r, cy + r, r,
+        glassKey(GLASS_KEY_EDIT_BADGE), ox = ox
+    )
+
+    if (!glass) drawEditBadgeFlat(c, cx, cy, r)
+
+    // Símbolo de eliminación
+    val half = r * 0.46f
+
+    menu.badgeMinus.strokeWidth = dp(2.3f)
+    menu.badgeMinus.color = 0xFFFFFFFF.toInt()
+
+    c.drawLine(
+        cx - half,
+        cy,
+        cx + half,
+        cy,
+        menu.badgeMinus
+    )
+}
+
+private fun HomeView.drawEditBadgeFlat(
+    c: Canvas,
+    cx: Float,
+    cy: Float,
+    r: Float
+) {
     // Cristal translúcido con un ligero tono frío
     menu.badgeFill.shader = LinearGradient(
         cx - r,
@@ -94,20 +124,6 @@ internal fun HomeView.drawEditBadge(
 
     c.drawCircle(cx, cy, r, menu.badgeFill)
     c.drawCircle(cx, cy, r, menu.badgeRim)
-
-    // Símbolo de eliminación
-    val half = r * 0.46f
-
-    menu.badgeMinus.strokeWidth = dp(2.3f)
-    menu.badgeMinus.color = 0xFFFFFFFF.toInt()
-
-    c.drawLine(
-        cx - half,
-        cy,
-        cx + half,
-        cy,
-        menu.badgeMinus
-    )
 }
 
 internal fun HomeView.drawEditBadges(c: Canvas) {
@@ -141,20 +157,25 @@ internal fun HomeView.drawEditBadges(c: Canvas) {
     // Dock (sale de la pantalla junto con la página de Widgets)
     if (libProgress() > 0.01f) return
 
-    val dockShift = todayDockShift()
+    val dockDx = dockShift()
 
-    if (dockShift >= width) return
+    if (dockDx <= -width || dockDx >= width) return
+
+    c.save()
+    c.translate(dockDx, 0f)
 
     for (i in store.dock.indices) {
         val pkg = store.dock[i] ?: continue
 
         if (pkg == dragPkg) continue
 
-        val left = dockLeft + (i + 0.5f) * dockPitch - dockIcon / 2f + dockShift
+        val left = dockLeft + (i + 0.5f) * dockPitch - dockIcon / 2f
         val top = dockRect.centerY() - dockIcon / 2f
 
-        drawEditBadge(c, left, top, dockIcon)
+        drawEditBadge(c, left, top, dockIcon, dockDx)
     }
+
+    c.restore()
 }
 
 // Toque sobre el "−" de una app dentro de la carpeta abierta (modo edición)
@@ -272,8 +293,11 @@ internal fun HomeView.editBadgeTap(x: Float, y: Float): Boolean {
         }
     }
 
-    // En la página de Widgets el dock no está
-    if (todayDockHidden()) return false
+    // El dock se desplaza (última página / página de Widgets): el toque se
+    // pasa a sus coordenadas
+    val dockDx = dockShift()
+
+    if (dockDx <= -width || dockDx >= width) return false
 
     for (i in store.dock.indices) {
         val pkg = store.dock[i] ?: continue
@@ -282,7 +306,7 @@ internal fun HomeView.editBadgeTap(x: Float, y: Float): Boolean {
         val top = dockRect.centerY() - dockIcon / 2f
 
         val d = hypot(
-            x - badgeCx(left, dockIcon),
+            x - dockDx - badgeCx(left, dockIcon),
             y - badgeCy(top, dockIcon)
         )
 
@@ -416,8 +440,10 @@ internal fun HomeView.drawEditPill(c: Canvas) {
     // Mientras el menú está abierto, la propia píldora se transforma en él
     if (editMenuProgress > 0.001f) return
 
-    c.drawRoundRect(editPillRect, h / 2f, h / 2f, menu.panelFill)
-    c.drawRoundRect(editPillRect, h / 2f, h / 2f, menu.panelBorder)
+    if (!drawGlassSurface(c, editPillRect, h / 2f)) {
+        c.drawRoundRect(editPillRect, h / 2f, h / 2f, menu.panelFill)
+        c.drawRoundRect(editPillRect, h / 2f, h / 2f, menu.panelBorder)
+    }
 
     SfSymbols.drawFit(
         c,
@@ -513,12 +539,21 @@ internal fun HomeView.drawEditMenu(c: Canvas) {
 
     val rad = pill.height() / 2f + (dp(28f) - pill.height() / 2f) * p
 
-    c.drawRoundRect(emBox, rad, rad, menu.panelFill)
+    val gl = drawGlassSurface(c, emBox, rad)
 
-    emGlass.alpha = (255 * kotlin.math.min(1f, p * 2.5f)).toInt()
+    if (!gl) {
+        c.drawRoundRect(emBox, rad, rad, menu.panelFill)
+    }
+
+    // Con cristal, un velo permite leer el texto del menú
+    emGlass.alpha = (
+        (if (gl) 170 else 255) * kotlin.math.min(1f, p * 2.5f)
+        ).toInt()
     c.drawRoundRect(emBox, rad, rad, emGlass)
 
-    c.drawRoundRect(emBox, rad, rad, menu.panelBorder)
+    if (!gl) {
+        c.drawRoundRect(emBox, rad, rad, menu.panelBorder)
+    }
 
     val fm = menu.text.fontMetrics
 
@@ -1189,9 +1224,16 @@ private fun HomeView.wsGlass(
     l: Float,
     t: Float,
     r: Float,
-    b: Float
+    b: Float,
+    key: Int
 ) {
     val ph = b - t
+
+    // Cristal líquido sobre la hoja blanca: lo que hay debajo es el color de
+    // la hoja, no el inicio
+    if (drawGlass(c, l, t, r, b, ph / 2f, key, GLASS_FULL, 0xFFF8F8F9.toInt())) {
+        return
+    }
 
     for (i in 1..8) {
         wsPillShadow.alpha = 7
@@ -1304,7 +1346,7 @@ internal fun HomeView.drawWidgetSheet(c: Canvas) {
         )
 
         WS.xRect.set(width - pl - ph, pt, width - pl, pt + ph)
-        wsGlass(c, WS.xRect.left, pt, WS.xRect.right, pt + ph)
+        wsGlass(c, WS.xRect.left, pt, WS.xRect.right, pt + ph, GLASS_KEY_WS_X)
 
         val cx = WS.xRect.centerX()
         val cy = pt + ph / 2f
@@ -1320,7 +1362,7 @@ internal fun HomeView.drawWidgetSheet(c: Canvas) {
 
     // Barra "Search Widgets"
     WS.pillRect.set(pl, pt, pr, pt + ph)
-    wsGlass(c, pl, pt, pr, pt + ph)
+    wsGlass(c, pl, pt, pr, pt + ph, GLASS_KEY_WS_BAR)
 
     wsText.textSize = dp(19f)
 

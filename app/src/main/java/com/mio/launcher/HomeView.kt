@@ -134,6 +134,8 @@ class HomeView(internal val act: Activity) : View(act) {
             0,
             0
         )
+
+        LiquidGlass.wallpaperView?.invalidate()
     }
 
     internal fun setDimWallpaper(on: Boolean) {

@@ -92,6 +92,12 @@ internal class DockGlassOverlay(
             return
         }
 
+        // Con cristal líquido el dock se dibuja en HomeView
+        if (LiquidGlass.ready()) {
+            hide()
+            return
+        }
+
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             hide()
             return

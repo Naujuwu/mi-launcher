@@ -169,38 +169,41 @@ internal fun HomeView.drawPill(c: Canvas) {
 
     val radius = pillH / 2f
 
-    glassPaint.style = Paint.Style.FILL
-    glassPaint.shader = null
-    glassPaint.color = 0x26FFFFFF
+    // Cristal líquido; si no hay, el cristal plano de siempre
+    if (!drawGlassSurface(c, pillRect, radius)) {
+        glassPaint.style = Paint.Style.FILL
+        glassPaint.shader = null
+        glassPaint.color = 0x26FFFFFF
 
-    c.drawRoundRect(
-        pillRect,
-        radius,
-        radius,
-        glassPaint
-    )
+        c.drawRoundRect(
+            pillRect,
+            radius,
+            radius,
+            glassPaint
+        )
 
-    drawLiquidRefraction(
-        c,
-        pillRect,
-        radius,
-        0f
-    )
+        drawLiquidRefraction(
+            c,
+            pillRect,
+            radius,
+            0f
+        )
 
-    val outline = RectF(pillRect)
-    val half = pillBorder.strokeWidth / 2f
+        val outline = RectF(pillRect)
+        val half = pillBorder.strokeWidth / 2f
 
-    outline.inset(half, half)
+        outline.inset(half, half)
 
-    c.drawRoundRect(
-        outline,
-        radius,
-        radius,
-        pillBorder
-    )
+        c.drawRoundRect(
+            outline,
+            radius,
+            radius,
+            pillBorder
+        )
 
-    // Destello móvil según la inclinación (SpecularLight.kt)
-    specular.drawRoundRim(c, outline, radius, pillBorder.strokeWidth * 0.9f)
+        // Destello móvil según la inclinación (SpecularLight.kt)
+        specular.drawRoundRim(c, outline, radius, pillBorder.strokeWidth * 0.9f)
+    }
 
     val sa = ((1f - dotsMix) * 255f).toInt()
 

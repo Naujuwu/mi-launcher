@@ -11,7 +11,9 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -22,6 +24,9 @@ class MainActivity : Activity() {
     private lateinit var widgets: HomeWidgets
 
     private var dockGlassOverlay: DockGlassOverlay? = null
+
+    // Fondo de pantalla que dibuja el propio inicio (lo que refracta el cristal)
+    private var wallpaperBackdrop: WallpaperBackdropView? = null
 
     // Las apps solo se vuelven a leer si cambió algún paquete: antes se
     // releían (y redibujaban) todas al volver de cualquier app
@@ -58,6 +63,21 @@ class MainActivity : Activity() {
         widgets = HomeWidgets(this, home)
         setContentView(widgets.root)
         widgets.attach()
+
+        // Capa más profunda: el fondo de pantalla del cristal. Solo dibuja
+        // cuando el cristal está listo; si no, se ve el fondo del sistema.
+        wallpaperBackdrop = WallpaperBackdropView(this).also {
+            it.dim = home.dimBackground
+
+            widgets.root.addView(
+                it,
+                0,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
 
         // Crear el overlay independiente del Dock.
         dockGlassOverlay = DockGlassOverlay(
@@ -110,7 +130,14 @@ class MainActivity : Activity() {
         if (appsNeedReload()) home.reloadApps()
 
         widgets.reload()
-        checkNotificationAccess()
+
+        val askedNotif = checkNotificationAccess()
+
+        // Cristal líquido: carga el fondo (y pide el permiso una sola vez,
+        // sin apilarse con el diálogo de notificaciones)
+        wallpaperBackdrop?.let {
+            LiquidGlassSetup.refresh(this, home, it, !askedNotif)
+        }
     }
 
     // true la primera vez y cada vez que se instala, actualiza o quita una app
@@ -171,7 +198,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun checkNotificationAccess() {
+    // Devuelve true si mostró el diálogo de notificaciones
+    private fun checkNotificationAccess(): Boolean {
         if (hasNotifAccess()) {
             if (!NotifService.connected) {
                 try {
@@ -186,7 +214,7 @@ class MainActivity : Activity() {
                 }
             }
 
-            return
+            return false
         }
 
         val prefs = getSharedPreferences(
@@ -194,7 +222,7 @@ class MainActivity : Activity() {
             Context.MODE_PRIVATE
         )
 
-        if (prefs.getBoolean("askedNotif", false)) return
+        if (prefs.getBoolean("askedNotif", false)) return false
 
         prefs.edit()
             .putBoolean("askedNotif", true)
@@ -214,6 +242,8 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Ahora no", null)
             .show()
+
+        return true
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -235,6 +265,16 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         home.specular.stop()
+
+        wallpaperBackdrop?.let {
+            if (::widgets.isInitialized) {
+                widgets.root.removeView(it)
+            }
+        }
+        wallpaperBackdrop = null
+
+        LiquidGlassSetup.release()
+
         widgets.detach()
 
         dockGlassOverlay?.detach()

@@ -1,0 +1,160 @@
+package com.mio.launcher
+
+import android.app.ActivityManager
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Path
+import android.graphics.RenderNode
+import android.graphics.RuntimeShader
+import android.graphics.Shader
+import android.os.Build
+import android.view.View
+
+internal class GlassSurface(
+    val node: RenderNode,
+    val shader: RuntimeShader
+)
+
+internal object LiquidGlass {
+    var activeProfile: GlassQualityProfile = GlassQualityProfile.BALANCED
+        private set
+    var config: LiquidGlassConfig =
+        LiquidGlassConfig.forProfile(activeProfile)
+        private set
+
+    var shader: RuntimeShader? = null
+    var pagesNode: RenderNode? = null
+    var glassNode: RenderNode? = null
+    var wallpaper: Bitmap? = null
+    var wallpaperView: View? = null
+    var bgShader: BitmapShader? = null
+    var wallX = 0f
+    var wallY = 0f
+    var bgScale = 1f
+
+    // Una superficie de cristal por clave estable (cada sitio de dibujo usa la
+    // suya). Orden de acceso: al llenarse se descarta la menos usada.
+    val surfaces = LinkedHashMap<Int, GlassSurface>(64, 0.75f, true)
+
+    // Lo que hay debajo de las superficies que se dibujan encima del inicio
+    // (widgets + páginas + iconos del dock), grabado una sola vez por
+    // fotograma y compartido por todas ellas.
+    var sceneNode: RenderNode? = null
+    var sceneStamp = -1L
+    var sceneW = 0
+    var sceneH = 0
+
+    // Mientras se graba la escena no se dibuja cristal (evita bucles: la
+    // escena contiene la capa de widgets, que también puede llevar cristal)
+    var recording = false
+
+    fun surface(key: Int, create: () -> GlassSurface): GlassSurface {
+        surfaces[key]?.let { return it }
+
+        val limit = config.maxCachedSurfaces.coerceAtLeast(8)
+
+        while (surfaces.size >= limit) {
+            val eldest = surfaces.keys.iterator().next()
+            surfaces.remove(eldest)
+        }
+
+        return create().also { surfaces[key] = it }
+    }
+    val clip = Path()
+    val loc = IntArray(2)
+
+    fun ready(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            shader != null
+
+    private fun selectProfile(home: HomeView) {
+        val manager = home.context.getSystemService(ActivityManager::class.java)
+        val memoryClass = manager?.memoryClass ?: 256
+        activeProfile = LiquidGlassConfig.detectProfile(memoryClass)
+        config = LiquidGlassConfig.forProfile(activeProfile)
+    }
+
+    fun applyOpticalConfig(shader: RuntimeShader) {
+        val c = config
+        val lightLength = kotlin.math.sqrt(
+            c.lightDirectionX * c.lightDirectionX +
+                c.lightDirectionY * c.lightDirectionY
+        ).coerceAtLeast(0.001f)
+
+        shader.setFloatUniform("saturation", c.saturation)
+        shader.setFloatUniform("whiteTint", c.whiteTint)
+        shader.setFloatUniform("brightDarkening", c.brightBackgroundDarkening)
+        shader.setFloatUniform("specularStrength", c.specularStrength)
+        shader.setFloatUniform("edgeBase", c.edgeBaseHighlight)
+        shader.setFloatUniform("edgeDirectional", c.edgeDirectionalHighlight)
+        shader.setFloatUniform("blurSamples", c.blurSamples)
+        shader.setFloatUniform(
+            "lightDir",
+            c.lightDirectionX / lightLength,
+            c.lightDirectionY / lightLength
+        )
+        shader.setFloatUniform("lightIntensity", c.lightIntensity)
+        shader.setFloatUniform("dispersion", c.chromaticDispersionPx)
+        shader.setFloatUniform("fresnelStrength", c.fresnelStrength)
+    }
+
+    fun install(
+        home: HomeView,
+        bmp: Bitmap,
+        scale: Float,
+        wallX: Float,
+        wallY: Float
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+
+        selectProfile(home)
+        val c = config
+        val runtimeShader = RuntimeShader(GLASS_AGSL)
+        val backgroundShader = BitmapShader(
+            bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP
+        )
+
+        if (Build.VERSION.SDK_INT >= 34) {
+            backgroundShader.setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
+        }
+
+        runtimeShader.setInputShader("bg", backgroundShader)
+        runtimeShader.setFloatUniform("wall", wallX, wallY)
+        runtimeShader.setFloatUniform("scale", scale)
+        runtimeShader.setFloatUniform("radius", home.dp(c.cornerRadiusDp))
+        runtimeShader.setFloatUniform("bevel", home.dp(c.bevelDp))
+        runtimeShader.setFloatUniform(
+            "strength", home.dp(c.refractionDp * c.refractionScale)
+        )
+        runtimeShader.setFloatUniform(
+            "blurR", home.dp(c.dockBlurRadiusDp * c.blurRadiusScale)
+        )
+        runtimeShader.setFloatUniform("hairW", home.dp(c.edgeWidthDp))
+        runtimeShader.setFloatUniform("size", 1f, 1f)
+        runtimeShader.setFloatUniform("inset", 0f, 0f)
+        runtimeShader.setFloatUniform("origin", 0f, 0f)
+        applyOpticalConfig(runtimeShader)
+
+        shader = runtimeShader
+        bgShader = backgroundShader
+        this.wallX = wallX
+        this.wallY = wallY
+        bgScale = scale
+        wallpaper = bmp
+
+        wallpaperView?.invalidate()
+        surfaces.clear()
+    }
+
+    fun clear() {
+        shader = null
+        pagesNode = null
+        glassNode = null
+        bgShader = null
+        wallpaper = null
+        surfaces.clear()
+        sceneNode = null
+        sceneStamp = -1L
+        wallpaperView?.invalidate()
+    }
+}
