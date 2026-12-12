@@ -300,9 +300,15 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
     cuPath.reset()
     cuPath.addRoundRect(cs.panel, radius, radius, Path.Direction.CW)
 
-    val blurred = drawCustomizeBlur(c)
+    // Cristal líquido; si no hay, el inicio desenfocado de siempre
+    val glassPanel = drawGlass(
+        c, left, top, left + pw, top + ph, radius,
+        14, GLASS_WALLPAPER, 0, cuPath
+    )
 
-    cuPanel.shader = LinearGradient(
+    val blurred = !glassPanel && drawCustomizeBlur(c)
+
+    if (!glassPanel) cuPanel.shader = LinearGradient(
         0f,
         top,
         0f,
@@ -315,12 +321,14 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
         Shader.TileMode.CLAMP
     )
 
-    c.drawPath(cuPath, cuPanel)
+    if (!glassPanel) {
+        c.drawPath(cuPath, cuPanel)
 
-    cuPanel.shader = null
+        cuPanel.shader = null
 
-    cuRim.strokeWidth = dp(1f)
-    c.drawRoundRect(cs.panel, radius, radius, cuRim)
+        cuRim.strokeWidth = dp(1f)
+        c.drawRoundRect(cs.panel, radius, radius, cuRim)
+    }
 
     // Cabecera: sol a la izquierda, título al centro, dos cuadros a la derecha
     val headerY = top + ph * 0.155f

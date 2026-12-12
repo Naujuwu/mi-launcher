@@ -26,11 +26,13 @@ internal fun HomeView.drawFolderIcon(
     val radius = size * 0.25f
 
     // Cristal líquido (se dibuja dentro de las páginas: solo ve el fondo).
-    // Con el canvas escalado (arrastre) o con iconos Dark no se usa.
-    val glassOk = glass && !darkIcons && drawGlass(
+    // Con el canvas escalado (arrastre) no se usa. Con iconos Dark el cristal
+    // lleva un tinte oscuro.
+    val glassOk = glass && drawGlass(
         c, left, top, left + size, top + size, size * 0.24f,
         glassKey(GLASS_KEY_FOLDER), GLASS_WALLPAPER,
-        0, squirclePath(left, top, size)
+        if (darkIcons) 0xC8141416.toInt() else 0,
+        squirclePath(left, top, size)
     )
 
     if (!glassOk) {
