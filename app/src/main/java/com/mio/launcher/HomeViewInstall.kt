@@ -600,7 +600,10 @@ internal object WebIcons {
 internal class PlayHit(
     val id: String,
     val title: String,
-    val icon: Bitmap?
+    val icon: Bitmap?,
+    val category: String = "",
+    val rating: Double = 0.0,
+    val ratingCount: Long = 0L
 )
 
 // Reutiliza la lectura de páginas de WebIcons: busca el texto en Play Store,
@@ -686,7 +689,30 @@ internal object PlaySearch {
             val details = WebIcons.get(WebIcons.detailsUrl(id, lang)) ?: continue
             val title = WebIcons.titleOf(details) ?: continue
 
-            out.add(PlayHit(id, title, WebIcons.iconFrom(details)))
+            // Valoración y categoría, si la ficha las incluye (datos estructurados)
+            val rating = Regex("\"ratingValue\"\\s*:\\s*\"?([0-9.]+)")
+                .find(details)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+
+            val count = Regex("\"ratingCount\"\\s*:\\s*\"?([0-9]+)")
+                .find(details)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+
+            val rawCat = Regex("\"applicationCategory\"\\s*:\\s*\"([A-Z_]+)\"")
+                .find(details)?.groupValues?.get(1) ?: ""
+
+            val category = if (rawCat.startsWith("GAME")) {
+                "Games"
+            } else {
+                rawCat.lowercase().split("_")
+                    .filter { it.isNotEmpty() }
+                    .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+            }
+
+            out.add(
+                PlayHit(
+                    id, title, WebIcons.iconFrom(details),
+                    category, rating, count
+                )
+            )
         }
 
         return out

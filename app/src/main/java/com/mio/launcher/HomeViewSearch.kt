@@ -104,6 +104,7 @@ internal const val SK_PLAY = 12
 internal const val SK_WEATHER = 13
 internal const val SK_DICT = 14
 internal const val SK_PLACE = 15
+internal const val SK_TOP_PLAY = 16
 
 internal class SItem(
     val kind: Int,
@@ -976,6 +977,14 @@ private fun HomeView.drawSlotNoBadge(
     }
 }
 
+// Cantidad compacta: 50.3M, 1.2B, 12K
+private fun searchCompactCount(n: Long): String = when {
+    n >= 1_000_000_000L -> String.format(Locale.US, "%.1fB", n / 1e9)
+    n >= 1_000_000L -> String.format(Locale.US, "%.1fM", n / 1e6)
+    n >= 1_000L -> String.format(Locale.US, "%.0fK", n / 1e3)
+    else -> n.toString()
+}
+
 // ── Maps ──
 
 private const val MAPS_PKG = "com.google.android.apps.maps"
@@ -1409,6 +1418,22 @@ private fun HomeView.searchBuildItems(
         l.startsWith(qn) || l.split(sWords).any { it.startsWith(qn) }
     }
 
+    // Si lo escrito coincide bien con una app de la tienda que no tienes
+    // instalada, es el Top Hit (como en iOS con las apps sin instalar)
+    val playAll = if (calc == null && q.isNotBlank() &&
+        search.playQuery == q.trim().lowercase()
+    ) {
+        search.playHits.filter { !this.apps.containsKey(it.id) }
+    } else {
+        emptyList()
+    }
+
+    val playTop = playAll.firstOrNull()?.takeIf { h ->
+        qn.length >= 3 && searchNorm(h.title).let { l ->
+            l.startsWith(qn) || l.split(sWords).any { it.startsWith(qn) }
+        }
+    }
+
     var apps = results
     var people = contacts
     var evs = events
@@ -1427,7 +1452,10 @@ private fun HomeView.searchBuildItems(
         top = SItem(SK_CALC, null, calc.expr, calc)
     } else if (
         topApp != null &&
-        (strong || (contacts.isEmpty() && events.isEmpty() && sets.isEmpty()))
+        (strong || (
+            contacts.isEmpty() && events.isEmpty() && sets.isEmpty() &&
+                playTop == null
+            ))
     ) {
         top = SItem(SK_TOP, topApp, "")
         apps = results.drop(1)
@@ -1440,6 +1468,8 @@ private fun HomeView.searchBuildItems(
     } else if (sets.isNotEmpty()) {
         top = SItem(SK_TOP_SETTING, null, sets[0].title, sets[0])
         sets = sets.drop(1)
+    } else if (playTop != null) {
+        top = SItem(SK_TOP_PLAY, null, playTop.title, playTop)
     }
 
     if (top != null) {
@@ -1485,7 +1515,7 @@ private fun HomeView.searchBuildItems(
 
     // Play Store: apps que aún no están instaladas
     if (calc == null && q.isNotBlank() && search.playQuery == q.trim().lowercase()) {
-        val hits = search.playHits.filter { !this.apps.containsKey(it.id) }
+        val hits = if (top?.kind == SK_TOP_PLAY) playAll.drop(1) else playAll
 
         if (hits.isNotEmpty()) {
             out.add(SItem(SK_HEADER, "playstore", searchStoreName()))
@@ -1495,7 +1525,7 @@ private fun HomeView.searchBuildItems(
     }
 
     // Maps: lugares de OpenStreetMap
-    if (calc == null && q.isNotBlank() &&
+    if (calc == null && q.isNotBlank() && top?.kind != SK_TOP_PLAY &&
         search.placeKey == q.trim().lowercase() && search.places.isNotEmpty()
     ) {
         out.add(SItem(SK_HEADER, "maps", searchMapsName()))
@@ -2134,7 +2164,7 @@ private fun HomeView.searchSubmit() {
     val top = s.items.firstOrNull {
         it.kind == SK_TOP || it.kind == SK_TOP_CONTACT ||
             it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING ||
-            it.kind == SK_WEATHER
+            it.kind == SK_WEATHER || it.kind == SK_TOP_PLAY
     }
 
     if (top != null) {
@@ -2151,6 +2181,8 @@ private fun HomeView.searchSubmit() {
 
                 searchLaunch(pkg, r)
             }
+        } else if (top.kind == SK_TOP_PLAY) {
+            (top.ref as? PlayHit)?.let { searchOpenPlay(it) }
         } else if (top.kind == SK_WEATHER) {
             searchWeb(s.query)
         } else if (top.kind == SK_TOP_SETTING) {
@@ -2704,6 +2736,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
             SK_WEATHER -> dp(112f)
             SK_DICT -> dp(104f)
             SK_PLACE -> dp(112f)
+            SK_TOP_PLAY -> dp(118f)
             SK_EVENT -> dp(68f)
             else -> dp(64f)
         }
@@ -3402,6 +3435,110 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 }
             }
 
+            SK_TOP_PLAY -> {
+                val hit = item.ref as? PlayHit
+                val card = RectF(side, top, w - side, top + h)
+
+                s.rowRects.add(card)
+
+                if (visible && hit != null) {
+                    sGlass(c, card, dp(28f), 0x34)
+
+                    val icon = dp(66f)
+                    val il = card.left + dp(16f)
+                    val itop = card.centerY() - icon / 2f
+
+                    sTmp.set(il, itop, il + icon, itop + icon)
+
+                    val bmp = hit.icon
+
+                    if (bmp != null && !bmp.isRecycled) {
+                        sClip.reset()
+                        sClip.addRoundRect(
+                            sTmp, icon * 0.225f, icon * 0.225f, Path.Direction.CW
+                        )
+
+                        val sv = c.save()
+
+                        c.clipPath(sClip)
+                        c.drawBitmap(bmp, null, sTmp, sBmpPaint)
+                        c.restoreToCount(sv)
+                    } else {
+                        sFill.color = 0x40FFFFFF
+
+                        c.drawRoundRect(sTmp, icon * 0.225f, icon * 0.225f, sFill)
+                    }
+
+                    // Botón "View"
+                    val pw = dp(84f)
+                    val ph = dp(42f)
+
+                    sDst.set(
+                        card.right - dp(16f) - pw, card.centerY() - ph / 2f,
+                        card.right - dp(16f), card.centerY() + ph / 2f
+                    )
+                    sFill.color = 0x40FFFFFF
+
+                    c.drawRoundRect(sDst, ph / 2f, ph / 2f, sFill)
+
+                    sLabel.typeface = SfFont.bold()
+                    sLabel.textSize = dp(18f)
+                    sLabel.alpha = 255
+
+                    sText(c, "View", sDst.centerX(), sDst.centerY(), sLabel)
+
+                    val textX = il + icon + dp(16f)
+                    val maxW = sDst.left - dp(12f) - textX
+
+                    sRowText.typeface = SfFont.bold()
+                    sRowText.textSize = dp(21f)
+                    sRowText.alpha = 255
+
+                    sText(
+                        c,
+                        fitSearchText(hit.title, sRowText, maxW),
+                        textX,
+                        card.centerY() - dp(24f),
+                        sRowText
+                    )
+
+                    sSub.typeface = SfFont.regular()
+                    sSub.textSize = dp(16f)
+                    sSub.alpha = 190
+
+                    sText(
+                        c,
+                        fitSearchText(hit.category.ifEmpty { searchStoreName() }, sSub, maxW),
+                        textX,
+                        card.centerY(),
+                        sSub
+                    )
+
+                    // Estrellas y número de valoraciones
+                    if (hit.rating > 0.0) {
+                        val n5 = Math.round(hit.rating).toInt().coerceIn(0, 5)
+                        val stars = "\u2605".repeat(n5) + "\u2606".repeat(5 - n5)
+                        val cnt = if (hit.ratingCount > 0) {
+                            " " + searchCompactCount(hit.ratingCount)
+                        } else {
+                            ""
+                        }
+
+                        sSub.typeface = android.graphics.Typeface.DEFAULT
+                        sSub.textSize = dp(15f)
+                        sSub.alpha = 225
+
+                        sText(
+                            c,
+                            fitSearchText(stars + cnt, sSub, maxW),
+                            textX,
+                            card.centerY() + dp(24f),
+                            sSub
+                        )
+                    }
+                }
+            }
+
             SK_PLACE -> {
                 s.rowRects.add(row)
 
@@ -3705,7 +3842,7 @@ private fun HomeView.drawSearchField(c: Canvas) {
         s.items.any {
             it.kind == SK_TOP || it.kind == SK_TOP_CONTACT ||
                 it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING ||
-                it.kind == SK_WEATHER
+                it.kind == SK_WEATHER || it.kind == SK_TOP_PLAY
         }
     ) {
         val typed = edit.text?.toString() ?: s.query
@@ -3717,7 +3854,7 @@ private fun HomeView.drawSearchField(c: Canvas) {
         val topKind = s.items.firstOrNull {
             it.kind == SK_TOP || it.kind == SK_TOP_CONTACT ||
                 it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING ||
-                it.kind == SK_WEATHER
+                it.kind == SK_WEATHER || it.kind == SK_TOP_PLAY
         }?.kind
 
         val hint = if (topKind == SK_TOP_CONTACT) {
@@ -4044,6 +4181,8 @@ private fun HomeView.searchTap(e: MotionEvent) {
                     SK_DICT -> (item.ref as? SDict)?.let { searchWeb("define " + it.word) }
 
                     SK_PLACE -> (item.ref as? SPlace)?.let { searchOpenPlace(it) }
+
+                    SK_TOP_PLAY -> (item.ref as? PlayHit)?.let { searchOpenPlay(it) }
 
                     SK_HEADER -> item.pkg?.let { searchOpenSource(it) }
 
