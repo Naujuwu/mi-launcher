@@ -441,7 +441,7 @@ internal object WebIcons {
         return bmp
     }
 
-    private fun detailsUrl(id: String, lang: String) =
+    internal fun detailsUrl(id: String, lang: String) =
         "https://play.google.com/store/apps/details?id=$id&hl=$lang"
 
     // Busca por nombre y solo acepta una página cuyo título coincida
@@ -496,7 +496,7 @@ internal object WebIcons {
             )?.replace("&amp;", "&")
     }
 
-    private fun titleOf(html: String): String? =
+    internal fun titleOf(html: String): String? =
         meta(html, "og:title")
             ?.replace("&amp;", "&")
             ?.replace("&#39;", "'")
@@ -505,7 +505,7 @@ internal object WebIcons {
 
     // Prueba las imágenes candidatas y se queda con la primera cuadrada
     // (el icono); las capturas de pantalla y banners se descartan
-    private fun iconFrom(html: String): Bitmap? {
+    internal fun iconFrom(html: String): Bitmap? {
         val found = LinkedHashSet<String>()
 
         Regex("<img[^>]+>", RegexOption.IGNORE_CASE).findAll(html).forEach {
@@ -591,8 +591,106 @@ internal object WebIcons {
         }
     }
 
-    private fun get(url: String): String? =
+    internal fun get(url: String): String? =
         getBytes(url, 2_500_000)?.toString(Charsets.UTF_8)
+}
+
+// ───────────── Búsqueda de apps en Play Store (aún no instaladas) ─────────────
+
+internal class PlayHit(
+    val id: String,
+    val title: String,
+    val icon: Bitmap?
+)
+
+// Reutiliza la lectura de páginas de WebIcons: busca el texto en Play Store,
+// abre las primeras fichas y de cada una toma el nombre y el icono.
+internal object PlaySearch {
+    private val cache = android.util.LruCache<String, List<PlayHit>>(12)
+
+    // clave -> hora del último intento (Long.MAX_VALUE = en curso)
+    private val tried = ConcurrentHashMap<String, Long>()
+
+    private val pool = Executors.newSingleThreadExecutor()
+
+    private const val RETRY_MS = 60_000L
+
+    fun cached(key: String): List<PlayHit>? =
+        synchronized(cache) { cache.get(key) }
+
+    // wanted() dice si el texto sigue siendo el que se busca; onDone se llama
+    // desde otro hilo cuando hay resultados nuevos en la caché
+    fun request(
+        key: String,
+        installed: Set<String>,
+        wanted: () -> Boolean,
+        onDone: () -> Unit
+    ) {
+        val now = System.currentTimeMillis()
+        val last = tried[key]
+
+        if (last != null && (last == Long.MAX_VALUE || now - last < RETRY_MS)) {
+            return
+        }
+
+        tried[key] = Long.MAX_VALUE
+
+        pool.execute {
+            var hits: List<PlayHit>? = null
+
+            try {
+                hits = load(key, installed, wanted)
+            } catch (e: Throwable) {
+                // sin red o la tienda cambió su página
+            }
+
+            if (hits != null && hits.isNotEmpty()) {
+                synchronized(cache) { cache.put(key, hits) }
+                tried.remove(key)
+                onDone()
+            } else {
+                tried[key] = System.currentTimeMillis()
+            }
+        }
+    }
+
+    private fun load(
+        key: String,
+        installed: Set<String>,
+        wanted: () -> Boolean
+    ): List<PlayHit>? {
+        if (!wanted()) return null
+
+        val lang = Locale.getDefault().language.ifEmpty { "en" }
+
+        val page = WebIcons.get(
+            "https://play.google.com/store/search?q=" +
+                Uri.encode(key) + "&c=apps&hl=$lang"
+        ) ?: return null
+
+        val ids = Regex("/store/apps/details\\?id=([A-Za-z0-9_.]+)")
+            .findAll(page)
+            .map { it.groupValues[1] }
+            .distinct()
+            .filter { it !in installed }
+            .take(5)
+            .toList()
+
+        val out = ArrayList<PlayHit>()
+
+        for (id in ids) {
+            if (out.size >= 3) break
+
+            if (!wanted()) return null
+
+            val details = WebIcons.get(WebIcons.detailsUrl(id, lang)) ?: continue
+            val title = WebIcons.titleOf(details) ?: continue
+
+            out.add(PlayHit(id, title, WebIcons.iconFrom(details)))
+        }
+
+        return out
+    }
 }
 
 // ───────────── Velo y progreso sobre el icono ─────────────

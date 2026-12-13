@@ -100,6 +100,7 @@ internal const val SK_INAPP = 8
 internal const val SK_SETTING = 9
 internal const val SK_TOP_EVENT = 10
 internal const val SK_TOP_SETTING = 11
+internal const val SK_PLAY = 12
 
 internal class SItem(
     val kind: Int,
@@ -202,6 +203,11 @@ internal class SearchState {
     var blurWx = 0f
     var blurWy = 0f
     var blurDim = 0
+
+    // Apps de Play Store que coinciden con la búsqueda
+    var playQuery = ""
+    var playHits: List<PlayHit> = emptyList()
+    var playRun: Runnable? = null
 
     // Navegador predeterminado (se consulta una vez por apertura)
     var browserPkg: String? = null
@@ -359,6 +365,7 @@ internal fun HomeView.openSearch() {
     s.shortcuts = emptyList()
     s.shortcutsPkg = null
     s.browserLooked = false
+    searchPlayReset()
     s.asyncGen++
     s.permContacts = hasPerm(Manifest.permission.READ_CONTACTS)
     s.permCalendar = hasPerm(Manifest.permission.READ_CALENDAR)
@@ -769,6 +776,11 @@ private fun HomeView.searchOpenSource(tag: String) {
 
         "contacts" -> Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI)
 
+        "playstore" -> Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("market://search?c=apps&q=" + Uri.encode(search.query.trim()))
+        )
+
         else -> return
     }
 
@@ -852,6 +864,38 @@ private fun HomeView.searchShortHit(x: Float, y: Float): Int {
     }
 
     return -1
+}
+
+// ── Play Store ──
+
+private fun HomeView.searchPlayReset() {
+    val s = search
+
+    s.playRun?.let { removeCallbacks(it) }
+
+    s.playRun = null
+    s.playQuery = ""
+    s.playHits = emptyList()
+}
+
+private fun HomeView.searchOpenPlay(h: PlayHit) {
+    closeSearch(animated = false)
+
+    try {
+        act.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + h.id))
+        )
+    } catch (e: Throwable) {
+        try {
+            act.startActivity(
+                Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://play.google.com/store/apps/details?id=" + h.id)
+                )
+            )
+        } catch (e2: Throwable) {
+        }
+    }
 }
 
 // ── Search in Apps ──
@@ -1242,6 +1286,17 @@ private fun HomeView.searchBuildItems(
         for (pkg in apps) out.add(SItem(SK_APP, pkg, ""))
     }
 
+    // Play Store: apps que aún no están instaladas
+    if (calc == null && q.isNotBlank() && search.playQuery == q.trim().lowercase()) {
+        val hits = search.playHits.filter { !this.apps.containsKey(it.id) }
+
+        if (hits.isNotEmpty()) {
+            out.add(SItem(SK_HEADER, "playstore", "Play Store"))
+
+            for (hit in hits) out.add(SItem(SK_PLAY, null, hit.title, hit))
+        }
+    }
+
     // Search in Apps: el mismo texto, buscado dentro de otra app
     if (calc == null && q.isNotBlank()) {
         val inApps = searchInAppList()
@@ -1311,6 +1366,47 @@ private fun HomeView.searchAsync(raw: String) {
 
     // Atajos de la app que será el Top Hit
     val topPkg = if (searchCalc(raw) != null) null else s.results.firstOrNull()
+
+    // Apps de Play Store aún no instaladas: se busca al dejar de teclear
+    val pkey = raw.trim().lowercase()
+
+    s.playRun?.let { removeCallbacks(it) }
+    s.playRun = null
+
+    if (pkey.length >= 3 && searchCalc(raw) == null) {
+        val hit = PlaySearch.cached(pkey)
+
+        if (hit != null) {
+            s.playQuery = pkey
+            s.playHits = hit
+        } else {
+            val installed = HashSet<String>(apps.keys)
+
+            val run = Runnable {
+                PlaySearch.request(
+                    pkey,
+                    installed,
+                    { s.open && s.query.trim().lowercase() == pkey }
+                ) {
+                    post {
+                        if (s.open && s.query.trim().lowercase() == pkey) {
+                            s.playQuery = pkey
+                            s.playHits = PlaySearch.cached(pkey) ?: emptyList()
+                            s.items = searchBuildItems(
+                                s.query, s.results, s.contacts, s.events
+                            )
+
+                            invalidate()
+                        }
+                    }
+                }
+            }
+
+            s.playRun = run
+
+            postDelayed(run, 600)
+        }
+    }
 
     sExec.execute {
         if (gen != s.asyncGen) return@execute
@@ -1865,6 +1961,7 @@ private fun HomeView.searchStopInput() {
     s.events = emptyList()
     s.shortcuts = emptyList()
     s.shortcutsPkg = null
+    searchPlayReset()
     s.asyncGen++
 }
 
@@ -2804,6 +2901,84 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 }
             }
 
+            SK_PLAY -> {
+                s.rowRects.add(row)
+
+                val hit = item.ref as? PlayHit
+                val icon = dp(46f)
+                val iconTop = top + (h - icon) / 2f
+                val textX = side + icon + dp(14f)
+                val pw = dp(62f)
+                val ph = dp(30f)
+
+                iconRect.set(side, iconTop, side + icon, iconTop + icon)
+
+                if (visible && hit != null) {
+                    sTmp.set(side, iconTop, side + icon, iconTop + icon)
+
+                    val bmp = hit.icon
+
+                    if (bmp != null && !bmp.isRecycled) {
+                        sClip.reset()
+                        sClip.addRoundRect(
+                            sTmp, icon * 0.225f, icon * 0.225f, Path.Direction.CW
+                        )
+
+                        val sv = c.save()
+
+                        c.clipPath(sClip)
+                        c.drawBitmap(bmp, null, sTmp, sBmpPaint)
+                        c.restoreToCount(sv)
+                    } else {
+                        sFill.color = 0x40FFFFFF
+
+                        c.drawRoundRect(sTmp, icon * 0.225f, icon * 0.225f, sFill)
+                    }
+
+                    // Botón "Get"
+                    sDst.set(
+                        w - side - pw, top + h / 2f - ph / 2f,
+                        w - side, top + h / 2f + ph / 2f
+                    )
+                    sFill.color = 0x38FFFFFF
+
+                    c.drawRoundRect(sDst, ph / 2f, ph / 2f, sFill)
+
+                    sLabel.typeface = SfFont.bold()
+                    sLabel.textSize = dp(16f)
+                    sLabel.alpha = 255
+
+                    sText(c, "Get", sDst.centerX(), sDst.centerY(), sLabel)
+
+                    val maxW = w - textX - side - pw - dp(12f)
+
+                    sRowText.typeface = SfFont.bold()
+                    sRowText.textSize = dp(19f)
+                    sRowText.alpha = 255
+
+                    sText(
+                        c,
+                        fitSearchText(hit.title, sRowText, maxW),
+                        textX,
+                        top + h / 2f - dp(9f),
+                        sRowText
+                    )
+
+                    sSub.typeface = SfFont.regular()
+                    sSub.textSize = dp(14f)
+                    sSub.alpha = 160
+
+                    sText(c, "Play Store", textX, top + h / 2f + dp(13f), sSub)
+
+                    if (i + 1 < n && items[i + 1].kind != SK_HEADER) {
+                        c.drawRect(
+                            textX, top + h - dp(1f),
+                            w - side, top + h, sLine
+                        )
+                    }
+                }
+            }
+
             SK_INAPP -> {
                 s.rowRects.add(row)
 
@@ -3241,6 +3416,8 @@ private fun HomeView.searchTap(e: MotionEvent) {
                     SK_INAPP -> item.pkg?.let { searchInApp(it, s.query) }
 
                     SK_SETTING -> (item.ref as? SSetting)?.let { searchOpenSetting(it) }
+
+                    SK_PLAY -> (item.ref as? PlayHit)?.let { searchOpenPlay(it) }
 
                     SK_HEADER -> item.pkg?.let { searchOpenSource(it) }
 
