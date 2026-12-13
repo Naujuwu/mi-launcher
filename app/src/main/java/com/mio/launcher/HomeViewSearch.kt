@@ -5,6 +5,8 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.SearchManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
@@ -45,9 +47,14 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import java.math.BigDecimal
+import java.math.MathContext
 import java.text.DateFormat
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
 import java.text.Normalizer
 import java.util.Calendar
 import java.util.Date
@@ -68,6 +75,9 @@ import kotlin.math.min
  *  - Barra de búsqueda abajo, justo encima del teclado, con lupa y micrófono.
  *  - Al escribir, el panel se sustituye por la lista de aplicaciones que
  *    coinciden, más una fila "Search the Web".
+ *  - Calculadora: si lo escrito es una operación (5x20, (2+3)*4, 15%...),
+ *    el Top Hit es una tarjeta con la operación y el resultado; un toque
+ *    copia el resultado.
  *
  * Todo vive en este archivo; HomeView solo lo conecta (estado, dibujo, toque,
  * atrás y la pill).
@@ -82,6 +92,7 @@ internal const val SK_WEB = 3
 internal const val SK_TOP_CONTACT = 4
 internal const val SK_CONTACT = 5
 internal const val SK_EVENT = 6
+internal const val SK_CALC = 7
 
 internal class SItem(
     val kind: Int,
@@ -104,6 +115,12 @@ internal class SEvent(
     val begin: Long,
     val end: Long,
     val allDay: Boolean
+)
+
+internal class SCalc(
+    val expr: String,
+    val result: String,
+    val raw: String
 )
 
 internal class SearchState {
@@ -578,6 +595,174 @@ private fun searchNorm(s: String): String =
         .replace(sMarks, "")
         .lowercase()
 
+// ── Calculadora ──
+
+// Analizador recursivo: + - * / ^ % (postfijo), paréntesis y signo unario.
+// ops cuenta los operadores binarios para no mostrar un número suelto
+private class SCalcParser(private val s: String) {
+    var pos = 0
+    var ops = 0
+
+    fun parse(): Double {
+        val v = expr()
+
+        if (pos != s.length) throw IllegalArgumentException()
+
+        return v
+    }
+
+    private fun peek(): Char = if (pos < s.length) s[pos] else '\u0000'
+
+    private fun expr(): Double {
+        var v = term()
+
+        while (true) {
+            when (peek()) {
+                '+' -> { pos++; ops++; v += term() }
+                '-' -> { pos++; ops++; v -= term() }
+                else -> return v
+            }
+        }
+    }
+
+    private fun term(): Double {
+        var v = unary()
+
+        while (true) {
+            when (peek()) {
+                '*' -> { pos++; ops++; v *= unary() }
+                '/' -> { pos++; ops++; v /= unary() }
+                else -> return v
+            }
+        }
+    }
+
+    private fun unary(): Double {
+        return when (peek()) {
+            '-' -> { pos++; -unary() }
+            '+' -> { pos++; unary() }
+            else -> power()
+        }
+    }
+
+    private fun power(): Double {
+        val base = postfix()
+
+        if (peek() == '^') {
+            pos++
+            ops++
+
+            return Math.pow(base, unary())
+        }
+
+        return base
+    }
+
+    private fun postfix(): Double {
+        var v = primary()
+
+        while (peek() == '%') {
+            pos++
+            ops++
+            v /= 100.0
+        }
+
+        return v
+    }
+
+    private fun primary(): Double {
+        if (peek() == '(') {
+            pos++
+
+            val v = expr()
+
+            if (peek() != ')') throw IllegalArgumentException()
+
+            pos++
+
+            return v
+        }
+
+        val start = pos
+
+        while (pos < s.length && (s[pos].isDigit() || s[pos] == '.')) pos++
+
+        if (start == pos) throw IllegalArgumentException()
+
+        return s.substring(start, pos).toDouble()
+    }
+}
+
+// null si lo escrito no es una operación (nombres de apps, números sueltos...)
+private fun searchCalc(raw: String): SCalc? {
+    val t = raw.trim()
+
+    if (t.length < 3 || t.length > 80) return null
+
+    var e = t
+        .replace(" ", "")
+        .replace('\u00D7', '*')
+        .replace('x', '*')
+        .replace('X', '*')
+        .replace('\u00F7', '/')
+        .replace('\u2212', '-')
+
+    // Con coma decimal (es, fr...) la coma es el punto; si no, separa miles
+    if (e.contains(',')) {
+        val decimalComma = DecimalFormatSymbols.getInstance().decimalSeparator == ','
+
+        e = if (decimalComma) e.replace(',', '.') else e.replace(",", "")
+    }
+
+    if (!e.all { it.isDigit() || it in ".+-*/^()%" }) return null
+
+    if (!e.any { it.isDigit() }) return null
+
+    val v: Double
+    val parser = SCalcParser(e)
+
+    try {
+        v = parser.parse()
+    } catch (ex: Throwable) {
+        return null
+    }
+
+    if (parser.ops == 0 || v.isNaN() || v.isInfinite() || abs(v) >= 1e300) return null
+
+    val bd = BigDecimal(v).round(MathContext(12)).stripTrailingZeros()
+
+    if (bd.signum() == 0) return SCalc(t, "0", "0")
+
+    val big = abs(v) >= 1e15 || abs(v) < 1e-9
+
+    val raw2 = if (big) bd.toString() else bd.toPlainString()
+
+    val shown = if (big) {
+        raw2
+    } else {
+        DecimalFormat(
+            "#,##0.####################",
+            DecimalFormatSymbols.getInstance()
+        ).format(bd)
+    }
+
+    return SCalc(t, shown, raw2)
+}
+
+private fun HomeView.searchCopyCalc(c: SCalc) {
+    try {
+        val cm = act.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+
+        cm.setPrimaryClip(ClipData.newPlainText("result", c.raw))
+
+        // Android 13+ ya avisa por su cuenta
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            Toast.makeText(act, "Copied", Toast.LENGTH_SHORT).show()
+        }
+    } catch (e: Throwable) {
+    }
+}
+
 // Primero las que empiezan por la búsqueda (en cualquier palabra) y luego
 // las que solo la contienen
 private fun HomeView.searchCompute(raw: String): List<String> {
@@ -620,7 +805,10 @@ private fun HomeView.searchBuildItems(
     val out = ArrayList<SItem>()
     val qn = searchNorm(q).trim()
 
-    val topApp = results.firstOrNull()
+    // Una operación es el Top Hit; la app que coincida pasa a Applications
+    val calc = searchCalc(q)
+
+    val topApp = if (calc != null) null else results.firstOrNull()
 
     val strong = topApp != null && searchNorm(appName(topApp)).let { l ->
         l.startsWith(qn) || l.split(sWords).any { it.startsWith(qn) }
@@ -630,7 +818,9 @@ private fun HomeView.searchBuildItems(
     var people = contacts
     var top: SItem? = null
 
-    if (topApp != null && (strong || contacts.isEmpty())) {
+    if (calc != null) {
+        top = SItem(SK_CALC, null, calc.expr, calc)
+    } else if (topApp != null && (strong || contacts.isEmpty())) {
         top = SItem(SK_TOP, topApp, "")
         apps = results.drop(1)
     } else if (contacts.isNotEmpty()) {
@@ -1047,6 +1237,14 @@ private fun HomeView.searchLaunch(pkg: String, src: RectF) {
 // Tecla "buscar" del teclado: abre el Top Hit (app o contacto)
 private fun HomeView.searchSubmit() {
     val s = search
+
+    val calcItem = s.items.firstOrNull { it.kind == SK_CALC }
+
+    if (calcItem != null) {
+        (calcItem.ref as? SCalc)?.let { searchCopyCalc(it) }
+
+        return
+    }
 
     val top = s.items.firstOrNull {
         it.kind == SK_TOP || it.kind == SK_TOP_CONTACT
@@ -1543,7 +1741,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
     for (i in 0 until n) {
         val h = when (items[i].kind) {
             SK_HEADER -> (if (i == 0) 0f else dp(16f)) + dp(36f)
-            SK_TOP, SK_TOP_CONTACT -> dp(106f)
+            SK_TOP, SK_TOP_CONTACT, SK_CALC -> dp(106f)
             SK_WEB -> dp(54f)
             SK_EVENT -> dp(68f)
             else -> dp(64f)
@@ -1642,6 +1840,50 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                         itp + icon + dp(14f),
                         sLabel
                     )
+                }
+            }
+
+            SK_CALC -> {
+                val card = RectF(side, top, w - side, top + h)
+
+                s.rowRects.add(card)
+
+                val calc = item.ref as? SCalc
+
+                if (visible && calc != null) {
+                    sGlass(c, card, dp(28f), 0x34)
+
+                    val maxW = card.width() - dp(32f)
+
+                    // Operación
+                    sTile.typeface = SfFont.regular()
+                    sTile.textSize = dp(22f)
+                    sTile.color = Color.WHITE
+                    sTile.alpha = 205
+
+                    sText(
+                        c,
+                        fitSearchText(calc.expr + " =", sTile, maxW),
+                        card.centerX(),
+                        card.top + dp(35f),
+                        sTile
+                    )
+
+                    // Resultado: se reduce si no cabe
+                    sTile.typeface = SfFont.bold()
+
+                    var size = dp(40f)
+
+                    sTile.textSize = size
+
+                    while (sTile.measureText(calc.result) > maxW && size > dp(16f)) {
+                        size -= dp(1f)
+                        sTile.textSize = size
+                    }
+
+                    sTile.color = Color.WHITE
+
+                    sText(c, calc.result, card.centerX(), card.top + dp(74f), sTile)
                 }
             }
 
@@ -2232,6 +2474,8 @@ private fun HomeView.searchTap(e: MotionEvent) {
                         (item.ref as? SContact)?.let { searchOpenContact(it) }
 
                     SK_EVENT -> (item.ref as? SEvent)?.let { searchOpenEvent(it) }
+
+                    SK_CALC -> (item.ref as? SCalc)?.let { searchCopyCalc(it) }
 
                     SK_WEB -> searchWeb(s.query)
                 }
