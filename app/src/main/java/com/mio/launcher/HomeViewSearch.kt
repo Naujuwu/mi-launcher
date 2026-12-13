@@ -23,9 +23,11 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.LinearGradient
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
@@ -101,6 +103,7 @@ internal const val SK_SETTING = 9
 internal const val SK_TOP_EVENT = 10
 internal const val SK_TOP_SETTING = 11
 internal const val SK_PLAY = 12
+internal const val SK_WEATHER = 13
 
 internal class SItem(
     val kind: Int,
@@ -203,6 +206,11 @@ internal class SearchState {
     var blurWx = 0f
     var blurWy = 0f
     var blurDim = 0
+
+    // Tiempo de la ciudad buscada ("weather in Madrid")
+    var weather: SWeather? = null
+    var weatherKey = ""
+    var weatherRun: Runnable? = null
 
     // Apps de Play Store que coinciden con la búsqueda
     var playQuery = ""
@@ -311,6 +319,8 @@ private val sTile = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 
 private val sSrc = Rect()
 private val sDst = RectF()
+
+private val sWxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
 private val sExec = Executors.newSingleThreadExecutor { r ->
     Thread(r, "search-io").apply { isDaemon = true }
@@ -868,6 +878,13 @@ private fun HomeView.searchShortHit(x: Float, y: Float): Int {
 
 // ── Play Store ──
 
+// Nombre que el usuario le dio a la Play Store en el Launcher
+private fun HomeView.searchStoreName(): String {
+    val pkg = "com.android.vending"
+
+    return if (this.apps.containsKey(pkg)) appName(pkg) else "Play Store"
+}
+
 private fun HomeView.searchPlayReset() {
     val s = search
 
@@ -876,6 +893,12 @@ private fun HomeView.searchPlayReset() {
     s.playRun = null
     s.playQuery = ""
     s.playHits = emptyList()
+
+    s.weatherRun?.let { removeCallbacks(it) }
+
+    s.weatherRun = null
+    s.weatherKey = ""
+    s.weather = null
 }
 
 private fun HomeView.searchOpenPlay(h: PlayHit) {
@@ -1253,7 +1276,13 @@ private fun HomeView.searchBuildItems(
 
     // Orden: operación, app que coincide bien, contacto, evento, ajuste
     // y, si no hay nada de eso, la app que coincide a medias
-    if (calc != null) {
+    val wx = weatherCityOf(q)?.let { city ->
+        search.weather?.takeIf { search.weatherKey == city.lowercase() }
+    }
+
+    if (wx != null) {
+        top = SItem(SK_WEATHER, null, wx.place, wx)
+    } else if (calc != null) {
         top = SItem(SK_CALC, null, calc.expr, calc)
     } else if (
         topApp != null &&
@@ -1309,7 +1338,7 @@ private fun HomeView.searchBuildItems(
         val hits = search.playHits.filter { !this.apps.containsKey(it.id) }
 
         if (hits.isNotEmpty()) {
-            out.add(SItem(SK_HEADER, "playstore", "Play Store"))
+            out.add(SItem(SK_HEADER, "playstore", searchStoreName()))
 
             for (hit in hits) out.add(SItem(SK_PLAY, null, hit.title, hit))
         }
@@ -1391,7 +1420,7 @@ private fun HomeView.searchAsync(raw: String) {
     s.playRun?.let { removeCallbacks(it) }
     s.playRun = null
 
-    if (pkey.length >= 3 && searchCalc(raw) == null) {
+    if (pkey.length >= 3 && searchCalc(raw) == null && weatherCityOf(raw) == null) {
         val hit = PlaySearch.cached(pkey)
 
         if (hit != null) {
@@ -1423,6 +1452,46 @@ private fun HomeView.searchAsync(raw: String) {
             s.playRun = run
 
             postDelayed(run, 600)
+        }
+    }
+
+    // Tiempo de una ciudad ("weather in Madrid"), tras una pausa al teclear
+    val wcity = weatherCityOf(raw)
+
+    s.weatherRun?.let { removeCallbacks(it) }
+    s.weatherRun = null
+
+    if (wcity != null) {
+        val wkey = wcity.lowercase()
+        val whit = WeatherSearch.cached(wkey)
+
+        if (whit != null) {
+            s.weatherKey = wkey
+            s.weather = whit
+        } else {
+            val run = Runnable {
+                WeatherSearch.request(
+                    wkey,
+                    wcity,
+                    { s.open && weatherCityOf(s.query)?.lowercase() == wkey }
+                ) {
+                    post {
+                        if (s.open && weatherCityOf(s.query)?.lowercase() == wkey) {
+                            s.weatherKey = wkey
+                            s.weather = WeatherSearch.cached(wkey)
+                            s.items = searchBuildItems(
+                                s.query, s.results, s.contacts, s.events
+                            )
+
+                            invalidate()
+                        }
+                    }
+                }
+            }
+
+            s.weatherRun = run
+
+            postDelayed(run, 500)
         }
     }
 
@@ -1807,7 +1876,8 @@ private fun HomeView.searchSubmit() {
 
     val top = s.items.firstOrNull {
         it.kind == SK_TOP || it.kind == SK_TOP_CONTACT ||
-            it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING
+            it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING ||
+            it.kind == SK_WEATHER
     }
 
     if (top != null) {
@@ -1824,6 +1894,8 @@ private fun HomeView.searchSubmit() {
 
                 searchLaunch(pkg, r)
             }
+        } else if (top.kind == SK_WEATHER) {
+            searchWeb(s.query)
         } else if (top.kind == SK_TOP_SETTING) {
             (top.ref as? SSetting)?.let { searchOpenSetting(it) }
         } else if (top.kind == SK_TOP_EVENT) {
@@ -2367,6 +2439,8 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
             SK_TOP_CONTACT, SK_CALC, SK_TOP_EVENT, SK_TOP_SETTING -> dp(106f)
             SK_WEB -> dp(54f)
+            SK_INAPP -> dp(50f)
+            SK_WEATHER -> dp(112f)
             SK_EVENT -> dp(68f)
             else -> dp(64f)
         }
@@ -2919,6 +2993,81 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 }
             }
 
+            SK_WEATHER -> {
+                val wx = item.ref as? SWeather
+                val card = RectF(side, top, w - side, top + h)
+
+                s.rowRects.add(card)
+
+                if (visible && wx != null) {
+                    // Fondo azul de día, azul noche de noche
+                    val c1 = if (wx.night) 0xFF0D1B3A.toInt() else 0xFF1259A8.toInt()
+                    val c2 = if (wx.night) 0xFF2B4373.toInt() else 0xFF5B9BD9.toInt()
+
+                    sWxPaint.shader = LinearGradient(
+                        0f, card.top, 0f, card.bottom, c1, c2, Shader.TileMode.CLAMP
+                    )
+
+                    c.drawRoundRect(card, dp(28f), dp(28f), sWxPaint)
+
+                    val cy = card.top + dp(46f)
+                    val symCol = when {
+                        wx.sym.startsWith("sun") -> 0xFFFFD60A.toInt()
+                        wx.sym.startsWith("moon") -> 0xFFFFE9A8.toInt()
+                        else -> Color.WHITE
+                    }
+
+                    SfSymbols.drawFit(
+                        c, wx.sym, card.left + dp(52f), cy, dp(46f), symCol, 255
+                    )
+
+                    val textX = card.left + dp(104f)
+                    val maxW = card.right - dp(108f) - textX
+
+                    sRowText.typeface = SfFont.bold()
+                    sRowText.textSize = dp(17f)
+                    sRowText.alpha = 255
+
+                    sText(c, fitSearchText(wx.place, sRowText, maxW), textX, cy - dp(11f), sRowText)
+
+                    sSub.typeface = SfFont.regular()
+                    sSub.textSize = dp(15f)
+                    sSub.alpha = 215
+
+                    sText(c, wx.text, textX, cy + dp(11f), sSub)
+
+                    // Temperatura a la derecha
+                    sAction.typeface = SfFont.regular()
+                    sAction.textSize = dp(32f)
+                    sAction.alpha = 255
+
+                    sText(c, wx.temp.toString() + "°", card.right - dp(18f), cy - dp(10f), sAction)
+
+                    sAction.textSize = dp(13.5f)
+                    sAction.alpha = 235
+
+                    sText(
+                        c,
+                        "H:" + wx.high + "° L:" + wx.low + "°",
+                        card.right - dp(18f),
+                        cy + dp(14f),
+                        sAction
+                    )
+
+                    // Atribución de Open-Meteo
+                    sSub.textSize = dp(12f)
+                    sSub.alpha = 150
+
+                    sText(
+                        c,
+                        "Weather data by Open-Meteo.com",
+                        card.left + dp(20f),
+                        card.bottom - dp(15f),
+                        sSub
+                    )
+                }
+            }
+
             SK_PLAY -> {
                 s.rowRects.add(row)
 
@@ -2986,7 +3135,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     sSub.textSize = dp(14f)
                     sSub.alpha = 160
 
-                    sText(c, "Play Store", textX, top + h / 2f + dp(13f), sSub)
+                    sText(c, searchStoreName(), textX, top + h / 2f + dp(13f), sSub)
 
                     if (i + 1 < n && items[i + 1].kind != SK_HEADER) {
                         c.drawRect(
@@ -3000,9 +3149,9 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
             SK_INAPP -> {
                 s.rowRects.add(row)
 
-                val icon = dp(46f)
+                val icon = dp(32f)
                 val iconTop = top + (h - icon) / 2f
-                val textX = side + icon + dp(14f)
+                val textX = side + icon + dp(12f)
 
                 iconRect.set(side, iconTop, side + icon, iconTop + icon)
 
@@ -3012,7 +3161,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     drawSlotNoBadge(c, pkg, side, iconTop, icon, false)
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(19f)
+                    sRowText.textSize = dp(16f)
                     sRowText.alpha = 255
 
                     sText(
@@ -3020,7 +3169,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                         fitSearchText(
                             "Search " + appName(pkg),
                             sRowText,
-                            w - textX - side - dp(36f)
+                            w - textX - side - dp(30f)
                         ),
                         textX,
                         top + h / 2f,
@@ -3030,9 +3179,9 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     SfSymbols.drawFit(
                         c,
                         "arrow.up.right",
-                        w - side - dp(10f),
+                        w - side - dp(8f),
                         top + h / 2f,
-                        dp(17f),
+                        dp(14f),
                         Color.WHITE,
                         210
                     )
@@ -3120,7 +3269,8 @@ private fun HomeView.drawSearchField(c: Canvas) {
         s.query.isNotBlank() &&
         s.items.any {
             it.kind == SK_TOP || it.kind == SK_TOP_CONTACT ||
-                it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING
+                it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING ||
+                it.kind == SK_WEATHER
         }
     ) {
         val typed = edit.text?.toString() ?: s.query
@@ -3436,6 +3586,8 @@ private fun HomeView.searchTap(e: MotionEvent) {
                     SK_SETTING -> (item.ref as? SSetting)?.let { searchOpenSetting(it) }
 
                     SK_PLAY -> (item.ref as? PlayHit)?.let { searchOpenPlay(it) }
+
+                    SK_WEATHER -> searchWeb(s.query)
 
                     SK_HEADER -> item.pkg?.let { searchOpenSource(it) }
 
