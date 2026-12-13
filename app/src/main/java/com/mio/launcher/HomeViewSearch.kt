@@ -58,6 +58,15 @@ import kotlin.math.min
  * atrás y la pill).
  */
 
+// Elementos de la lista de resultados (estilo Spotlight de iOS). Cada paso
+// nuevo (atajos, contactos, ajustes...) añade su sección en searchBuildItems
+internal const val SK_HEADER = 0
+internal const val SK_TOP = 1
+internal const val SK_APP = 2
+internal const val SK_WEB = 3
+
+internal class SItem(val kind: Int, val pkg: String?, val text: String)
+
 internal class SearchState {
     var open = false
 
@@ -75,6 +84,7 @@ internal class SearchState {
     var prevSoft = 0
     var query = ""
     var results: List<String> = emptyList()
+    var items: List<SItem> = emptyList()
 
     // Altura suavizada del teclado
     var imeNow = 0f
@@ -128,6 +138,7 @@ internal class SearchState {
     val micRect = RectF()
     val suggestRects = ArrayList<RectF>()
     val rowRects = ArrayList<RectF>()
+    val iconRects = ArrayList<RectF>()
 }
 
 // ── Pinturas ──
@@ -168,6 +179,21 @@ private val sFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 private val sDivider = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.FILL
     color = 0x24FFFFFF
+}
+
+private val sLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.FILL
+    color = 0x3CFFFFFF
+}
+
+private val sStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    color = Color.WHITE
+}
+
+private val sHint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.WHITE
+    textAlign = Paint.Align.LEFT
 }
 
 private val sTmp = RectF()
@@ -505,11 +531,35 @@ private fun HomeView.searchCompute(raw: String): List<String> {
     return starts + contains
 }
 
+// Secciones, en el orden de iOS: Top Hit, Suggestions y Applications
+private fun searchBuildItems(q: String, results: List<String>): List<SItem> {
+    val out = ArrayList<SItem>()
+
+    if (results.isNotEmpty()) {
+        out.add(SItem(SK_HEADER, null, "Top Hit"))
+        out.add(SItem(SK_TOP, results[0], ""))
+    }
+
+    out.add(SItem(SK_HEADER, null, "Suggestions"))
+    out.add(SItem(SK_WEB, null, q.trim()))
+
+    if (results.size > 1) {
+        out.add(SItem(SK_HEADER, null, "Applications"))
+
+        for (i in 1 until results.size) {
+            out.add(SItem(SK_APP, results[i], ""))
+        }
+    }
+
+    return out
+}
+
 private fun HomeView.searchApplyQuery(q: String) {
     val s = search
 
     s.query = q
     s.results = if (q.isBlank()) emptyList() else searchCompute(q)
+    s.items = if (q.isBlank()) emptyList() else searchBuildItems(q, s.results)
 
     s.fling?.cancel()
     s.scroll = 0f
@@ -1019,115 +1069,219 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
     val s = search
 
     s.suggestRects.clear()
-
-    // Cabecera
-    sTitle.typeface = SfFont.bold()
-    sTitle.textSize = dp(17f)
-    sTitle.alpha = 175
-    sTitle.textAlign = Paint.Align.LEFT
-
-    val headerCy = topInset + dp(21f + S_TOP_SHIFT_DP)
-
-    sText(c, "Applications", side, headerCy, sTitle)
-
     s.toggleRect.setEmpty()
+    s.rowRects.clear()
+    s.iconRects.clear()
 
-    // Filas: apps que coinciden + "Search the Web"
-    val rowH = dp(60f)
-    val rows = s.results.size + 1
+    val items = s.items
+    val n = items.size
 
-    val panelTop = topInset + dp(36f + S_TOP_SHIFT_DP)
-    val avail = s.fieldRect.top - dp(14f) - panelTop
+    val originY = topInset + dp(3f + S_TOP_SHIFT_DP)
+    val viewTop = topInset + 0f
+    val viewBottom = s.fieldRect.top - dp(10f)
 
-    val contentH = rows * rowH
-    val panelH = min(contentH, max(avail, rowH))
+    // Alturas y posiciones (relativas al inicio del contenido)
+    val tops = FloatArray(n)
+    val hs = FloatArray(n)
 
-    s.panelRect.set(side, panelTop, w - side, panelTop + panelH)
+    var acc = 0f
 
-    s.maxScroll = max(0f, contentH - panelH)
+    for (i in 0 until n) {
+        val h = when (items[i].kind) {
+            SK_HEADER -> (if (i == 0) 0f else dp(16f)) + dp(36f)
+            SK_TOP -> dp(106f)
+            SK_WEB -> dp(54f)
+            else -> dp(64f)
+        }
+
+        tops[i] = acc
+        hs[i] = h
+        acc += h
+    }
+
+    s.panelRect.set(0f, viewTop, w, viewBottom)
+
+    s.maxScroll = max(0f, originY + acc + dp(24f) - viewBottom)
     s.scroll = s.scroll.coerceIn(0f, s.maxScroll)
-
-    val radius = min(dp(33f), s.panelRect.height() / 2f)
-
-    sGlass(c, s.panelRect, radius, 0x34)
 
     val save = c.save()
 
-    sClip.reset()
-    sClip.addRoundRect(s.panelRect, radius, radius, Path.Direction.CW)
-    c.clipPath(sClip)
+    c.clipRect(0f, viewTop, w, viewBottom)
 
-    s.rowRects.clear()
+    for (i in 0 until n) {
+        val item = items[i]
+        val top = originY + tops[i] - s.scroll
+        val h = hs[i]
 
-    val icon = dp(44f)
+        val row = RectF(0f, top, w, top + h)
+        val iconRect = RectF()
 
-    sRowText.typeface = SfFont.regular()
-    sRowText.textSize = dp(17f)
-    sRowText.alpha = 255
+        val visible = row.bottom >= viewTop && row.top <= viewBottom
 
-    for (i in 0 until rows) {
-        val top = s.panelRect.top + i * rowH - s.scroll
+        when (item.kind) {
+            SK_HEADER -> {
+                s.rowRects.add(RectF())
 
-        val rect = RectF(s.panelRect.left, top, s.panelRect.right, top + rowH)
+                if (visible) {
+                    val gap = if (i == 0) 0f else dp(16f)
 
-        s.rowRects.add(rect)
+                    sTitle.typeface = SfFont.bold()
+                    sTitle.textSize = dp(17f)
+                    sTitle.alpha = 175
+                    sTitle.textAlign = Paint.Align.LEFT
 
-        if (rect.bottom < s.panelRect.top || rect.top > s.panelRect.bottom) continue
+                    sText(c, item.text, side, top + gap + dp(18f), sTitle)
 
-        val iconLeft = s.panelRect.left + dp(14f)
-        val iconTop = top + (rowH - icon) / 2f
-        val textX = iconLeft + icon + dp(14f)
-        val maxW = s.panelRect.right - dp(14f) - textX
+                    if (item.text != "Top Hit") {
+                        val ly = top + gap + dp(36f) - dp(1f)
 
-        if (i < s.results.size) {
-            val pkg = s.results[i]
+                        c.drawRect(side, ly, w - side, ly + dp(1f), sLine)
+                    }
+                }
+            }
 
-            drawSlot(c, pkg, iconLeft, iconTop, icon, false)
+            SK_TOP -> {
+                val card = RectF(side, top, w - side, top + h)
 
-            sText(
-                c,
-                fitSearchText(appName(pkg), sRowText, maxW),
-                textX,
-                top + rowH / 2f,
-                sRowText
-            )
-        } else {
-            // Búsqueda en la web
-            sTmp.set(iconLeft, iconTop, iconLeft + icon, iconTop + icon)
+                s.rowRects.add(card)
 
-            sFill.color = 0x40FFFFFF
+                val icon = dp(60f)
+                val il = card.left + dp(14f)
+                val itp = card.top + dp(11f)
 
-            c.drawRoundRect(sTmp, icon * 0.225f, icon * 0.225f, sFill)
+                iconRect.set(il, itp, il + icon, itp + icon)
 
-            SfSymbols.draw(
-                c,
-                "magnifyingglass",
-                sTmp.centerX(),
-                sTmp.centerY(),
-                icon * 0.46f,
-                Color.WHITE,
-                255,
-                0.07f
-            )
+                if (visible) {
+                    sGlass(c, card, dp(28f), 0x34)
 
-            sText(
-                c,
-                fitSearchText("Search the Web", sRowText, maxW),
-                textX,
-                top + rowH / 2f,
-                sRowText
-            )
+                    // Aro de selección alrededor del icono
+                    val ring = dp(3f)
+
+                    sTmp.set(
+                        il - ring, itp - ring,
+                        il + icon + ring, itp + icon + ring
+                    )
+
+                    sStroke.strokeWidth = dp(2.5f)
+                    sStroke.alpha = 95
+
+                    c.drawRoundRect(
+                        sTmp,
+                        icon * 0.225f + ring,
+                        icon * 0.225f + ring,
+                        sStroke
+                    )
+
+                    val pkg = item.pkg ?: ""
+
+                    drawSlot(c, pkg, il, itp, icon, false)
+
+                    sLabel.typeface = SfFont.regular()
+                    sLabel.textSize = dp(14.5f)
+                    sLabel.alpha = 255
+
+                    sText(
+                        c,
+                        fitSearchText(appName(pkg), sLabel, dp(120f)),
+                        il + icon / 2f,
+                        itp + icon + dp(14f),
+                        sLabel
+                    )
+                }
+            }
+
+            SK_WEB -> {
+                s.rowRects.add(row)
+
+                val cy = top + h / 2f
+                val textX = dp(58f)
+
+                iconRect.set(side, cy - dp(12f), side + dp(24f), cy + dp(12f))
+
+                if (visible) {
+                    SfSymbols.draw(
+                        c,
+                        "magnifyingglass",
+                        side + dp(14f),
+                        cy,
+                        dp(22f),
+                        Color.WHITE,
+                        235,
+                        0.05f
+                    )
+
+                    sRowText.typeface = SfFont.bold()
+                    sRowText.textSize = dp(19f)
+                    sRowText.alpha = 255
+
+                    sText(
+                        c,
+                        fitSearchText(item.text, sRowText, w - textX - dp(52f)),
+                        textX,
+                        cy,
+                        sRowText
+                    )
+
+                    SfSymbols.drawFit(
+                        c,
+                        "arrow.up.right",
+                        w - side - dp(10f),
+                        cy,
+                        dp(17f),
+                        Color.WHITE,
+                        210
+                    )
+
+                    if (i + 1 < n && items[i + 1].kind != SK_HEADER) {
+                        c.drawRect(
+                            textX, top + h - dp(1f),
+                            w - side, top + h, sLine
+                        )
+                    }
+                }
+            }
+
+            else -> {
+                s.rowRects.add(row)
+
+                val icon = dp(46f)
+                val iconTop = top + (h - icon) / 2f
+                val textX = side + icon + dp(14f)
+
+                iconRect.set(side, iconTop, side + icon, iconTop + icon)
+
+                if (visible) {
+                    val pkg = item.pkg ?: ""
+
+                    drawSlot(c, pkg, side, iconTop, icon, false)
+
+                    sRowText.typeface = SfFont.bold()
+                    sRowText.textSize = dp(19f)
+                    sRowText.alpha = 255
+
+                    sText(
+                        c,
+                        fitSearchText(
+                            appName(pkg),
+                            sRowText,
+                            w - textX - side
+                        ),
+                        textX,
+                        top + h / 2f,
+                        sRowText
+                    )
+
+                    if (i + 1 < n && items[i + 1].kind != SK_HEADER) {
+                        c.drawRect(
+                            textX, top + h - dp(1f),
+                            w - side, top + h, sLine
+                        )
+                    }
+                }
+            }
         }
 
-        if (i < rows - 1) {
-            c.drawRect(
-                textX,
-                rect.bottom - dp(0.5f),
-                s.panelRect.right,
-                rect.bottom,
-                sDivider
-            )
-        }
+        s.iconRects.add(iconRect)
     }
 
     c.restoreToCount(save)
@@ -1150,6 +1304,24 @@ private fun HomeView.drawSearchField(c: Canvas) {
         150,
         0.05f
     )
+
+    // Autocompletado "— Open" tras el texto cuando hay una app coincidente
+    val edit = s.edit
+
+    if (edit != null && s.query.isNotBlank() && s.results.isNotEmpty()) {
+        val typed = edit.text?.toString() ?: s.query
+
+        sHint.typeface = SfFont.regular()
+        sHint.textSize = dp(20f)
+        sHint.alpha = 105
+
+        val hint = "\u2014 Open"
+        val hx = r.left + dp(41f) + edit.paint.measureText(typed) + dp(8f)
+
+        if (hx + sHint.measureText(hint) < r.right - dp(52f)) {
+            sText(c, hint, hx, r.centerY(), sHint)
+        }
+    }
 
     // Micrófono o, con texto, el botón de borrar
     val cx = r.right - dp(27f)
@@ -1407,19 +1579,17 @@ private fun HomeView.searchTap(e: MotionEvent) {
 
         5 -> {
             val i = s.pressIdx
+            val item = s.items.getOrNull(i)
 
-            if (i in s.rowRects.indices) {
-                if (i < s.results.size) {
-                    val src = RectF(
-                        s.panelRect.left + dp(14f),
-                        s.rowRects[i].centerY() - dp(22f),
-                        s.panelRect.left + dp(58f),
-                        s.rowRects[i].centerY() + dp(22f)
-                    )
+            if (item != null && i in s.iconRects.indices) {
+                when (item.kind) {
+                    SK_TOP, SK_APP -> {
+                        val pkg = item.pkg
 
-                    searchLaunch(s.results[i], src)
-                } else {
-                    searchWeb(s.query)
+                        if (pkg != null) searchLaunch(pkg, s.iconRects[i])
+                    }
+
+                    SK_WEB -> searchWeb(s.query)
                 }
             }
         }
