@@ -24,6 +24,8 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
@@ -329,6 +331,20 @@ private val sSub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 private val sTile = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     textAlign = Paint.Align.CENTER
 }
+
+// Máscara para que la lista se difumine al pasar bajo la barra de estado y la barra de búsqueda
+private val sMask = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+}
+
+// Botón de borrar del campo (círculo claro con la x oscura, como iOS)
+private val sClearX = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+    color = 0xFF48484D.toInt()
+}
+
+private val sNeedle = Path()
 
 private val sSrc = Rect()
 private val sDst = RectF()
@@ -2527,7 +2543,7 @@ internal fun HomeView.drawSearch(c: Canvas, t: Float) {
     // Barra de búsqueda: justo encima del teclado
     // Sin teclado la barra es más pequeña (como en iOS); con él, casi todo el ancho
     val kbFrac = (s.imeNow / dp(120f)).coerceIn(0f, 1f)
-    val fieldH = dp(44f) + dp(4f) * kbFrac
+    val fieldH = dp(47f) + dp(3f) * kbFrac
     val kb = max(bottomInset, s.imeNow)
     val gap = if (s.imeNow > 1f) dp(6f) else dp(12f)
     val fieldBottom = h - kb - gap
@@ -2715,6 +2731,10 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
     val viewTop = topInset + 0f
     val viewBottom = s.fieldRect.top - dp(10f)
 
+    // El contenido se dibuja también bajo la barra de estado y bajo el campo
+    // (con fundido), como en iOS; el desplazamiento sigue usando viewTop/viewBottom
+    val drawBottom = s.fieldRect.bottom
+
     // Alturas y posiciones (relativas al inicio del contenido)
     val tops = FloatArray(n)
     val hs = FloatArray(n)
@@ -2732,7 +2752,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
             SK_TOP_CONTACT, SK_CALC, SK_TOP_EVENT, SK_TOP_SETTING -> dp(106f)
             SK_WEB -> dp(54f)
-            SK_INAPP -> dp(50f)
+            SK_INAPP -> dp(54f)
             SK_WEATHER -> dp(112f)
             SK_DICT -> dp(104f)
             SK_PLACE -> dp(112f)
@@ -2751,9 +2771,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
     s.maxScroll = max(0f, originY + acc + dp(24f) - viewBottom)
     s.scroll = s.scroll.coerceIn(0f, s.maxScroll)
 
-    val save = c.save()
-
-    c.clipRect(0f, viewTop, w, viewBottom)
+    val save = c.saveLayer(0f, 0f, w, drawBottom, null)
 
     for (i in 0 until n) {
         val item = items[i]
@@ -2763,7 +2781,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
         val row = RectF(0f, top, w, top + h)
         val iconRect = RectF()
 
-        val visible = row.bottom >= viewTop && row.top <= viewBottom
+        val visible = row.bottom >= 0f && row.top <= drawBottom
 
         when (item.kind) {
             SK_HEADER -> {
@@ -2817,7 +2835,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
             }
 
             SK_TOP -> {
-                val card = RectF(side, top, w - side, top + h)
+                val card = RectF(side + dp(3f), top, w - side - dp(3f), top + h)
 
                 s.rowRects.add(card)
 
@@ -2912,7 +2930,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
             }
 
             SK_CALC -> {
-                val card = RectF(side, top, w - side, top + h)
+                val card = RectF(side + dp(3f), top, w - side - dp(3f), top + h)
 
                 s.rowRects.add(card)
 
@@ -2961,22 +2979,13 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 val cy = top + h / 2f
                 val textX = dp(58f)
 
-                iconRect.set(side, cy - dp(12f), side + dp(24f), cy + dp(12f))
+                iconRect.set(side, cy - dp(14f), side + dp(27f), cy + dp(14f))
 
                 if (visible) {
-                    SfSymbols.draw(
-                        c,
-                        "magnifyingglass",
-                        side + dp(14f),
-                        cy,
-                        dp(22f),
-                        Color.WHITE,
-                        235,
-                        0.05f
-                    )
+                    drawSafariIcon(c, side, cy, dp(27f))
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(19f)
+                    sRowText.textSize = dp(20f)
                     sRowText.alpha = 255
 
                     sText(
@@ -3008,7 +3017,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
             SK_TOP_SETTING -> {
                 val st = item.ref as? SSetting
-                val card = RectF(side, top, w - side, top + h)
+                val card = RectF(side + dp(3f), top, w - side - dp(3f), top + h)
 
                 s.rowRects.add(card)
 
@@ -3053,7 +3062,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
             SK_TOP_EVENT -> {
                 val ev = item.ref as? SEvent
-                val card = RectF(side, top, w - side, top + h)
+                val card = RectF(side + dp(3f), top, w - side - dp(3f), top + h)
 
                 s.rowRects.add(card)
 
@@ -3085,7 +3094,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
             SK_TOP_CONTACT -> {
                 val ct = item.ref as? SContact
-                val card = RectF(side, top, w - side, top + h)
+                val card = RectF(side + dp(3f), top, w - side - dp(3f), top + h)
 
                 s.rowRects.add(card)
 
@@ -3362,7 +3371,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
             SK_WEATHER -> {
                 val wx = item.ref as? SWeather
-                val card = RectF(side, top, w - side, top + h)
+                val card = RectF(side + dp(3f), top, w - side - dp(3f), top + h)
 
                 s.rowRects.add(card)
 
@@ -3437,14 +3446,14 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
             SK_TOP_PLAY -> {
                 val hit = item.ref as? PlayHit
-                val card = RectF(side, top, w - side, top + h)
+                val card = RectF(side + dp(3f), top, w - side - dp(3f), top + h)
 
                 s.rowRects.add(card)
 
                 if (visible && hit != null) {
                     sGlass(c, card, dp(28f), 0x34)
 
-                    val icon = dp(66f)
+                    val icon = dp(64f)
                     val il = card.left + dp(16f)
                     val itop = card.centerY() - icon / 2f
 
@@ -3470,19 +3479,19 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     }
 
                     // Botón "View"
-                    val pw = dp(84f)
-                    val ph = dp(42f)
+                    val pw = dp(76f)
+                    val ph = dp(32f)
 
                     sDst.set(
                         card.right - dp(16f) - pw, card.centerY() - ph / 2f,
                         card.right - dp(16f), card.centerY() + ph / 2f
                     )
-                    sFill.color = 0x40FFFFFF
+                    sFill.color = 0x48FFFFFF
 
                     c.drawRoundRect(sDst, ph / 2f, ph / 2f, sFill)
 
                     sLabel.typeface = SfFont.bold()
-                    sLabel.textSize = dp(18f)
+                    sLabel.textSize = dp(17f)
                     sLabel.alpha = 255
 
                     sText(c, "View", sDst.centerX(), sDst.centerY(), sLabel)
@@ -3491,19 +3500,19 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     val maxW = sDst.left - dp(12f) - textX
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(21f)
+                    sRowText.textSize = dp(20f)
                     sRowText.alpha = 255
 
                     sText(
                         c,
                         fitSearchText(hit.title, sRowText, maxW),
                         textX,
-                        card.centerY() - dp(24f),
+                        card.centerY() - dp(22f),
                         sRowText
                     )
 
                     sSub.typeface = SfFont.regular()
-                    sSub.textSize = dp(16f)
+                    sSub.textSize = dp(17f)
                     sSub.alpha = 190
 
                     sText(
@@ -3525,14 +3534,14 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                         }
 
                         sSub.typeface = android.graphics.Typeface.DEFAULT
-                        sSub.textSize = dp(15f)
+                        sSub.textSize = dp(16f)
                         sSub.alpha = 225
 
                         sText(
                             c,
                             fitSearchText(stars + cnt, sSub, maxW),
                             textX,
-                            card.centerY() + dp(24f),
+                            card.centerY() + dp(22f),
                             sSub
                         )
                     }
@@ -3721,9 +3730,9 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
             SK_INAPP -> {
                 s.rowRects.add(row)
 
-                val icon = dp(32f)
+                val icon = dp(28f)
                 val iconTop = top + (h - icon) / 2f
-                val textX = side + icon + dp(12f)
+                val textX = side + icon + dp(15f)
 
                 iconRect.set(side, iconTop, side + icon, iconTop + icon)
 
@@ -3733,7 +3742,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     drawSlotNoBadge(c, pkg, side, iconTop, icon, false)
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(16f)
+                    sRowText.textSize = dp(19f)
                     sRowText.alpha = 255
 
                     sText(
@@ -3741,21 +3750,11 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                         fitSearchText(
                             "Search " + appName(pkg),
                             sRowText,
-                            w - textX - side - dp(30f)
+                            w - textX - side
                         ),
                         textX,
                         top + h / 2f,
                         sRowText
-                    )
-
-                    SfSymbols.drawFit(
-                        c,
-                        "arrow.up.right",
-                        w - side - dp(8f),
-                        top + h / 2f,
-                        dp(14f),
-                        Color.WHITE,
-                        210
                     )
 
                     if (i + 1 < n && items[i + 1].kind != SK_HEADER) {
@@ -3812,7 +3811,92 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
         s.iconRects.add(iconRect)
     }
 
+    // Fundido arriba (bajo la barra de estado) y abajo (hacia el campo)
+    val topEnd = topInset + dp(12f)
+
+    if (topEnd > 1f) {
+        sMask.shader = LinearGradient(
+            0f, 0f, 0f, topEnd,
+            intArrayOf(0xFF000000.toInt(), 0xFF000000.toInt(), 0x00000000),
+            floatArrayOf(0f, (topInset * 0.55f / topEnd).coerceIn(0f, 0.9f), 1f),
+            Shader.TileMode.CLAMP
+        )
+
+        c.drawRect(0f, 0f, w, topEnd, sMask)
+    }
+
+    val botStart = s.fieldRect.top - dp(16f)
+
+    sMask.shader = LinearGradient(
+        0f, botStart, 0f, s.fieldRect.top + dp(10f),
+        0x00000000, 0xFF000000.toInt(),
+        Shader.TileMode.CLAMP
+    )
+
+    c.drawRect(0f, botStart, w, drawBottom, sMask)
+
+    sMask.shader = null
+
     c.restoreToCount(save)
+}
+
+// Icono de Safari (brújula) para las sugerencias de la web, como en iOS
+private fun HomeView.drawSafariIcon(c: Canvas, left: Float, cy: Float, size: Float) {
+    val cx = left + size / 2f
+    val r = size * 0.225f
+
+    sTmp.set(left, cy - size / 2f, left + size, cy + size / 2f)
+
+    sFill.shader = null
+    sFill.color = 0xFFF4F4F8.toInt()
+
+    c.drawRoundRect(sTmp, r, r, sFill)
+
+    val rad = size * 0.405f
+
+    sFill.shader = LinearGradient(
+        0f, cy - rad, 0f, cy + rad,
+        0xFF2EC0FF.toInt(), 0xFF0A62F2.toInt(),
+        Shader.TileMode.CLAMP
+    )
+
+    c.drawCircle(cx, cy, rad, sFill)
+
+    sFill.shader = null
+
+    // Aguja a 45°: mitad roja hacia arriba a la derecha, mitad blanca opuesta
+    val sv = c.save()
+
+    c.rotate(45f, cx, cy)
+
+    val half = rad * 0.8f
+    val wd = rad * 0.2f
+
+    sNeedle.reset()
+    sNeedle.moveTo(cx, cy - half)
+    sNeedle.lineTo(cx + wd, cy)
+    sNeedle.lineTo(cx - wd, cy)
+    sNeedle.close()
+
+    sFill.color = 0xFFFF3B30.toInt()
+
+    c.drawPath(sNeedle, sFill)
+
+    sNeedle.reset()
+    sNeedle.moveTo(cx, cy + half)
+    sNeedle.lineTo(cx + wd, cy)
+    sNeedle.lineTo(cx - wd, cy)
+    sNeedle.close()
+
+    sFill.color = 0xFFF2F2F7.toInt()
+
+    c.drawPath(sNeedle, sFill)
+
+    c.restoreToCount(sv)
+
+    sFill.color = 0xFF0A62F2.toInt()
+
+    c.drawCircle(cx, cy, size * 0.035f, sFill)
 }
 
 private fun HomeView.drawSearchField(c: Canvas) {
@@ -3827,9 +3911,9 @@ private fun HomeView.drawSearchField(c: Canvas) {
         "magnifyingglass",
         r.left + dp(22f),
         r.centerY(),
-        dp(19f),
+        dp(20f),
         Color.WHITE,
-        150,
+        205,
         0.05f
     )
 
@@ -3885,23 +3969,26 @@ private fun HomeView.drawSearchField(c: Canvas) {
             r.centerY(),
             dp(20f),
             Color.WHITE,
-            150
+            190
         )
     } else {
         s.clearRect.set(cx - dp(22f), r.top, cx + dp(22f), r.bottom)
 
-        if (!SfSymbols.drawFit(
-                c,
-                "xmark.circle.fill",
-                cx,
-                r.centerY(),
-                dp(20f),
-                Color.WHITE,
-                150
-            )
-        ) {
-            SfSymbols.drawFit(c, "xmark", cx, r.centerY(), dp(14f), Color.WHITE, 190)
-        }
+        // Círculo claro con la x oscura, como el botón de borrar de iOS
+        val cy = r.centerY()
+        val rad = dp(8.6f)
+
+        sFill.shader = null
+        sFill.color = Color.argb(232, 255, 255, 255)
+
+        c.drawCircle(cx, cy, rad, sFill)
+
+        sClearX.strokeWidth = dp(1.9f)
+
+        val d = dp(3.1f)
+
+        c.drawLine(cx - d, cy - d, cx + d, cy + d, sClearX)
+        c.drawLine(cx - d, cy + d, cx + d, cy - d, sClearX)
     }
 }
 
