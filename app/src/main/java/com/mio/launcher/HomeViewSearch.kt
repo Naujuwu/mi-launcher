@@ -898,6 +898,24 @@ private fun HomeView.searchOpenPlay(h: PlayHit) {
     }
 }
 
+// Icono de app para la búsqueda: sin el contador rojo de avisos
+private fun HomeView.drawSlotNoBadge(
+    c: Canvas,
+    slot: String,
+    left: Float,
+    top: Float,
+    size: Float,
+    showLabel: Boolean
+) {
+    slotNoBadge = true
+
+    try {
+        drawSlot(c, slot, left, top, size, showLabel)
+    } finally {
+        slotNoBadge = false
+    }
+}
+
 // ── Search in Apps ──
 
 // Apps con búsqueda propia que se pueden abrir ya con el texto escrito
@@ -2265,7 +2283,7 @@ private fun HomeView.drawSearchSuggestions(c: Canvas, w: Float, side: Float) {
             -1
         }
 
-        drawSlot(c, pkg, rect.left, rect.top, icon, false)
+        drawSlotNoBadge(c, pkg, rect.left, rect.top, icon, false)
 
         sLabel.typeface = SfFont.regular()
         sLabel.textSize = dp(14.5f)
@@ -2469,7 +2487,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                         sStroke
                     )
 
-                    drawSlot(c, pkg, il, itp, icon, false)
+                    drawSlotNoBadge(c, pkg, il, itp, icon, false)
 
                     val labelY = itp + icon + dp(14f)
 
@@ -2991,7 +3009,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 if (visible) {
                     val pkg = item.pkg ?: ""
 
-                    drawSlot(c, pkg, side, iconTop, icon, false)
+                    drawSlotNoBadge(c, pkg, side, iconTop, icon, false)
 
                     sRowText.typeface = SfFont.bold()
                     sRowText.textSize = dp(19f)
@@ -3040,7 +3058,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 if (visible) {
                     val pkg = item.pkg ?: ""
 
-                    drawSlot(c, pkg, side, iconTop, icon, false)
+                    drawSlotNoBadge(c, pkg, side, iconTop, icon, false)
 
                     sRowText.typeface = SfFont.bold()
                     sRowText.textSize = dp(19f)

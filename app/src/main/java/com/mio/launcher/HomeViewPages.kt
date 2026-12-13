@@ -149,6 +149,9 @@ internal fun HomeView.drawPage(
 // biblioteca ni miniaturas de Editar páginas)
 private var slotMotion = false
 
+// true mientras se dibujan los iconos de la búsqueda: sin contador de avisos
+internal var slotNoBadge = false
+
 internal fun HomeView.drawSlot(
     c: Canvas,
     slot: String,
@@ -240,7 +243,7 @@ private fun HomeView.drawSlotContent(
     // Descargando o actualizándose: velo y círculo de progreso
     drawInstallOverlay(c, slot, left, top, size)
 
-    if (size >= iconSize * 0.8f) {
+    if (!slotNoBadge && size >= iconSize * 0.8f) {
         drawBadge(c, slot, left, top)
     }
 
