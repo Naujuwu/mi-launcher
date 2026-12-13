@@ -93,6 +93,7 @@ internal const val SK_TOP_CONTACT = 4
 internal const val SK_CONTACT = 5
 internal const val SK_EVENT = 6
 internal const val SK_CALC = 7
+internal const val SK_INAPP = 8
 
 internal class SItem(
     val kind: Int,
@@ -595,6 +596,76 @@ private fun searchNorm(s: String): String =
         .replace(sMarks, "")
         .lowercase()
 
+// ── Search in Apps ──
+
+// Apps con búsqueda propia que se pueden abrir ya con el texto escrito
+private val S_INAPP_PKGS = listOf(
+    "com.google.android.apps.maps",
+    "com.android.vending",
+    "com.google.android.youtube",
+    "com.google.android.apps.youtube.music",
+    "com.spotify.music",
+    "com.android.chrome",
+    "org.wikipedia"
+)
+
+private fun HomeView.searchInAppList(): List<String> =
+    S_INAPP_PKGS.filter { apps.containsKey(it) }
+
+private fun HomeView.searchInApp(pkg: String, q: String) {
+    val text = q.trim()
+
+    if (text.isEmpty()) return
+
+    val enc = Uri.encode(text)
+
+    val intent = when (pkg) {
+        "com.google.android.apps.maps" ->
+            Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + enc))
+
+        "com.android.vending" ->
+            Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + enc))
+
+        "com.google.android.youtube" ->
+            Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://www.youtube.com/results?search_query=" + enc)
+            )
+
+        "com.google.android.apps.youtube.music" ->
+            Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://music.youtube.com/search?q=" + enc)
+            )
+
+        "com.spotify.music" ->
+            Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:" + enc))
+
+        "com.android.chrome" ->
+            Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://www.google.com/search?q=" + enc)
+            )
+
+        "org.wikipedia" ->
+            Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://wikipedia.org/w/index.php?search=" + enc)
+            )
+
+        else -> Intent(Intent.ACTION_SEARCH).putExtra(SearchManager.QUERY, text)
+    }
+
+    intent.setPackage(pkg)
+
+    closeSearch(animated = false)
+
+    try {
+        act.startActivity(intent)
+    } catch (e: Throwable) {
+    }
+}
+
 // ── Calculadora ──
 
 // Analizador recursivo: + - * / ^ % (postfijo), paréntesis y signo unario.
@@ -852,6 +923,17 @@ private fun HomeView.searchBuildItems(
         out.add(SItem(SK_HEADER, null, "Applications"))
 
         for (pkg in apps) out.add(SItem(SK_APP, pkg, ""))
+    }
+
+    // Search in Apps: el mismo texto, buscado dentro de otra app
+    if (calc == null && q.isNotBlank()) {
+        val inApps = searchInAppList()
+
+        if (inApps.isNotEmpty()) {
+            out.add(SItem(SK_HEADER, null, "Search in Apps"))
+
+            for (pkg in inApps) out.add(SItem(SK_INAPP, pkg, ""))
+        }
     }
 
     return out
@@ -1291,7 +1373,7 @@ private fun HomeView.searchStartInput() {
 
     val host = parent as? ViewGroup ?: return
 
-    val boxW = (width - dp(16f) - dp(41f) - dp(52f))
+    val boxW = (width - dp(32f) - dp(41f) - dp(52f))
         .toInt()
         .coerceAtLeast(dp(80f).toInt())
 
@@ -1557,7 +1639,11 @@ internal fun HomeView.drawSearch(c: Canvas, t: Float) {
     val gap = if (s.imeNow > 1f) dp(6f) else dp(12f)
     val fieldBottom = h - kb - gap
 
-    s.fieldRect.set(dp(8f), fieldBottom - fieldH, w - dp(8f), fieldBottom)
+    // Sin teclado la barra se estrecha (como en iOS); con él ocupa casi todo
+    val kbFrac = (s.imeNow / dp(120f)).coerceIn(0f, 1f)
+    val fm = dp(8f) + dp(8f) * (1f - kbFrac)
+
+    s.fieldRect.set(fm, fieldBottom - fieldH, w - fm, fieldBottom)
 
     val blank = s.query.isBlank()
 
@@ -2106,6 +2192,55 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 }
             }
 
+            SK_INAPP -> {
+                s.rowRects.add(row)
+
+                val icon = dp(46f)
+                val iconTop = top + (h - icon) / 2f
+                val textX = side + icon + dp(14f)
+
+                iconRect.set(side, iconTop, side + icon, iconTop + icon)
+
+                if (visible) {
+                    val pkg = item.pkg ?: ""
+
+                    drawSlot(c, pkg, side, iconTop, icon, false)
+
+                    sRowText.typeface = SfFont.bold()
+                    sRowText.textSize = dp(19f)
+                    sRowText.alpha = 255
+
+                    sText(
+                        c,
+                        fitSearchText(
+                            "Search " + appName(pkg),
+                            sRowText,
+                            w - textX - side - dp(36f)
+                        ),
+                        textX,
+                        top + h / 2f,
+                        sRowText
+                    )
+
+                    SfSymbols.drawFit(
+                        c,
+                        "arrow.up.right",
+                        w - side - dp(10f),
+                        top + h / 2f,
+                        dp(17f),
+                        Color.WHITE,
+                        210
+                    )
+
+                    if (i + 1 < n && items[i + 1].kind != SK_HEADER) {
+                        c.drawRect(
+                            textX, top + h - dp(1f),
+                            w - side, top + h, sLine
+                        )
+                    }
+                }
+            }
+
             SK_APP -> {
                 s.rowRects.add(row)
 
@@ -2476,6 +2611,8 @@ private fun HomeView.searchTap(e: MotionEvent) {
                     SK_EVENT -> (item.ref as? SEvent)?.let { searchOpenEvent(it) }
 
                     SK_CALC -> (item.ref as? SCalc)?.let { searchCopyCalc(it) }
+
+                    SK_INAPP -> item.pkg?.let { searchInApp(it, s.query) }
 
                     SK_WEB -> searchWeb(s.query)
                 }
