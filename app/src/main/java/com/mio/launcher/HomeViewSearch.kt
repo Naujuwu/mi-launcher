@@ -102,6 +102,7 @@ internal const val SK_TOP_EVENT = 10
 internal const val SK_TOP_SETTING = 11
 internal const val SK_PLAY = 12
 internal const val SK_WEATHER = 13
+internal const val SK_DICT = 14
 
 internal class SItem(
     val kind: Int,
@@ -204,6 +205,11 @@ internal class SearchState {
     var blurWx = 0f
     var blurWy = 0f
     var blurDim = 0
+
+    // Definición de la palabra buscada
+    var dict: SDict? = null
+    var dictKey = ""
+    var dictRun: Runnable? = null
 
     // Tiempo de la ciudad buscada ("weather in Madrid")
     var weather: SWeather? = null
@@ -611,6 +617,10 @@ private fun HomeView.drawSearchBackdrop(c: Canvas, t: Float): Boolean {
 
 // ── Sugerencias y búsqueda ──
 
+// App instalada y no oculta: las ocultas no salen en ninguna parte del Spotlight
+private fun HomeView.searchVisible(pkg: String): Boolean =
+    apps.containsKey(pkg) && pkg !in libHidden()
+
 private fun HomeView.searchSuggestions(): List<String> {
     val out = ArrayList<String>()
 
@@ -623,16 +633,20 @@ private fun HomeView.searchSuggestions(): List<String> {
         .filter { it.isNotEmpty() }
 
     for (pkg in recent) {
-        if (apps.containsKey(pkg) && !out.contains(pkg)) out.add(pkg)
+        if (searchVisible(pkg) && !out.contains(pkg)) out.add(pkg)
     }
 
     // Se completa con las apps visibles, en orden alfabético
-    val pool = if (lib.allSorted.isNotEmpty()) lib.allSorted else apps.keys.toList()
+    val pool = if (lib.allSorted.isNotEmpty()) {
+        lib.allSorted
+    } else {
+        apps.keys.filter { it !in libHidden() }
+    }
 
     for (pkg in pool) {
         if (out.size >= 8) break
 
-        if (apps.containsKey(pkg) && !out.contains(pkg)) out.add(pkg)
+        if (searchVisible(pkg) && !out.contains(pkg)) out.add(pkg)
     }
 
     return out.take(8)
@@ -897,6 +911,12 @@ private fun HomeView.searchPlayReset() {
     s.weatherRun = null
     s.weatherKey = ""
     s.weather = null
+
+    s.dictRun?.let { removeCallbacks(it) }
+
+    s.dictRun = null
+    s.dictKey = ""
+    s.dict = null
 }
 
 private fun HomeView.searchOpenPlay(h: PlayHit) {
@@ -964,7 +984,7 @@ private fun HomeView.searchBrowserPkg(): String? {
             val p = ri?.activityInfo?.packageName
 
             if (p == null || p == "android" || p == act.packageName) {
-                if (apps.containsKey("com.android.chrome")) "com.android.chrome" else null
+                if (searchVisible("com.android.chrome")) "com.android.chrome" else null
             } else {
                 p
             }
@@ -981,15 +1001,15 @@ private fun HomeView.searchInAppList(): List<String> {
     val out = ArrayList<String>()
 
     for (p in listOf("com.google.android.apps.maps", "com.android.vending")) {
-        if (apps.containsKey(p)) out.add(p)
+        if (searchVisible(p)) out.add(p)
     }
 
     searchBrowserPkg()?.let {
-        if (apps.containsKey(it) && !out.contains(it)) out.add(it)
+        if (searchVisible(it) && !out.contains(it)) out.add(it)
     }
 
     for (p in S_INAPP_PKGS) {
-        if (out.size < 3 && apps.containsKey(p) && !out.contains(p)) out.add(p)
+        if (out.size < 3 && searchVisible(p) && !out.contains(p)) out.add(p)
     }
 
     return out.take(3)
@@ -1222,13 +1242,17 @@ private fun HomeView.searchCompute(raw: String): List<String> {
 
     if (q.isEmpty()) return emptyList()
 
-    val pool = if (lib.allSorted.isNotEmpty()) lib.allSorted else apps.keys.toList()
+    val pool = if (lib.allSorted.isNotEmpty()) {
+        lib.allSorted
+    } else {
+        apps.keys.filter { it !in libHidden() }
+    }
 
     val starts = ArrayList<String>()
     val contains = ArrayList<String>()
 
     for (pkg in pool) {
-        if (!apps.containsKey(pkg)) continue
+        if (!searchVisible(pkg)) continue
 
         val label = searchNorm(appName(pkg))
 
@@ -1323,6 +1347,15 @@ private fun HomeView.searchBuildItems(
         out.add(SItem(SK_HEADER, "settings", "Settings"))
 
         for (st in sets) out.add(SItem(SK_SETTING, null, st.title, st))
+    }
+
+    val dw = dictWordOf(q)
+
+    if (calc == null && dw != null && search.dictKey == dw) {
+        search.dict?.let { d ->
+            out.add(SItem(SK_HEADER, null, "Dictionary"))
+            out.add(SItem(SK_DICT, null, d.word, d))
+        }
     }
 
     if (apps.isNotEmpty()) {
@@ -1448,6 +1481,52 @@ private fun HomeView.searchAsync(raw: String) {
             }
 
             s.playRun = run
+
+            postDelayed(run, 600)
+        }
+    }
+
+    // Definición (diccionario) de una palabra suelta, si no hay una app que
+    // coincida bien con lo escrito
+    val dword = dictWordOf(raw)
+
+    s.dictRun?.let { removeCallbacks(it) }
+    s.dictRun = null
+
+    val appStrong = dword != null && s.results.firstOrNull()?.let { pk ->
+        searchNorm(appName(pk)).let { l ->
+            l.startsWith(searchNorm(dword)) ||
+                l.split(sWords).any { it.startsWith(searchNorm(dword)) }
+        }
+    } == true
+
+    if (dword != null && !appStrong) {
+        val dhit = DictSearch.cached(dword)
+
+        if (dhit != null) {
+            s.dictKey = dword
+            s.dict = dhit
+        } else {
+            val run = Runnable {
+                DictSearch.request(
+                    dword,
+                    { s.open && dictWordOf(s.query) == dword }
+                ) {
+                    post {
+                        if (s.open && dictWordOf(s.query) == dword) {
+                            s.dictKey = dword
+                            s.dict = DictSearch.cached(dword)
+                            s.items = searchBuildItems(
+                                s.query, s.results, s.contacts, s.events
+                            )
+
+                            invalidate()
+                        }
+                    }
+                }
+            }
+
+            s.dictRun = run
 
             postDelayed(run, 600)
         }
@@ -2439,6 +2518,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
             SK_WEB -> dp(54f)
             SK_INAPP -> dp(50f)
             SK_WEATHER -> dp(112f)
+            SK_DICT -> dp(104f)
             SK_EVENT -> dp(68f)
             else -> dp(64f)
         }
@@ -2996,6 +3076,68 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                             textX, top + h - dp(1f),
                             w - side, top + h, sLine
                         )
+                    }
+                }
+            }
+
+            SK_DICT -> {
+                s.rowRects.add(row)
+
+                val d = item.ref as? SDict
+                val tile = dp(46f)
+                val tileTop = top + dp(14f)
+                val textX = side + tile + dp(14f)
+                val maxW = w - textX - side
+
+                iconRect.set(side, tileTop, side + tile, tileTop + tile)
+
+                if (visible && d != null) {
+                    sTmp.set(side, tileTop, side + tile, tileTop + tile)
+                    sFill.color = 0xFFFF9F0A.toInt()
+
+                    c.drawRoundRect(sTmp, tile * 0.225f, tile * 0.225f, sFill)
+
+                    SfSymbols.drawFit(
+                        c,
+                        "book.fill",
+                        side + tile / 2f,
+                        tileTop + tile / 2f,
+                        tile * 0.52f,
+                        Color.WHITE,
+                        255
+                    )
+
+                    // Palabra
+                    sRowText.typeface = SfFont.bold()
+                    sRowText.textSize = dp(19f)
+                    sRowText.alpha = 255
+
+                    sText(c, fitSearchText(d.word, sRowText, maxW), textX, top + dp(26f), sRowText)
+
+                    // Categoría y pronunciación (tipo de letra del sistema por los símbolos IPA)
+                    val meta = listOf(d.pos, d.phonetic).filter { it.isNotEmpty() }.joinToString("  ")
+
+                    sSub.typeface = android.graphics.Typeface.DEFAULT
+                    sSub.textSize = dp(14f)
+                    sSub.alpha = 165
+
+                    sText(c, fitSearchText(meta, sSub, maxW), textX, top + dp(47f), sSub)
+
+                    // Definición, hasta 2 líneas
+                    sSub.typeface = SfFont.regular()
+                    sSub.textSize = dp(15f)
+                    sSub.alpha = 225
+
+                    val lines = sWrap(d.def, sSub, maxW)
+
+                    for (ln in 0 until min(2, lines.size)) {
+                        val txt = if (ln == 1 && lines.size > 2) {
+                            fitSearchText(lines.subList(1, lines.size).joinToString(" "), sSub, maxW)
+                        } else {
+                            fitSearchText(lines[ln], sSub, maxW)
+                        }
+
+                        sText(c, txt, textX, top + dp(70f) + ln * dp(19f), sSub)
                     }
                 }
             }
@@ -3605,6 +3747,8 @@ private fun HomeView.searchTap(e: MotionEvent) {
                     SK_PLAY -> (item.ref as? PlayHit)?.let { searchOpenPlay(it) }
 
                     SK_WEATHER -> searchWeb(s.query)
+
+                    SK_DICT -> (item.ref as? SDict)?.let { searchWeb("define " + it.word) }
 
                     SK_HEADER -> item.pkg?.let { searchOpenSource(it) }
 

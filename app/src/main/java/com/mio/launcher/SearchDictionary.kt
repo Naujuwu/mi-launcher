@@ -9,7 +9,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
-// Definición de una palabra para la búsqueda
+// Definición de una palabra para la búsqueda (como "Dictionary" de iOS)
 internal class SDict(
     val word: String,
     val phonetic: String,
@@ -17,34 +17,39 @@ internal class SDict(
     val def: String
 )
 
-// Una sola palabra, solo letras ("ephemeral", "casa")
-private val DICT_WORD_RE = Regex("^\\p{L}{3,24}$")
+private val DICT_RE = Regex("^\\p{L}[\\p{L}'-]{1,23}$")
 
+// Una sola palabra (solo letras) -> la palabra en minúsculas
 internal fun dictWordOf(raw: String): String? {
     val t = raw.trim()
 
-    return if (DICT_WORD_RE.matches(t)) t.lowercase() else null
+    return if (DICT_RE.matches(t)) t.lowercase() else null
 }
 
-// Idiomas que ofrece dictionaryapi.dev
-private val DICT_LANGS = setOf(
-    "en", "es", "fr", "de", "it", "ru", "ja", "ko", "tr", "ar", "hi"
-)
-
 internal object DictSearch {
-    private val cache = LruCache<String, SDict>(30)
+    private val cache = LruCache<String, Pair<Long, SDict>>(40)
 
     // clave -> hora del último intento (Long.MAX_VALUE = en curso)
     private val tried = ConcurrentHashMap<String, Long>()
 
     private val pool = Executors.newSingleThreadExecutor()
 
-    private const val RETRY_MS = 60_000L
+    private const val RETRY_MS = 30_000L
+    private const val FRESH_MS = 24 * 60 * 60_000L
 
-    fun cached(key: String): SDict? = synchronized(cache) { cache.get(key) }
+    // Idiomas que ofrece api.dictionaryapi.dev
+    private val LANGS = setOf(
+        "en", "es", "fr", "de", "it", "ru", "hi", "ar", "ja", "ko", "tr"
+    )
+
+    fun cached(key: String): SDict? = synchronized(cache) {
+        cache.get(key)
+            ?.takeIf { System.currentTimeMillis() - it.first < FRESH_MS }
+            ?.second
+    }
 
     // wanted() dice si la palabra sigue siendo la buscada; onDone se llama
-    // desde otro hilo cuando hay una definición nueva en la caché
+    // desde otro hilo cuando hay un dato nuevo en la caché
     fun request(key: String, wanted: () -> Boolean, onDone: () -> Unit) {
         val now = System.currentTimeMillis()
         val last = tried[key]
@@ -67,7 +72,9 @@ internal object DictSearch {
             val got = d
 
             if (got != null) {
-                synchronized(cache) { cache.put(key, got) }
+                synchronized(cache) {
+                    cache.put(key, Pair(System.currentTimeMillis(), got))
+                }
 
                 tried.remove(key)
                 onDone()
@@ -77,52 +84,73 @@ internal object DictSearch {
         }
     }
 
-    // Primero el idioma del teléfono y, si no hay entrada, inglés
+    // Primero el idioma del teléfono y, si no está, inglés
     private fun load(word: String, wanted: () -> Boolean): SDict? {
         val dev = Locale.getDefault().language
 
-        val langs = listOf(if (dev in DICT_LANGS) dev else "en", "en").distinct()
+        val first = when {
+            dev == "pt" -> "pt-BR"
+            dev in LANGS -> dev
+            else -> "en"
+        }
+
+        val langs = if (first == "en") listOf("en") else listOf(first, "en")
 
         for (lang in langs) {
             if (!wanted()) return null
 
             val body = get(
                 "https://api.dictionaryapi.dev/api/v2/entries/" + lang + "/" +
-                    URLEncoder.encode(word, "UTF-8").replace("+", "%20")
+                    URLEncoder.encode(word, "UTF-8")
             ) ?: continue
 
-            val e = JSONArray(body).optJSONObject(0) ?: continue
+            val d = parse(word, body)
 
-            val meaning = e.optJSONArray("meanings")?.optJSONObject(0) ?: continue
+            if (d != null) return d
+        }
 
-            val def = meaning.optJSONArray("definitions")
-                ?.optJSONObject(0)?.optString("definition").orEmpty().trim()
+        return null
+    }
 
-            if (def.isEmpty()) continue
+    private fun parse(word: String, body: String): SDict? {
+        val e = JSONArray(body).optJSONObject(0) ?: return null
 
-            var phonetic = e.optString("phonetic").trim()
+        var phonetic = e.optString("phonetic", "")
 
-            if (phonetic.isEmpty()) {
-                val ph = e.optJSONArray("phonetics")
+        if (phonetic.isBlank()) {
+            val ps = e.optJSONArray("phonetics")
 
-                if (ph != null) {
-                    for (i in 0 until ph.length()) {
-                        val t = ph.optJSONObject(i)?.optString("text").orEmpty().trim()
+            if (ps != null) {
+                for (i in 0 until ps.length()) {
+                    val t = ps.optJSONObject(i)?.optString("text", "") ?: ""
 
-                        if (t.isNotEmpty()) {
-                            phonetic = t
-                            break
-                        }
+                    if (t.isNotBlank()) {
+                        phonetic = t
+
+                        break
                     }
                 }
             }
+        }
 
-            return SDict(
-                word = e.optString("word", word).ifEmpty { word },
-                phonetic = phonetic,
-                pos = meaning.optString("partOfSpeech").trim(),
-                def = def
-            )
+        val meanings = e.optJSONArray("meanings") ?: return null
+
+        for (i in 0 until meanings.length()) {
+            val m = meanings.optJSONObject(i) ?: continue
+
+            val def = m.optJSONArray("definitions")
+                ?.optJSONObject(0)
+                ?.optString("definition", "")
+                ?.trim() ?: ""
+
+            if (def.isNotEmpty()) {
+                return SDict(
+                    word = e.optString("word", word).ifBlank { word },
+                    phonetic = phonetic.trim(),
+                    pos = m.optString("partOfSpeech", "").trim(),
+                    def = if (def.length > 240) def.take(237) + "…" else def
+                )
+            }
         }
 
         return null
