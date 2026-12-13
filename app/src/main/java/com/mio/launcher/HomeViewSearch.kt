@@ -103,6 +103,7 @@ internal const val SK_TOP_SETTING = 11
 internal const val SK_PLAY = 12
 internal const val SK_WEATHER = 13
 internal const val SK_DICT = 14
+internal const val SK_PLACE = 15
 
 internal class SItem(
     val kind: Int,
@@ -205,6 +206,13 @@ internal class SearchState {
     var blurWx = 0f
     var blurWy = 0f
     var blurDim = 0
+
+    // Lugares (OpenStreetMap) que coinciden con la búsqueda
+    var places: List<SPlace> = emptyList()
+    var placeKey = ""
+    var placeRun: Runnable? = null
+    val placeBtns = ArrayList<RectF>()
+    val placeBtnCodes = ArrayList<Int>()
 
     // Definición de la palabra buscada
     var dict: SDict? = null
@@ -798,6 +806,11 @@ private fun HomeView.searchOpenSource(tag: String) {
 
         "contacts" -> Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI)
 
+        "maps" -> Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("geo:0,0?q=" + Uri.encode(search.query.trim()))
+        )
+
         "playstore" -> Intent(
             Intent.ACTION_VIEW,
             Uri.parse("market://search?c=apps&q=" + Uri.encode(search.query.trim()))
@@ -917,6 +930,12 @@ private fun HomeView.searchPlayReset() {
     s.dictRun = null
     s.dictKey = ""
     s.dict = null
+
+    s.placeRun?.let { removeCallbacks(it) }
+
+    s.placeRun = null
+    s.placeKey = ""
+    s.places = emptyList()
 }
 
 private fun HomeView.searchOpenPlay(h: PlayHit) {
@@ -954,6 +973,106 @@ private fun HomeView.drawSlotNoBadge(
         drawSlot(c, slot, left, top, size, showLabel)
     } finally {
         slotNoBadge = false
+    }
+}
+
+// ── Maps ──
+
+private const val MAPS_PKG = "com.google.android.apps.maps"
+
+private fun HomeView.searchMapsName(): String =
+    if (searchVisible(MAPS_PKG)) appName(MAPS_PKG) else "Maps"
+
+// Se pide una sola vez, al buscar un lugar por primera vez
+private fun HomeView.searchAskLocation() {
+    val prefs = act.getSharedPreferences("layout", Context.MODE_PRIVATE)
+
+    if (prefs.getBoolean("askedLocationPerm", false)) return
+
+    if (hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) return
+
+    prefs.edit().putBoolean("askedLocationPerm", true).apply()
+
+    try {
+        act.requestPermissions(
+            arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION),
+            4712
+        )
+    } catch (e: Throwable) {
+    }
+}
+
+private fun placeDistText(m: Double): String {
+    if (m < 0) return ""
+
+    return if (Locale.getDefault().country == "US") {
+        val mi = m / 1609.344
+
+        String.format(Locale.getDefault(), "%.1f mi", mi)
+    } else if (m < 1000) {
+        (Math.round(m / 10.0) * 10).toString() + " m"
+    } else {
+        String.format(Locale.getDefault(), "%.1f km", m / 1000.0)
+    }
+}
+
+private fun HomeView.searchPlaceHit(x: Float, y: Float): Int {
+    val rects = search.placeBtns
+
+    for (i in rects.indices) {
+        if (rects[i].hitExpanded(x, y, 0f)) return search.placeBtnCodes[i]
+    }
+
+    return -1
+}
+
+private fun HomeView.searchOpenPlace(pl: SPlace) {
+    closeSearch(animated = false)
+
+    val geo = "geo:" + pl.lat + "," + pl.lon + "?q=" + pl.lat + "," + pl.lon +
+        "(" + Uri.encode(pl.name) + ")"
+
+    try {
+        act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(geo)))
+    } catch (e: Throwable) {
+    }
+}
+
+// Botones "Go" (código par) y "Call" (impar) de la fila de un lugar
+private fun HomeView.searchPlaceBtn(code: Int) {
+    val pl = search.places.getOrNull(code / 2) ?: return
+
+    closeSearch(animated = false)
+
+    if (code % 2 == 0) {
+        try {
+            act.startActivity(
+                Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("google.navigation:q=" + pl.lat + "," + pl.lon)
+                )
+            )
+        } catch (e: Throwable) {
+            try {
+                act.startActivity(
+                    Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse(
+                            "geo:" + pl.lat + "," + pl.lon + "?q=" + pl.lat + "," +
+                                pl.lon + "(" + Uri.encode(pl.name) + ")"
+                        )
+                    )
+                )
+            } catch (e2: Throwable) {
+            }
+        }
+    } else if (pl.phone.isNotEmpty()) {
+        try {
+            act.startActivity(
+                Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(pl.phone)))
+            )
+        } catch (e: Throwable) {
+        }
     }
 }
 
@@ -1375,6 +1494,15 @@ private fun HomeView.searchBuildItems(
         }
     }
 
+    // Maps: lugares de OpenStreetMap
+    if (calc == null && q.isNotBlank() &&
+        search.placeKey == q.trim().lowercase() && search.places.isNotEmpty()
+    ) {
+        out.add(SItem(SK_HEADER, "maps", searchMapsName()))
+
+        for (pl in search.places) out.add(SItem(SK_PLACE, null, pl.name, pl))
+    }
+
     // Search in Apps: el mismo texto, buscado dentro de otra app
     if (calc == null && q.isNotBlank()) {
         val inApps = searchInAppList()
@@ -1569,6 +1697,58 @@ private fun HomeView.searchAsync(raw: String) {
             s.weatherRun = run
 
             postDelayed(run, 500)
+        }
+    }
+
+    // Lugares (Maps), tras una pausa al teclear; no si lo escrito es una app
+    val mq = raw.trim()
+    val mqn = searchNorm(raw).trim()
+
+    val strongApp = mqn.isNotEmpty() && s.results.firstOrNull()?.let { pk ->
+        searchNorm(appName(pk)).let { l ->
+            l.startsWith(mqn) || l.split(sWords).any { it.startsWith(mqn) }
+        }
+    } == true
+
+    s.placeRun?.let { removeCallbacks(it) }
+    s.placeRun = null
+
+    if (mq.length >= 3 && !strongApp && searchCalc(raw) == null &&
+        weatherCityOf(raw) == null
+    ) {
+        val mkey = mq.lowercase()
+        val mhit = PlaceSearch.cached(mkey)
+
+        if (mhit != null) {
+            s.placeKey = mkey
+            s.places = mhit
+        } else {
+            searchAskLocation()
+
+            val run = Runnable {
+                PlaceSearch.request(
+                    mkey,
+                    mq,
+                    lastLatLon(act),
+                    { s.open && s.query.trim().lowercase() == mkey }
+                ) {
+                    post {
+                        if (s.open && s.query.trim().lowercase() == mkey) {
+                            s.placeKey = mkey
+                            s.places = PlaceSearch.cached(mkey) ?: emptyList()
+                            s.items = searchBuildItems(
+                                s.query, s.results, s.contacts, s.events
+                            )
+
+                            invalidate()
+                        }
+                    }
+                }
+            }
+
+            s.placeRun = run
+
+            postDelayed(run, 900)
         }
     }
 
@@ -2469,6 +2649,8 @@ private fun HomeView.drawSearchSuggestions(c: Canvas, w: Float, side: Float) {
 
     s.rowRects.clear()
     s.shortRects.clear()
+    s.placeBtns.clear()
+    s.placeBtnCodes.clear()
 }
 
 private fun fitSearchText(text: String, p: Paint, maxW: Float): String {
@@ -2491,6 +2673,8 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
     s.rowRects.clear()
     s.iconRects.clear()
     s.shortRects.clear()
+    s.placeBtns.clear()
+    s.placeBtnCodes.clear()
 
     val items = s.items
     val n = items.size
@@ -2519,6 +2703,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
             SK_INAPP -> dp(50f)
             SK_WEATHER -> dp(112f)
             SK_DICT -> dp(104f)
+            SK_PLACE -> dp(112f)
             SK_EVENT -> dp(68f)
             else -> dp(64f)
         }
@@ -3217,6 +3402,107 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 }
             }
 
+            SK_PLACE -> {
+                s.rowRects.add(row)
+
+                val pl = item.ref as? SPlace
+                val icon = dp(46f)
+                val iconTop = top + dp(10f)
+                val textX = side + icon + dp(14f)
+
+                iconRect.set(side, iconTop, side + icon, iconTop + icon)
+
+                if (visible && pl != null) {
+                    if (searchVisible(MAPS_PKG)) {
+                        drawSlotNoBadge(c, MAPS_PKG, side, iconTop, icon, false)
+                    } else {
+                        sTmp.set(side, iconTop, side + icon, iconTop + icon)
+                        sFill.color = 0xFF30D158.toInt()
+
+                        c.drawRoundRect(sTmp, icon * 0.225f, icon * 0.225f, sFill)
+
+                        SfSymbols.drawFit(
+                            c,
+                            "mappin.circle.fill",
+                            side + icon / 2f,
+                            iconTop + icon / 2f,
+                            icon * 0.55f,
+                            Color.WHITE,
+                            255
+                        )
+                    }
+
+                    val maxW = w - textX - side
+
+                    sRowText.typeface = SfFont.bold()
+                    sRowText.textSize = dp(19f)
+                    sRowText.alpha = 255
+
+                    sText(c, fitSearchText(pl.name, sRowText, maxW), textX, top + dp(24f), sRowText)
+
+                    val meta = listOf(pl.kind, placeDistText(pl.meters))
+                        .filter { it.isNotEmpty() }
+                        .joinToString(" \u00B7 ")
+
+                    sSub.typeface = SfFont.regular()
+                    sSub.textSize = dp(15f)
+                    sSub.alpha = 175
+
+                    sText(c, fitSearchText(meta, sSub, maxW), textX, top + dp(47f), sSub)
+
+                    // Botones Go y Call
+                    val by = top + dp(62f)
+                    val bh = dp(34f)
+                    val idx = s.places.indexOf(pl)
+                    var bx = textX
+
+                    for (btn in 0..1) {
+                        if (btn == 1 && pl.phone.isEmpty()) break
+
+                        val label = if (btn == 0) "Go" else "Call"
+                        val sym = if (btn == 0) "car.fill" else "phone.fill"
+
+                        sRowText.typeface = SfFont.bold()
+                        sRowText.textSize = dp(16f)
+
+                        val tw = sRowText.measureText(label)
+                        val pw = dp(14f) + dp(20f) + dp(8f) + tw + dp(16f)
+
+                        sDst.set(bx, by, bx + pw, by + bh)
+                        sFill.color = 0x38FFFFFF
+
+                        c.drawRoundRect(sDst, bh / 2f, bh / 2f, sFill)
+
+                        SfSymbols.drawFit(
+                            c, sym, bx + dp(24f), by + bh / 2f, dp(18f), Color.WHITE, 255
+                        )
+
+                        sRowText.alpha = 255
+
+                        sText(c, label, bx + dp(42f), by + bh / 2f, sRowText)
+
+                        s.placeBtns.add(RectF(sDst))
+                        s.placeBtnCodes.add(idx * 2 + btn)
+
+                        bx += pw + dp(10f)
+                    }
+
+                    // Atribución de OpenStreetMap
+                    sAction.typeface = SfFont.regular()
+                    sAction.textSize = dp(11f)
+                    sAction.alpha = 120
+
+                    sText(c, "\u00A9 OpenStreetMap", w - side, top + h - dp(12f), sAction)
+
+                    if (i + 1 < n && items[i + 1].kind != SK_HEADER) {
+                        c.drawRect(
+                            textX, top + h - dp(1f),
+                            w - side, top + h, sLine
+                        )
+                    }
+                }
+            }
+
             SK_PLAY -> {
                 s.rowRects.add(row)
 
@@ -3602,6 +3888,11 @@ internal fun HomeView.handleSearchTouch(e: MotionEvent): Boolean {
                     s.pressIdx = searchShortHit(e.x, e.y)
                 }
 
+                s.query.isNotBlank() && searchPlaceHit(e.x, e.y) >= 0 -> {
+                    s.pressKind = 10
+                    s.pressIdx = searchPlaceHit(e.x, e.y)
+                }
+
                 s.query.isBlank() && s.toggleRect.hitExpanded(e.x, e.y, 0f) ->
                     s.pressKind = 1
 
@@ -3709,6 +4000,8 @@ private fun HomeView.searchTap(e: MotionEvent) {
 
         9 -> s.shortcuts.getOrNull(s.pressIdx)?.let { searchLaunchShortcut(it) }
 
+        10 -> searchPlaceBtn(s.pressIdx)
+
         4 -> {
             val i = s.pressIdx
 
@@ -3749,6 +4042,8 @@ private fun HomeView.searchTap(e: MotionEvent) {
                     SK_WEATHER -> searchWeb(s.query)
 
                     SK_DICT -> (item.ref as? SDict)?.let { searchWeb("define " + it.word) }
+
+                    SK_PLACE -> (item.ref as? SPlace)?.let { searchOpenPlace(it) }
 
                     SK_HEADER -> item.pkg?.let { searchOpenSource(it) }
 
