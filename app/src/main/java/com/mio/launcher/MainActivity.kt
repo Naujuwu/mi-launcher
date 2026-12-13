@@ -127,7 +127,7 @@ class MainActivity : Activity() {
 
         if (appsNeedReload()) home.reloadAppsAsync()
 
-        widgets.reload()
+        reloadWidgetsWhenReady()
 
         val askedNotif = checkNotificationAccess()
 
@@ -136,6 +136,49 @@ class MainActivity : Activity() {
         wallpaperBackdrop?.let {
             LiquidGlassSetup.refresh(this, home, it, !askedNotif)
         }
+    }
+
+    private var widgetsWaiting = false
+
+    // widgets.reload() lee y GUARDA la distribución del inicio. En un arranque
+    // en frío (el sistema mató el proceso) la distribución aún no está cargada:
+    // reload() tomaba todos los widgets por rotos y guardaba el inicio vacío,
+    // y por eso las apps se reordenaban. Hay que esperar a que se cargue.
+    private fun reloadWidgetsWhenReady() {
+        if (home.loaded) {
+            widgets.reload()
+            return
+        }
+
+        if (widgetsWaiting) return
+
+        widgetsWaiting = true
+
+        val check = object : Runnable {
+            var tries = 0
+
+            override fun run() {
+                if (isDestroyed || isFinishing) {
+                    widgetsWaiting = false
+                    return
+                }
+
+                if (home.loaded) {
+                    widgetsWaiting = false
+                    widgets.reload()
+                    return
+                }
+
+                if (++tries > 200) {
+                    widgetsWaiting = false
+                    return
+                }
+
+                home.postDelayed(this, 50L)
+            }
+        }
+
+        home.postDelayed(check, 50L)
     }
 
     // true la primera vez y cada vez que se instala, actualiza o quita una app

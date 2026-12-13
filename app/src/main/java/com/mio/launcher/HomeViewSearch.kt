@@ -113,7 +113,7 @@ internal class SearchState {
     var pillDownY = 0f
 
     // Toques dentro de la pantalla
-    var pressKind = 0 // 1 Show More, 2 borrar, 3 micrófono, 4 sugerencia, 5 fila
+    var pressKind = 0 // 1 Show More, 2 borrar, 3 micrófono, 4 sugerencia, 5 fila, 6 barra
     var pressIdx = -1
     var downX = 0f
     var downY = 0f
@@ -178,6 +178,9 @@ private val sBmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 // Desenfoque (sigma, dp) y saturación del fondo, como el Spotlight de iOS
 private const val S_BLUR_DP = 24f
 private const val S_SATURATION = 1.35f
+
+// Cuánto baja el contenido de arriba (cabecera y panel), en dp
+private const val S_TOP_SHIFT_DP = 16f
 private val sClip = Path()
 
 private val sMarks = Regex("\\p{M}+")
@@ -643,6 +646,9 @@ private fun HomeView.searchStartInput() {
             searchSubmit()
             true
         }
+
+        // Con el teclado oculto, un toque en la barra lo vuelve a abrir
+        setOnClickListener { searchShowKeyboard() }
     }
 
     host.addView(
@@ -665,6 +671,22 @@ private fun HomeView.searchStartInput() {
                 as InputMethodManager
 
             imm.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT)
+        } catch (e: Throwable) {
+        }
+    }
+}
+
+private fun HomeView.searchShowKeyboard() {
+    val edit = search.edit ?: return
+
+    edit.requestFocus()
+
+    edit.post {
+        try {
+            val imm = act.getSystemService(Context.INPUT_METHOD_SERVICE)
+                as InputMethodManager
+
+            imm.showSoftInput(edit, 0)
         } catch (e: Throwable) {
         }
     }
@@ -873,7 +895,7 @@ private fun HomeView.drawSearchSuggestions(c: Canvas, w: Float, side: Float) {
     sTitle.textSize = dp(17f)
     sTitle.alpha = 175
 
-    val headerCy = topInset + dp(21f)
+    val headerCy = topInset + dp(21f + S_TOP_SHIFT_DP)
 
     sText(c, "Siri Suggestions", side, headerCy, sTitle.also { it.textAlign = Paint.Align.LEFT })
 
@@ -895,7 +917,7 @@ private fun HomeView.drawSearchSuggestions(c: Canvas, w: Float, side: Float) {
     )
 
     // Panel de cristal
-    val panelTop = topInset + dp(36f)
+    val panelTop = topInset + dp(36f + S_TOP_SHIFT_DP)
     val rowPitch = dp(94f)
     val panelH = dp(114.7f) + rowPitch * more
 
@@ -1004,7 +1026,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
     sTitle.alpha = 175
     sTitle.textAlign = Paint.Align.LEFT
 
-    val headerCy = topInset + dp(21f)
+    val headerCy = topInset + dp(21f + S_TOP_SHIFT_DP)
 
     sText(c, "Applications", side, headerCy, sTitle)
 
@@ -1014,7 +1036,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
     val rowH = dp(60f)
     val rows = s.results.size + 1
 
-    val panelTop = topInset + dp(36f)
+    val panelTop = topInset + dp(36f + S_TOP_SHIFT_DP)
     val avail = s.fieldRect.top - dp(14f) - panelTop
 
     val contentH = rows * rowH
@@ -1274,6 +1296,8 @@ internal fun HomeView.handleSearchTouch(e: MotionEvent): Boolean {
 
                 s.micRect.hitExpanded(e.x, e.y, 0f) -> s.pressKind = 3
 
+                s.fieldRect.hitExpanded(e.x, e.y, 0f) -> s.pressKind = 6
+
                 s.query.isBlank() && s.toggleRect.hitExpanded(e.x, e.y, 0f) ->
                     s.pressKind = 1
 
@@ -1370,6 +1394,8 @@ private fun HomeView.searchTap(e: MotionEvent) {
         2 -> s.edit?.setText("")
 
         3 -> searchVoice()
+
+        6 -> searchShowKeyboard()
 
         4 -> {
             val i = s.pressIdx
