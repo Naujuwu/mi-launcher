@@ -468,6 +468,9 @@ class HomeView(internal val act: Activity) : View(act) {
     // (HomeViewPagesEdit.kt)
     internal val pagesEdit = PagesEditState()
 
+    // Pantalla Search estilo iOS (HomeViewSearch.kt)
+    internal val search = SearchState()
+
     // Pantalla "Edit Wallpaper" (HomeViewWallpaperEdit.kt)
     internal val wallpaperEdit = WallpaperEditState()
 
@@ -913,6 +916,8 @@ class HomeView(internal val act: Activity) : View(act) {
 
         if (wallpaperEdit.open) closeWallpaperEdit()
 
+        if (search.open) closeSearch()
+
         if (pagesEdit.open) closePagesEdit()
 
         if (widgetSheetOpen) closeWidgetSheet()
@@ -939,6 +944,8 @@ class HomeView(internal val act: Activity) : View(act) {
             wallpaperEdit.open -> closeWallpaperEdit()
 
             pagesEdit.open -> closePagesEdit()
+
+            search.open -> closeSearch()
 
             widgetSheetOpen -> widgetSheetBack()
 
@@ -1357,6 +1364,34 @@ class HomeView(internal val act: Activity) : View(act) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        // Pantalla Search: sustituye al inicio (con fundido)
+        val st = search.t
+
+        if (st > 0.001f) {
+            syncStatusBar()
+
+            if (st < 0.999f) {
+                val sl = canvas.saveLayerAlpha(
+                    0f,
+                    0f,
+                    width.toFloat(),
+                    height.toFloat(),
+                    (255 * (1f - st)).toInt().coerceIn(0, 255)
+                )
+
+                drawBase(canvas)
+
+                canvas.restoreToCount(sl)
+            }
+
+            drawSearch(canvas, st)
+            return
+        }
+
+        drawBase(canvas)
+    }
+
+    private fun drawBase(canvas: Canvas) {
         // Bajo el panel "Customize" el inicio no se dibuja: ahí va el cristal
         val keep = canvas.save()
 
@@ -1628,6 +1663,10 @@ class HomeView(internal val act: Activity) : View(act) {
             return true
         }
 
+        if (search.open || search.t > 0.01f) {
+            return handleSearchTouch(e)
+        }
+
         if (customize.open || customize.t > 0.01f) {
             return handleCustomizeTouch(e)
         }
@@ -1664,6 +1703,8 @@ class HomeView(internal val act: Activity) : View(act) {
         // Las pills de edición (pincel y Done) se atienden antes que nada,
         // con cualquier cosa que haya debajo
         if (handleEditPillTouch(e)) return true
+
+        if (handleSearchPillTouch(e)) return true
 
         if (handlePillTouch(e)) return true
 

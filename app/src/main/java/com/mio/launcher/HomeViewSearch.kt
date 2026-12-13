@@ -1,0 +1,1266 @@
+package com.mio.launcher
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.app.SearchManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.speech.RecognizerIntent
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import java.text.Normalizer
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+/*
+ * Pantalla "Search" estilo iOS (Spotlight).
+ *
+ * Se abre al tocar la píldora "Search" del inicio:
+ *  - Fondo de pantalla desenfocado y oscurecido (el inicio se desvanece).
+ *  - "Siri Suggestions": panel de cristal con 4 apps (8 con "Show More") y,
+ *    mientras está recogido, el aviso de personalización.
+ *  - Barra de búsqueda abajo, justo encima del teclado, con lupa y micrófono.
+ *  - Al escribir, el panel se sustituye por la lista de aplicaciones que
+ *    coinciden, más una fila "Search the Web".
+ *
+ * Todo vive en este archivo; HomeView solo lo conecta (estado, dibujo, toque,
+ * atrás y la pill).
+ */
+
+internal class SearchState {
+    var open = false
+
+    // 0 = cerrada, 1 = abierta del todo
+    var t = 0f
+    var anim: ValueAnimator? = null
+
+    // "Show More" / "Show Less": 0 = 4 apps, 1 = 8 apps
+    var more = 0f
+    var moreOn = false
+    var moreAnim: ValueAnimator? = null
+
+    // Campo de texto real (teclado del sistema)
+    var edit: EditText? = null
+    var prevSoft = 0
+    var query = ""
+    var results: List<String> = emptyList()
+
+    // Altura suavizada del teclado
+    var imeNow = 0f
+
+    // Sugerencias
+    var suggestPkgs: List<String> = emptyList()
+
+    // Lista de resultados
+    var scroll = 0f
+    var maxScroll = 0f
+    var fling: ValueAnimator? = null
+    var vt: VelocityTracker? = null
+
+    // Desenfoque de la ventana
+    var blurApplied = -1
+    var blurOk = true
+
+    // Gesto sobre la píldora Search del inicio
+    var pillOwn = false
+    var pillTap = false
+    var pillDownX = 0f
+    var pillDownY = 0f
+
+    // Toques dentro de la pantalla
+    var pressKind = 0 // 1 Show More, 2 borrar, 3 micrófono, 4 sugerencia, 5 fila
+    var pressIdx = -1
+    var downX = 0f
+    var downY = 0f
+    var lastY = 0f
+    var dragged = false
+
+    // Geometría de la última pasada de dibujo
+    val panelRect = RectF()
+    val fieldRect = RectF()
+    val toggleRect = RectF()
+    val clearRect = RectF()
+    val micRect = RectF()
+    val suggestRects = ArrayList<RectF>()
+    val rowRects = ArrayList<RectF>()
+}
+
+// ── Pinturas ──
+
+private val sTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.WHITE
+}
+
+private val sAction = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.WHITE
+    textAlign = Paint.Align.RIGHT
+}
+
+private val sLabel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.WHITE
+    textAlign = Paint.Align.CENTER
+}
+
+private val sRowText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.WHITE
+    textAlign = Paint.Align.LEFT
+}
+
+private val sInfo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.WHITE
+    textAlign = Paint.Align.CENTER
+}
+
+private val sPlace = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.WHITE
+    textAlign = Paint.Align.LEFT
+}
+
+private val sFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.FILL
+}
+
+private val sDivider = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.FILL
+    color = 0x24FFFFFF
+}
+
+private val sTmp = RectF()
+private val sClip = Path()
+
+private val sMarks = Regex("\\p{M}+")
+private val sWords = Regex("[^\\p{L}\\p{N}]+")
+
+private const val S_INFO_TEXT =
+    "Suggestions before and as you type are personalized. " +
+        "You can adjust this in settings. Learn More\u2026"
+
+// ── Apertura y cierre ──
+
+internal fun HomeView.openSearch() {
+    val s = search
+
+    if (s.open) return
+
+    if (menu.open) closeAppMenu()
+
+    s.open = true
+    s.more = 0f
+    s.moreOn = false
+    s.moreAnim?.cancel()
+    s.query = ""
+    s.results = emptyList()
+    s.scroll = 0f
+    s.maxScroll = 0f
+    s.imeNow = 0f
+    s.pressKind = 0
+    s.pressIdx = -1
+    s.pillOwn = false
+    s.suggestPkgs = searchSuggestions()
+
+    s.blurOk = searchBlurSupported()
+
+    animateSearch(1f)
+    searchStartInput()
+}
+
+// animated = false cierra al instante (al abrir una app el zoom nace del icono)
+internal fun HomeView.closeSearch(animated: Boolean = true) {
+    val s = search
+
+    if (!s.open && s.t <= 0.001f) return
+
+    s.open = false
+    s.pressKind = 0
+    s.pressIdx = -1
+    s.fling?.cancel()
+
+    searchStopInput()
+
+    if (!animated || !Motion.enabled()) {
+        s.anim?.cancel()
+        s.t = 0f
+        applySearchBlur(0f)
+        invalidate()
+        return
+    }
+
+    animateSearch(0f)
+}
+
+private fun HomeView.animateSearch(target: Float) {
+    val s = search
+
+    s.anim?.cancel()
+
+    if (!Motion.enabled()) {
+        s.t = target
+        applySearchBlur(target)
+        invalidate()
+        return
+    }
+
+    val a = ValueAnimator.ofFloat(s.t, target)
+
+    Motion.standard(a, entering = target > 0f)
+
+    a.addUpdateListener {
+        s.t = it.animatedValue as Float
+        applySearchBlur(s.t)
+        invalidate()
+    }
+
+    a.addListener(object : AnimatorListenerAdapter() {
+        private var cancelled = false
+
+        override fun onAnimationCancel(animation: Animator) {
+            cancelled = true
+        }
+
+        override fun onAnimationEnd(animation: Animator) {
+            if (cancelled) return
+
+            if (target <= 0f) {
+                s.t = 0f
+                applySearchBlur(0f)
+            }
+
+            invalidate()
+        }
+    })
+
+    s.anim = a
+    a.start()
+}
+
+// ── Desenfoque del fondo de pantalla (compositor, Android 12+) ──
+
+private fun HomeView.searchBlurSupported(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+
+    return try {
+        (act.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
+            .isCrossWindowBlurEnabled
+    } catch (e: Throwable) {
+        false
+    }
+}
+
+private fun HomeView.applySearchBlur(t: Float) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+
+    val s = search
+
+    if (!s.blurOk && t > 0f) return
+
+    val full = min(dp(WALL_BEHIND_DP).toInt(), WALL_BEHIND_MAX_PX)
+    val px = (full * t.coerceIn(0f, 1f)).toInt()
+
+    if (px == s.blurApplied) return
+
+    // Cambiar el radio de la ventana cuesta: solo cuando se nota
+    if (px != 0 && px != full && abs(px - s.blurApplied) < 4) return
+
+    s.blurApplied = px
+
+    try {
+        val w = act.window
+        val lp = w.attributes
+
+        if (px > 0) {
+            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+            lp.blurBehindRadius = px
+        } else {
+            lp.flags = lp.flags and
+                WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+            lp.blurBehindRadius = 0
+        }
+
+        w.attributes = lp
+    } catch (e: Throwable) {
+        // Sin desenfoque de ventana: queda el oscurecido
+    }
+}
+
+// ── Sugerencias y búsqueda ──
+
+private fun HomeView.searchSuggestions(): List<String> {
+    val out = ArrayList<String>()
+
+    // Las últimas apps abiertas (las guarda la App Library)
+    val recent = (
+        act.getSharedPreferences("library", Context.MODE_PRIVATE)
+            .getString("recent", "") ?: ""
+        )
+        .split(",")
+        .filter { it.isNotEmpty() }
+
+    for (pkg in recent) {
+        if (apps.containsKey(pkg) && !out.contains(pkg)) out.add(pkg)
+    }
+
+    // Se completa con las apps visibles, en orden alfabético
+    val pool = if (lib.allSorted.isNotEmpty()) lib.allSorted else apps.keys.toList()
+
+    for (pkg in pool) {
+        if (out.size >= 8) break
+
+        if (apps.containsKey(pkg) && !out.contains(pkg)) out.add(pkg)
+    }
+
+    return out.take(8)
+}
+
+private fun searchNorm(s: String): String =
+    Normalizer.normalize(s, Normalizer.Form.NFD)
+        .replace(sMarks, "")
+        .lowercase()
+
+// Primero las que empiezan por la búsqueda (en cualquier palabra) y luego
+// las que solo la contienen
+private fun HomeView.searchCompute(raw: String): List<String> {
+    val q = searchNorm(raw).trim()
+
+    if (q.isEmpty()) return emptyList()
+
+    val pool = if (lib.allSorted.isNotEmpty()) lib.allSorted else apps.keys.toList()
+
+    val starts = ArrayList<String>()
+    val contains = ArrayList<String>()
+
+    for (pkg in pool) {
+        if (!apps.containsKey(pkg)) continue
+
+        val label = searchNorm(appName(pkg))
+
+        val wordHit = label.startsWith(q) ||
+            label.split(sWords).any { it.startsWith(q) }
+
+        if (wordHit) {
+            starts.add(pkg)
+        } else if (label.contains(q)) {
+            contains.add(pkg)
+        }
+    }
+
+    return starts + contains
+}
+
+private fun HomeView.searchApplyQuery(q: String) {
+    val s = search
+
+    s.query = q
+    s.results = if (q.isBlank()) emptyList() else searchCompute(q)
+
+    s.fling?.cancel()
+    s.scroll = 0f
+
+    invalidate()
+}
+
+private fun HomeView.searchWeb(q: String) {
+    val text = q.trim()
+
+    if (text.isEmpty()) return
+
+    closeSearch(animated = false)
+
+    try {
+        act.startActivity(
+            Intent(Intent.ACTION_WEB_SEARCH)
+                .putExtra(SearchManager.QUERY, text)
+        )
+    } catch (e: Throwable) {
+        try {
+            act.startActivity(
+                Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://www.google.com/search?q=" + Uri.encode(text))
+                )
+            )
+        } catch (e2: Throwable) {
+            // Sin navegador
+        }
+    }
+}
+
+private fun HomeView.searchVoice() {
+    try {
+        act.startActivity(Intent(RecognizerIntent.ACTION_WEB_SEARCH))
+        closeSearch(animated = false)
+    } catch (e: Throwable) {
+        // Sin servicio de voz
+    }
+}
+
+private fun HomeView.searchLaunch(pkg: String, src: RectF) {
+    val r = RectF(src)
+
+    closeSearch(animated = false)
+    launch(pkg, r)
+}
+
+// Tecla "buscar" del teclado: abre la mejor coincidencia
+private fun HomeView.searchSubmit() {
+    val s = search
+
+    val top = s.results.firstOrNull()
+
+    if (top != null) {
+        val r = RectF(
+            width / 2f - dp(30f),
+            height / 2f - dp(30f),
+            width / 2f + dp(30f),
+            height / 2f + dp(30f)
+        )
+
+        searchLaunch(top, r)
+    } else if (s.query.isNotBlank()) {
+        searchWeb(s.query)
+    }
+}
+
+// ── Campo de texto y teclado ──
+
+private fun HomeView.searchImeTarget(): Float {
+    if (search.edit == null) return 0f
+
+    val b = ViewCompat.getRootWindowInsets(this)
+        ?.getInsets(WindowInsetsCompat.Type.ime())
+        ?.bottom ?: 0
+
+    return b.toFloat()
+}
+
+private fun HomeView.searchStartInput() {
+    val s = search
+
+    if (s.edit != null) return
+
+    val host = parent as? ViewGroup ?: return
+
+    val boxW = (width - dp(16f) - dp(41f) - dp(52f))
+        .toInt()
+        .coerceAtLeast(dp(80f).toInt())
+
+    val boxH = dp(48f).toInt()
+
+    s.prevSoft = act.window.attributes.softInputMode
+
+    act.window.setSoftInputMode(
+        WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+    )
+
+    val edit = EditText(act).apply {
+        background = null
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(20f))
+        setTextColor(Color.WHITE)
+        setHintTextColor(0x80FFFFFF.toInt())
+        hint = "Search"
+        typeface = SfFont.regular()
+        gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        setSingleLine(true)
+        includeFontPadding = false
+        setPadding(0, 0, 0, 0)
+        inputType = InputType.TYPE_CLASS_TEXT
+        imeOptions = EditorInfo.IME_ACTION_SEARCH or
+            EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        alpha = 0f
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            textCursorDrawable = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                setSize(dp(2f).toInt(), 0)
+            }
+        }
+
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+
+            override fun afterTextChanged(e: Editable?) {
+                searchApplyQuery(e?.toString() ?: "")
+            }
+        })
+
+        setOnEditorActionListener { _, _, _ ->
+            searchSubmit()
+            true
+        }
+    }
+
+    host.addView(
+        edit,
+        FrameLayout.LayoutParams(boxW, boxH).apply {
+            gravity = Gravity.TOP or Gravity.START
+        }
+    )
+
+    // Edit menu estilo iOS (HomeViewEditMenu.kt)
+    attachEditMenu(edit)
+
+    s.edit = edit
+
+    edit.requestFocus()
+
+    edit.post {
+        try {
+            val imm = act.getSystemService(Context.INPUT_METHOD_SERVICE)
+                as InputMethodManager
+
+            imm.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT)
+        } catch (e: Throwable) {
+        }
+    }
+}
+
+private fun HomeView.searchStopInput() {
+    val s = search
+    val edit = s.edit
+
+    if (edit != null) {
+        try {
+            val imm = act.getSystemService(Context.INPUT_METHOD_SERVICE)
+                as InputMethodManager
+
+            imm.hideSoftInputFromWindow(edit.windowToken, 0)
+        } catch (e: Throwable) {
+        }
+
+        s.edit = null
+
+        (edit.parent as? ViewGroup)?.removeView(edit)
+
+        try {
+            act.window.setSoftInputMode(s.prevSoft)
+        } catch (e: Throwable) {
+        }
+    }
+
+    s.query = ""
+    s.results = emptyList()
+}
+
+// ── Show More / Show Less ──
+
+private fun HomeView.searchToggleMore() {
+    val s = search
+
+    s.moreOn = !s.moreOn
+    s.moreAnim?.cancel()
+
+    val a = ValueAnimator.ofFloat(s.more, if (s.moreOn) 1f else 0f)
+
+    Motion.standard(a, entering = s.moreOn)
+
+    a.addUpdateListener {
+        s.more = it.animatedValue as Float
+        invalidate()
+    }
+
+    s.moreAnim = a
+    a.start()
+}
+
+// ── Dibujo ──
+
+// Cristal mate de la pantalla: relleno claro y borde fino que brilla
+private fun HomeView.sGlass(c: Canvas, r: RectF, radius: Float, alpha: Int) {
+    glassPaint.style = Paint.Style.FILL
+    glassPaint.shader = null
+    glassPaint.color = Color.argb(alpha, 255, 255, 255)
+
+    c.drawRoundRect(r, radius, radius, glassPaint)
+
+    drawDockRim(c, r, radius)
+}
+
+private fun HomeView.sText(
+    c: Canvas,
+    text: String,
+    x: Float,
+    cy: Float,
+    p: Paint
+) {
+    p.getTextBounds("H", 0, 1, lib.tmp)
+
+    c.drawText(text, x, cy - (lib.tmp.top + lib.tmp.bottom) / 2f, p)
+}
+
+// Parte el texto en líneas que caben en maxW
+private fun sWrap(text: String, p: Paint, maxW: Float): List<String> {
+    val lines = ArrayList<String>()
+    var cur = StringBuilder()
+
+    for (word in text.split(" ")) {
+        val test = if (cur.isEmpty()) word else "$cur $word"
+
+        if (p.measureText(test) <= maxW || cur.isEmpty()) {
+            cur = StringBuilder(test)
+        } else {
+            lines.add(cur.toString())
+            cur = StringBuilder(word)
+        }
+    }
+
+    if (cur.isNotEmpty()) lines.add(cur.toString())
+
+    return lines
+}
+
+internal fun HomeView.drawSearch(c: Canvas, t: Float) {
+    val s = search
+
+    val w = width.toFloat()
+    val h = height.toFloat()
+
+    // Teclado suavizado: la barra sube con él
+    val target = searchImeTarget()
+
+    if (abs(target - s.imeNow) > 0.5f) {
+        s.imeNow += (target - s.imeNow) * 0.35f
+    } else {
+        s.imeNow = target
+    }
+
+    // Oscurecido del fondo (el desenfoque lo pone la ventana)
+    val scrim = if (s.blurOk) 0.30f else 0.62f
+
+    c.drawColor(Color.argb((255 * scrim * t).toInt().coerceIn(0, 255), 0, 0, 0))
+
+    val layer = c.saveLayerAlpha(
+        0f, 0f, w, h,
+        (255 * t).toInt().coerceIn(0, 255)
+    )
+
+    val side = dp(17f)
+
+    // Barra de búsqueda: justo encima del teclado
+    val fieldH = dp(48f)
+    val kb = max(bottomInset, s.imeNow)
+    val gap = if (s.imeNow > 1f) dp(6f) else dp(12f)
+    val fieldBottom = h - kb - gap
+
+    s.fieldRect.set(dp(8f), fieldBottom - fieldH, w - dp(8f), fieldBottom)
+
+    val blank = s.query.isBlank()
+
+    if (blank) {
+        drawSearchSuggestions(c, w, side)
+    } else {
+        drawSearchResults(c, w, side)
+    }
+
+    drawSearchField(c)
+
+    c.restoreToCount(layer)
+
+    // El campo de texto real va encima del dibujo
+    s.edit?.let {
+        it.translationX = x + s.fieldRect.left + dp(41f)
+        it.translationY = y + s.fieldRect.top
+        it.alpha = t
+    }
+
+    // Sigue pidiendo fotogramas mientras esté abierta (teclado en movimiento)
+    if (s.open) postInvalidateOnAnimation()
+}
+
+private fun HomeView.drawSearchSuggestions(c: Canvas, w: Float, side: Float) {
+    val s = search
+
+    val more = s.more
+
+    // Cabecera
+    sTitle.typeface = SfFont.bold()
+    sTitle.textSize = dp(17f)
+    sTitle.alpha = 175
+
+    val headerCy = topInset + dp(21f)
+
+    sText(c, "Siri Suggestions", side, headerCy, sTitle.also { it.textAlign = Paint.Align.LEFT })
+
+    sAction.typeface = SfFont.bold()
+    sAction.textSize = dp(17f)
+    sAction.alpha = 230
+
+    val toggle = if (s.moreOn) "Show Less" else "Show More"
+
+    sText(c, toggle, w - side, headerCy, sAction)
+
+    val tw = sAction.measureText(toggle)
+
+    s.toggleRect.set(
+        w - side - tw - dp(14f),
+        headerCy - dp(20f),
+        w - side + dp(14f),
+        headerCy + dp(20f)
+    )
+
+    // Panel de cristal
+    val panelTop = topInset + dp(36f)
+    val rowPitch = dp(94f)
+    val panelH = dp(114.7f) + rowPitch * more
+
+    s.panelRect.set(side, panelTop, w - side, panelTop + panelH)
+
+    val radius = dp(27f)
+
+    sGlass(c, s.panelRect, radius, 0x30)
+
+    // Iconos: 4 columnas; la segunda fila aparece con "Show More"
+    val panelW = s.panelRect.width()
+    val pitch = panelW * 0.2455f
+    val firstX = s.panelRect.left + panelW * 0.1316f
+    val icon = pitch * 0.725f
+
+    s.suggestRects.clear()
+
+    val total = min(s.suggestPkgs.size, 8)
+
+    for (i in 0 until total) {
+        val row = i / 4
+        val col = i % 4
+
+        val cx = firstX + col * pitch
+        val iconTop = s.panelRect.top + dp(16f) + row * rowPitch
+
+        val rowAlpha = if (row == 0) 1f else more
+
+        val rect = RectF(cx - icon / 2f, iconTop, cx + icon / 2f, iconTop + icon)
+
+        // Solo las visibles reciben toques
+        s.suggestRects.add(if (rowAlpha > 0.5f) rect else RectF())
+
+        if (rowAlpha <= 0.01f) continue
+
+        val pkg = s.suggestPkgs[i]
+
+        val save = if (rowAlpha < 0.999f) {
+            c.saveLayerAlpha(
+                s.panelRect.left, s.panelRect.top,
+                s.panelRect.right, s.panelRect.bottom,
+                (255 * rowAlpha).toInt()
+            )
+        } else {
+            -1
+        }
+
+        drawSlot(c, pkg, rect.left, rect.top, icon, false)
+
+        sLabel.typeface = SfFont.regular()
+        sLabel.textSize = dp(14.5f)
+        sLabel.alpha = 255
+
+        val name = appName(pkg)
+        val maxW = pitch - dp(6f)
+
+        val shown = fitSearchText(name, sLabel, maxW)
+
+        sText(c, shown, cx, rect.bottom + dp(12.7f), sLabel)
+
+        if (save >= 0) c.restoreToCount(save)
+    }
+
+    // Aviso de personalización: solo con el panel recogido
+    val infoA = 1f - more
+
+    if (infoA > 0.01f) {
+        sInfo.typeface = SfFont.regular()
+        sInfo.textSize = dp(16f)
+        sInfo.alpha = (235 * infoA).toInt()
+
+        val lines = sWrap(S_INFO_TEXT, sInfo, w - dp(90f))
+        val lineH = dp(20.5f)
+
+        var cy = s.panelRect.bottom + dp(32f)
+
+        for (line in lines) {
+            sText(c, line, w / 2f, cy, sInfo)
+            cy += lineH
+        }
+    }
+
+    s.rowRects.clear()
+}
+
+private fun fitSearchText(text: String, p: Paint, maxW: Float): String {
+    if (p.measureText(text) <= maxW) return text
+
+    var end = text.length
+
+    while (end > 1 && p.measureText(text, 0, end) + p.measureText("\u2026") > maxW) {
+        end--
+    }
+
+    return text.substring(0, end).trimEnd() + "\u2026"
+}
+
+private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
+    val s = search
+
+    s.suggestRects.clear()
+
+    // Cabecera
+    sTitle.typeface = SfFont.bold()
+    sTitle.textSize = dp(17f)
+    sTitle.alpha = 175
+    sTitle.textAlign = Paint.Align.LEFT
+
+    val headerCy = topInset + dp(21f)
+
+    sText(c, "Applications", side, headerCy, sTitle)
+
+    s.toggleRect.setEmpty()
+
+    // Filas: apps que coinciden + "Search the Web"
+    val rowH = dp(60f)
+    val rows = s.results.size + 1
+
+    val panelTop = topInset + dp(36f)
+    val avail = s.fieldRect.top - dp(14f) - panelTop
+
+    val contentH = rows * rowH
+    val panelH = min(contentH, max(avail, rowH))
+
+    s.panelRect.set(side, panelTop, w - side, panelTop + panelH)
+
+    s.maxScroll = max(0f, contentH - panelH)
+    s.scroll = s.scroll.coerceIn(0f, s.maxScroll)
+
+    val radius = dp(27f)
+
+    sGlass(c, s.panelRect, radius, 0x30)
+
+    val save = c.save()
+
+    sClip.reset()
+    sClip.addRoundRect(s.panelRect, radius, radius, Path.Direction.CW)
+    c.clipPath(sClip)
+
+    s.rowRects.clear()
+
+    val icon = dp(44f)
+
+    sRowText.typeface = SfFont.regular()
+    sRowText.textSize = dp(17f)
+    sRowText.alpha = 255
+
+    for (i in 0 until rows) {
+        val top = s.panelRect.top + i * rowH - s.scroll
+
+        val rect = RectF(s.panelRect.left, top, s.panelRect.right, top + rowH)
+
+        s.rowRects.add(rect)
+
+        if (rect.bottom < s.panelRect.top || rect.top > s.panelRect.bottom) continue
+
+        val iconLeft = s.panelRect.left + dp(14f)
+        val iconTop = top + (rowH - icon) / 2f
+        val textX = iconLeft + icon + dp(14f)
+        val maxW = s.panelRect.right - dp(14f) - textX
+
+        if (i < s.results.size) {
+            val pkg = s.results[i]
+
+            drawSlot(c, pkg, iconLeft, iconTop, icon, false)
+
+            sText(
+                c,
+                fitSearchText(appName(pkg), sRowText, maxW),
+                textX,
+                top + rowH / 2f,
+                sRowText
+            )
+        } else {
+            // Búsqueda en la web
+            sTmp.set(iconLeft, iconTop, iconLeft + icon, iconTop + icon)
+
+            sFill.color = 0x40FFFFFF
+
+            c.drawRoundRect(sTmp, icon * 0.225f, icon * 0.225f, sFill)
+
+            SfSymbols.draw(
+                c,
+                "magnifyingglass",
+                sTmp.centerX(),
+                sTmp.centerY(),
+                icon * 0.46f,
+                Color.WHITE,
+                255,
+                0.07f
+            )
+
+            sText(
+                c,
+                fitSearchText("Search the Web", sRowText, maxW),
+                textX,
+                top + rowH / 2f,
+                sRowText
+            )
+        }
+
+        if (i < rows - 1) {
+            c.drawRect(
+                textX,
+                rect.bottom - dp(0.5f),
+                s.panelRect.right,
+                rect.bottom,
+                sDivider
+            )
+        }
+    }
+
+    c.restoreToCount(save)
+}
+
+private fun HomeView.drawSearchField(c: Canvas) {
+    val s = search
+    val r = s.fieldRect
+
+    sGlass(c, r, r.height() / 2f, 0x30)
+
+    // Lupa
+    SfSymbols.draw(
+        c,
+        "magnifyingglass",
+        r.left + dp(22f),
+        r.centerY(),
+        dp(19f),
+        Color.WHITE,
+        150,
+        0.05f
+    )
+
+    // Micrófono o, con texto, el botón de borrar
+    val cx = r.right - dp(27f)
+
+    s.micRect.setEmpty()
+    s.clearRect.setEmpty()
+
+    if (s.query.isEmpty()) {
+        s.micRect.set(cx - dp(22f), r.top, cx + dp(22f), r.bottom)
+
+        SfSymbols.drawFit(
+            c,
+            "mic.fill",
+            cx,
+            r.centerY(),
+            dp(20f),
+            Color.WHITE,
+            150
+        )
+    } else {
+        s.clearRect.set(cx - dp(22f), r.top, cx + dp(22f), r.bottom)
+
+        if (!SfSymbols.drawFit(
+                c,
+                "xmark.circle.fill",
+                cx,
+                r.centerY(),
+                dp(20f),
+                Color.WHITE,
+                150
+            )
+        ) {
+            SfSymbols.drawFit(c, "xmark", cx, r.centerY(), dp(14f), Color.WHITE, 190)
+        }
+    }
+}
+
+// ── Toque ──
+
+// La pill "Search" del inicio: un toque abre la pantalla
+private fun HomeView.searchPillAvailable(): Boolean =
+    !editMode &&
+        openFolderId == null &&
+        !menu.open &&
+        !widgetSheetOpen &&
+        !editMenuOpen &&
+        renameEdit == null &&
+        mode == MODE_NONE &&
+        !libOnPage() &&
+        dotsMix < 0.5f &&
+        abs(dockShift()) < 1f &&
+        search.t <= 0.001f
+
+internal fun HomeView.handleSearchPillTouch(e: MotionEvent): Boolean {
+    val s = search
+
+    when (e.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+            s.pillOwn = false
+            s.pillTap = false
+
+            if (!searchPillAvailable()) return false
+
+            val hit = RectF(pillRect)
+
+            hit.inset(-dp(8f), -dp(8f))
+
+            if (!hit.contains(e.x, e.y)) return false
+
+            s.pillOwn = true
+            s.pillTap = true
+            s.pillDownX = e.x
+            s.pillDownY = e.y
+
+            return true
+        }
+
+        MotionEvent.ACTION_MOVE -> {
+            if (!s.pillOwn) return false
+
+            if (
+                abs(e.x - s.pillDownX) > touchSlop * 2f ||
+                abs(e.y - s.pillDownY) > touchSlop * 2f
+            ) {
+                s.pillTap = false
+            }
+
+            return true
+        }
+
+        MotionEvent.ACTION_UP -> {
+            if (!s.pillOwn) return false
+
+            val tap = s.pillTap
+
+            s.pillOwn = false
+            s.pillTap = false
+
+            if (tap) openSearch()
+
+            return true
+        }
+
+        MotionEvent.ACTION_CANCEL -> {
+            if (!s.pillOwn) return false
+
+            s.pillOwn = false
+            s.pillTap = false
+
+            return true
+        }
+    }
+
+    return false
+}
+
+private fun RectF.hitExpanded(x: Float, y: Float, m: Float): Boolean =
+    !isEmpty && x >= left - m && x <= right + m && y >= top - m && y <= bottom + m
+
+internal fun HomeView.handleSearchTouch(e: MotionEvent): Boolean {
+    val s = search
+
+    // Mientras se cierra, los toques se tragan
+    if (!s.open) return true
+
+    when (e.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+            s.downX = e.x
+            s.downY = e.y
+            s.lastY = e.y
+            s.dragged = false
+            s.pressKind = 0
+            s.pressIdx = -1
+
+            s.fling?.cancel()
+
+            s.vt?.recycle()
+            s.vt = VelocityTracker.obtain().also { it.addMovement(e) }
+
+            val m = dp(6f)
+
+            when {
+                s.clearRect.hitExpanded(e.x, e.y, 0f) -> s.pressKind = 2
+
+                s.micRect.hitExpanded(e.x, e.y, 0f) -> s.pressKind = 3
+
+                s.query.isBlank() && s.toggleRect.hitExpanded(e.x, e.y, 0f) ->
+                    s.pressKind = 1
+
+                s.query.isBlank() -> {
+                    for (i in s.suggestRects.indices) {
+                        if (s.suggestRects[i].hitExpanded(e.x, e.y, m)) {
+                            s.pressKind = 4
+                            s.pressIdx = i
+                            break
+                        }
+                    }
+                }
+
+                s.panelRect.contains(e.x, e.y) -> {
+                    for (i in s.rowRects.indices) {
+                        if (s.rowRects[i].contains(e.x, e.y)) {
+                            s.pressKind = 5
+                            s.pressIdx = i
+                            break
+                        }
+                    }
+                }
+            }
+
+            return true
+        }
+
+        MotionEvent.ACTION_MOVE -> {
+            s.vt?.addMovement(e)
+
+            if (
+                !s.dragged &&
+                (abs(e.y - s.downY) > touchSlop || abs(e.x - s.downX) > touchSlop)
+            ) {
+                s.dragged = true
+            }
+
+            if (s.dragged && s.query.isNotBlank()) {
+                val dy = e.y - s.lastY
+
+                s.scroll = (s.scroll - dy).coerceIn(0f, s.maxScroll)
+
+                invalidate()
+            }
+
+            s.lastY = e.y
+
+            return true
+        }
+
+        MotionEvent.ACTION_UP -> {
+            s.vt?.addMovement(e)
+
+            val dragged = s.dragged
+
+            if (!dragged) {
+                searchTap(e)
+            } else if (s.query.isNotBlank()) {
+                searchFling()
+            } else if (e.y - s.downY > dp(70f)) {
+                // Deslizar hacia abajo sobre las sugerencias cierra la pantalla
+                closeSearch()
+            }
+
+            s.vt?.recycle()
+            s.vt = null
+
+            s.pressKind = 0
+            s.pressIdx = -1
+
+            return true
+        }
+
+        MotionEvent.ACTION_CANCEL -> {
+            s.vt?.recycle()
+            s.vt = null
+
+            s.pressKind = 0
+            s.pressIdx = -1
+
+            return true
+        }
+    }
+
+    return true
+}
+
+private fun HomeView.searchTap(e: MotionEvent) {
+    val s = search
+
+    when (s.pressKind) {
+        1 -> searchToggleMore()
+
+        2 -> s.edit?.setText("")
+
+        3 -> searchVoice()
+
+        4 -> {
+            val i = s.pressIdx
+
+            if (i in s.suggestRects.indices && i < s.suggestPkgs.size) {
+                searchLaunch(s.suggestPkgs[i], s.suggestRects[i])
+            }
+        }
+
+        5 -> {
+            val i = s.pressIdx
+
+            if (i in s.rowRects.indices) {
+                if (i < s.results.size) {
+                    val src = RectF(
+                        s.panelRect.left + dp(14f),
+                        s.rowRects[i].centerY() - dp(22f),
+                        s.panelRect.left + dp(58f),
+                        s.rowRects[i].centerY() + dp(22f)
+                    )
+
+                    searchLaunch(s.results[i], src)
+                } else {
+                    searchWeb(s.query)
+                }
+            }
+        }
+
+        else -> {
+            // Un toque fuera del panel y de la barra vuelve al inicio
+            if (
+                !s.panelRect.contains(e.x, e.y) &&
+                !s.fieldRect.contains(e.x, e.y)
+            ) {
+                closeSearch()
+            }
+        }
+    }
+}
+
+private fun HomeView.searchFling() {
+    val s = search
+    val vt = s.vt ?: return
+
+    vt.computeCurrentVelocity(1000)
+
+    val vy = -vt.yVelocity
+
+    if (abs(vy) < dp(300f) || s.maxScroll <= 0f) return
+
+    val dist = vy * 0.28f
+
+    val a = ValueAnimator.ofFloat(
+        s.scroll,
+        (s.scroll + dist).coerceIn(0f, s.maxScroll)
+    )
+
+    a.duration = 420
+    a.interpolator = android.view.animation.DecelerateInterpolator(2f)
+
+    a.addUpdateListener {
+        s.scroll = it.animatedValue as Float
+        invalidate()
+    }
+
+    s.fling = a
+    a.start()
+}

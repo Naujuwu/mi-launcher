@@ -4293,6 +4293,8 @@ internal class HomeWidgets(
             !home.widgetSheetOpen &&
             !home.editMenuOpen &&
             home.renameEdit == null &&
+            !home.search.open &&
+            home.search.t <= 0.001f &&
             !home.libOnPage() &&
             home.mode == MODE_NONE
 
@@ -4455,7 +4457,9 @@ internal class HomeWidgets(
             home.pagesEdit.open ||
             home.pagesEdit.t > 0.001f ||
             home.wallpaperEdit.open ||
-            home.wallpaperEdit.t > 0.001f
+            home.wallpaperEdit.t > 0.001f ||
+            home.search.open ||
+            home.search.t > 0.001f
         ) 0f else 1f
 
         if (shownAlpha != target) {
@@ -4519,6 +4523,8 @@ internal class HomeWidgets(
             home.pagesEdit.t > 0.001f ||
             home.wallpaperEdit.open ||
             home.wallpaperEdit.t > 0.001f ||
+            home.search.open ||
+            home.search.t > 0.001f ||
             home.menu.open ||
             home.widgetSheetOpen ||
             home.editMenuOpen ||
