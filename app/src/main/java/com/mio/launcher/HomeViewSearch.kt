@@ -2430,9 +2430,9 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
         val h = when (items[i].kind) {
             SK_HEADER -> (if (i == 0) 0f else dp(16f)) + dp(36f)
             SK_TOP -> if (searchTopLines(items[i].pkg, w - side * 2f) >= 2) {
-                dp(128f)
+                dp(136f)
             } else {
-                dp(106f)
+                dp(114f)
             }
 
             SK_TOP_CONTACT, SK_CALC, SK_TOP_EVENT, SK_TOP_SETTING -> dp(106f)
@@ -2525,12 +2525,12 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
                 val pkg = item.pkg ?: ""
                 val icon = dp(60f)
-                val ring = dp(3f)
+                val ring = dp(6f)
                 val hasShort = pkg == s.shortcutsPkg && s.shortcuts.isNotEmpty()
                 val lineCount = searchTopLines(pkg, card.width())
 
                 // Contenido centrado en vertical dentro de la tarjeta
-                val contentH = ring + icon + dp(21f) + (lineCount - 1) * dp(17f)
+                val contentH = icon + ring * 2f + dp(20f) + (lineCount - 1) * dp(17f)
                 val itp = card.top + (h - contentH) / 2f + ring
 
                 // 4 columnas iguales a lo ancho; el icono ocupa la primera
@@ -2543,14 +2543,23 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 if (visible) {
                     sGlass(c, card, dp(28f), 0x34)
 
-                    // Aro de selección alrededor del icono
+                    // Placa translúcida que rodea todo el icono
                     sTmp.set(
                         il - ring, itp - ring,
                         il + icon + ring, itp + icon + ring
                     )
 
-                    sStroke.strokeWidth = dp(2.5f)
-                    sStroke.alpha = 95
+                    sFill.color = 0x40FFFFFF
+
+                    c.drawRoundRect(
+                        sTmp,
+                        icon * 0.225f + ring,
+                        icon * 0.225f + ring,
+                        sFill
+                    )
+
+                    sStroke.strokeWidth = dp(1.5f)
+                    sStroke.alpha = 110
 
                     c.drawRoundRect(
                         sTmp,
@@ -2561,7 +2570,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
                     drawSlotNoBadge(c, pkg, il, itp, icon, false)
 
-                    val labelY = itp + icon + dp(14f)
+                    val labelY = itp + icon + ring + dp(13f)
 
                     drawTopLabel(c, appName(pkg), c0, labelY, cw - dp(4f), 2)
 
@@ -3277,7 +3286,17 @@ private fun HomeView.drawSearchField(c: Canvas) {
         sHint.textSize = dp(20f)
         sHint.alpha = 105
 
-        val hint = "\u2014 Open"
+        val topKind = s.items.firstOrNull {
+            it.kind == SK_TOP || it.kind == SK_TOP_CONTACT ||
+                it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING ||
+                it.kind == SK_WEATHER
+        }?.kind
+
+        val hint = if (topKind == SK_TOP_CONTACT) {
+            "\u2014 Show More"
+        } else {
+            "\u2014 Open"
+        }
         val hx = r.left + dp(41f) + edit.paint.measureText(typed) + dp(8f)
 
         if (hx + sHint.measureText(hint) < r.right - dp(52f)) {
