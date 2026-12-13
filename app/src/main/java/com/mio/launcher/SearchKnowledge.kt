@@ -6,6 +6,8 @@ import android.util.LruCache
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
@@ -32,6 +34,7 @@ internal class SKnow(
 internal object KnowSearch {
     private const val TAG = "KnowSearch"
     private const val DEFAULT_MODEL = "gemini-flash-latest"
+    private const val FALLBACK_MODEL = "gemini-2.5-flash"
 
     private val cache = LruCache<String, Pair<Long, SKnow>>(60)
 
@@ -47,6 +50,22 @@ internal object KnowSearch {
     @Volatile private var creds: Pair<String, String>? = null
     @Volatile private var credsStamp = 0L
 
+    private fun dir() = File(Environment.getExternalStorageDirectory(), "MiLauncher")
+
+    // Diagnóstico: /sdcard/MiLauncher/gemini_log.txt dice qué pasó la última vez
+    fun log(msg: String) {
+        try {
+            val d = dir()
+
+            if (!d.isDirectory) return
+
+            File(d, "gemini_log.txt").writeText(
+                SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) + "  " + msg + "\n"
+            )
+        } catch (e: Throwable) {
+        }
+    }
+
     private fun credentials(): Pair<String, String>? {
         val now = System.currentTimeMillis()
 
@@ -55,21 +74,46 @@ internal object KnowSearch {
         credsStamp = now
 
         creds = try {
-            val f = File(Environment.getExternalStorageDirectory(), "MiLauncher/gemini.txt")
+            val d = dir()
 
-            if (f.isFile) {
-                val lines = f.readLines().map { it.trim() }.filter { it.isNotEmpty() }
+            // Acepta gemini.txt, gemini.txt.txt, gemini... (los gestores de
+            // archivos suelen esconder la extensión)
+            val f = d.listFiles()
+                ?.filter {
+                    val n = it.name.lowercase()
+
+                    it.isFile && n.startsWith("gemini") && !n.contains("log")
+                }
+                ?.minByOrNull { it.name }
+
+            if (f == null) {
+                log(
+                    "No encuentro el archivo de la clave en " + d.absolutePath +
+                        " (carpeta existe: " + d.isDirectory + ", archivos: " +
+                        (d.list()?.joinToString() ?: "no se puede leer") + ")"
+                )
+
+                null
+            } else {
+                val lines = f.readLines()
+                    .map { it.trim().trim('"', '\'', '\uFEFF').trim() }
+                    .filter { it.isNotEmpty() }
+
                 val key = lines.getOrNull(0)
 
                 if (key.isNullOrEmpty()) {
+                    log("El archivo " + f.name + " está vacío")
+
                     null
                 } else {
+                    log("Clave leída de " + f.name + " (modelo " + (lines.getOrNull(1) ?: DEFAULT_MODEL) + ")")
+
                     Pair(key, lines.getOrNull(1) ?: DEFAULT_MODEL)
                 }
-            } else {
-                null
             }
         } catch (e: Throwable) {
+            log("Error leyendo la clave: " + e.message)
+
             null
         }
 
@@ -110,6 +154,7 @@ internal object KnowSearch {
                 if (wanted()) k = load(query)
             } catch (e: Throwable) {
                 Log.w(TAG, "Gemini: " + e.message)
+                log("Error de red o de lectura: " + e.message)
             }
 
             val got = k
@@ -129,6 +174,23 @@ internal object KnowSearch {
 
     private fun load(query: String): SKnow? {
         val (apiKey, model) = credentials() ?: return null
+
+        val first = load(query, apiKey, model)
+
+        if (first != null || model == FALLBACK_MODEL) return first
+
+        // Modelo que no existe o no admite la petición: se prueba uno seguro
+        return if (lastCode == 400 || lastCode == 404) {
+            load(query, apiKey, FALLBACK_MODEL)
+        } else {
+            null
+        }
+    }
+
+    @Volatile private var lastCode = 0
+
+    private fun load(query: String, apiKey: String, model: String): SKnow? {
+        lastCode = 0
 
         val lang = Locale.getDefault().getDisplayLanguage(Locale.ENGLISH)
             .ifBlank { "English" }
@@ -162,7 +224,7 @@ internal object KnowSearch {
                 "generationConfig",
                 JSONObject()
                     .put("temperature", 0.2)
-                    .put("maxOutputTokens", 1024)
+                    .put("maxOutputTokens", 4096)
                     .put("responseMimeType", "application/json")
             )
 
@@ -181,6 +243,8 @@ internal object KnowSearch {
         return try {
             c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
 
+            lastCode = c.responseCode
+
             if (c.responseCode != 200) {
                 val err = try {
                     c.errorStream?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
@@ -189,10 +253,18 @@ internal object KnowSearch {
                 }
 
                 Log.w(TAG, "HTTP " + c.responseCode + " " + err.take(300))
+                log("Gemini respondió HTTP " + c.responseCode + " (modelo " + model + "): " + err.take(400))
 
                 null
             } else {
-                parse(c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
+                val r = parse(c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
+
+                log(
+                    "Gemini OK (modelo " + model + ") para \"" + query + "\": " +
+                        (if (r == null) "respuesta vacía o ilegible" else if (r.title.isEmpty()) "sin sujeto conocido" else r.title)
+                )
+
+                r
             }
         } finally {
             c.disconnect()
