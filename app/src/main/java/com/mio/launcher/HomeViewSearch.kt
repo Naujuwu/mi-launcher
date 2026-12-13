@@ -99,6 +99,7 @@ internal const val SK_CALC = 7
 internal const val SK_INAPP = 8
 internal const val SK_SETTING = 9
 internal const val SK_TOP_EVENT = 10
+internal const val SK_TOP_SETTING = 11
 
 internal class SItem(
     val kind: Int,
@@ -1185,12 +1186,17 @@ private fun HomeView.searchBuildItems(
     var apps = results
     var people = contacts
     var evs = events
+    var sets = if (calc == null) searchSettingsMatches(q) else emptyList()
     var top: SItem? = null
 
-    // Orden: operación, app que coincide bien, contacto y evento
+    // Orden: operación, app que coincide bien, contacto, evento, ajuste
+    // y, si no hay nada de eso, la app que coincide a medias
     if (calc != null) {
         top = SItem(SK_CALC, null, calc.expr, calc)
-    } else if (topApp != null && (strong || (contacts.isEmpty() && events.isEmpty()))) {
+    } else if (
+        topApp != null &&
+        (strong || (contacts.isEmpty() && events.isEmpty() && sets.isEmpty()))
+    ) {
         top = SItem(SK_TOP, topApp, "")
         apps = results.drop(1)
     } else if (contacts.isNotEmpty()) {
@@ -1199,6 +1205,9 @@ private fun HomeView.searchBuildItems(
     } else if (events.isNotEmpty()) {
         top = SItem(SK_TOP_EVENT, null, events[0].title, events[0])
         evs = events.drop(1)
+    } else if (sets.isNotEmpty()) {
+        top = SItem(SK_TOP_SETTING, null, sets[0].title, sets[0])
+        sets = sets.drop(1)
     }
 
     if (top != null) {
@@ -1220,8 +1229,6 @@ private fun HomeView.searchBuildItems(
 
         for (ev in evs) out.add(SItem(SK_EVENT, null, ev.title, ev))
     }
-
-    val sets = if (calc == null) searchSettingsMatches(q) else emptyList()
 
     if (sets.isNotEmpty()) {
         out.add(SItem(SK_HEADER, "settings", "Settings"))
@@ -1685,7 +1692,8 @@ private fun HomeView.searchSubmit() {
     }
 
     val top = s.items.firstOrNull {
-        it.kind == SK_TOP || it.kind == SK_TOP_CONTACT || it.kind == SK_TOP_EVENT
+        it.kind == SK_TOP || it.kind == SK_TOP_CONTACT ||
+            it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING
     }
 
     if (top != null) {
@@ -1702,6 +1710,8 @@ private fun HomeView.searchSubmit() {
 
                 searchLaunch(pkg, r)
             }
+        } else if (top.kind == SK_TOP_SETTING) {
+            (top.ref as? SSetting)?.let { searchOpenSetting(it) }
         } else if (top.kind == SK_TOP_EVENT) {
             (top.ref as? SEvent)?.let { searchOpenEvent(it) }
         } else {
@@ -1927,6 +1937,25 @@ private fun HomeView.sText(
     p.getTextBounds("H", 0, 1, lib.tmp)
 
     c.drawText(text, x, cy - (lib.tmp.top + lib.tmp.bottom) / 2f, p)
+}
+
+// Líneas (1 o 2) que necesitan las etiquetas del Top Hit de una app y sus
+// atajos; todas caben en una columna de la tarjeta
+private fun HomeView.searchTopLines(pkg: String?, cardW: Float): Int {
+    val lw = (cardW - dp(16f)) / 4f - dp(4f)
+
+    sLabel.typeface = SfFont.regular()
+    sLabel.textSize = dp(14.5f)
+
+    var n = min(2, sWrap(appName(pkg ?: ""), sLabel, lw).size)
+
+    if (pkg != null && pkg == search.shortcutsPkg) {
+        for (sc in search.shortcuts) {
+            n = max(n, min(2, sWrap(sc.label, sLabel, lw).size))
+        }
+    }
+
+    return n
 }
 
 // Etiqueta centrada en cx, de hasta maxLines líneas, sin salirse de maxW
@@ -2215,13 +2244,13 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
     for (i in 0 until n) {
         val h = when (items[i].kind) {
             SK_HEADER -> (if (i == 0) 0f else dp(16f)) + dp(36f)
-            SK_TOP -> if (
-                items[i].pkg != null &&
-                items[i].pkg == s.shortcutsPkg &&
-                s.shortcuts.isNotEmpty()
-            ) dp(128f) else dp(106f)
+            SK_TOP -> if (searchTopLines(items[i].pkg, w - side * 2f) >= 2) {
+                dp(128f)
+            } else {
+                dp(106f)
+            }
 
-            SK_TOP_CONTACT, SK_CALC, SK_TOP_EVENT -> dp(106f)
+            SK_TOP_CONTACT, SK_CALC, SK_TOP_EVENT, SK_TOP_SETTING -> dp(106f)
             SK_WEB -> dp(54f)
             SK_EVENT -> dp(68f)
             else -> dp(64f)
@@ -2311,16 +2340,15 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 val icon = dp(60f)
                 val ring = dp(3f)
                 val hasShort = pkg == s.shortcutsPkg && s.shortcuts.isNotEmpty()
-                val lineCount = if (hasShort) 2 else 1
+                val lineCount = searchTopLines(pkg, card.width())
 
                 // Contenido centrado en vertical dentro de la tarjeta
                 val contentH = ring + icon + dp(21f) + (lineCount - 1) * dp(17f)
                 val itp = card.top + (h - contentH) / 2f + ring
 
-                // Con atajos: 4 columnas iguales a lo ancho; sin ellos, a la izquierda
+                // 4 columnas iguales a lo ancho; el icono ocupa la primera
                 val cw = (card.width() - dp(16f)) / 4f
-                val c0 = if (hasShort) card.left + dp(8f) + cw / 2f
-                else card.left + dp(14f) + icon / 2f
+                val c0 = card.left + dp(8f) + cw / 2f
                 val il = c0 - icon / 2f
 
                 iconRect.set(il, itp, il + icon, itp + icon)
@@ -2348,11 +2376,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
                     val labelY = itp + icon + dp(14f)
 
-                    if (hasShort) {
-                        drawTopLabel(c, appName(pkg), c0, labelY, cw - dp(4f), 2)
-                    } else {
-                        drawTopLabel(c, appName(pkg), c0, labelY, dp(120f), 1)
-                    }
+                    drawTopLabel(c, appName(pkg), c0, labelY, cw - dp(4f), 2)
 
                     // Atajos de la app, como "Open Current / Play Current" de iOS
                     if (hasShort) {
@@ -2485,6 +2509,51 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                             w - side, top + h, sLine
                         )
                     }
+                }
+            }
+
+            SK_TOP_SETTING -> {
+                val st = item.ref as? SSetting
+                val card = RectF(side, top, w - side, top + h)
+
+                s.rowRects.add(card)
+
+                if (visible && st != null) {
+                    sGlass(c, card, dp(28f), 0x34)
+
+                    val tile = dp(64f)
+                    val tl = card.left + dp(16f)
+                    val tt = card.centerY() - tile / 2f
+                    val cy = card.centerY()
+                    val textX = tl + tile + dp(14f)
+                    val maxW = card.right - dp(16f) - textX
+
+                    sTmp.set(tl, tt, tl + tile, tt + tile)
+                    sFill.color = st.color
+
+                    c.drawRoundRect(sTmp, tile * 0.225f, tile * 0.225f, sFill)
+
+                    SfSymbols.drawFit(
+                        c,
+                        st.sym,
+                        tl + tile / 2f,
+                        cy,
+                        tile * 0.52f,
+                        Color.WHITE,
+                        255
+                    )
+
+                    sRowText.typeface = SfFont.bold()
+                    sRowText.textSize = dp(21f)
+                    sRowText.alpha = 255
+
+                    sText(c, fitSearchText(st.title, sRowText, maxW), textX, cy - dp(12f), sRowText)
+
+                    sSub.typeface = SfFont.regular()
+                    sSub.textSize = dp(15f)
+                    sSub.alpha = 175
+
+                    sText(c, "Settings", textX, cy + dp(13f), sSub)
                 }
             }
 
@@ -2857,7 +2926,8 @@ private fun HomeView.drawSearchField(c: Canvas) {
         edit != null &&
         s.query.isNotBlank() &&
         s.items.any {
-            it.kind == SK_TOP || it.kind == SK_TOP_CONTACT || it.kind == SK_TOP_EVENT
+            it.kind == SK_TOP || it.kind == SK_TOP_CONTACT ||
+                it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING
         }
     ) {
         val typed = edit.text?.toString() ?: s.query
@@ -3158,6 +3228,8 @@ private fun HomeView.searchTap(e: MotionEvent) {
                     }
 
                     SK_TOP_EVENT -> (item.ref as? SEvent)?.let { searchOpenEvent(it) }
+
+                    SK_TOP_SETTING -> (item.ref as? SSetting)?.let { searchOpenSetting(it) }
 
                     SK_TOP_CONTACT, SK_CONTACT ->
                         (item.ref as? SContact)?.let { searchOpenContact(it) }
