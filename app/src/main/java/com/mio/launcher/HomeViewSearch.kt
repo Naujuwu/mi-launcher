@@ -98,6 +98,7 @@ internal const val SK_EVENT = 6
 internal const val SK_CALC = 7
 internal const val SK_INAPP = 8
 internal const val SK_SETTING = 9
+internal const val SK_TOP_EVENT = 10
 
 internal class SItem(
     val kind: Int,
@@ -200,6 +201,10 @@ internal class SearchState {
     var blurWx = 0f
     var blurWy = 0f
     var blurDim = 0
+
+    // Navegador predeterminado (se consulta una vez por apertura)
+    var browserPkg: String? = null
+    var browserLooked = false
 
     // Atajos (shortcuts) de la app del Top Hit
     var shortcuts: List<SShortcut> = emptyList()
@@ -352,6 +357,7 @@ internal fun HomeView.openSearch() {
     s.events = emptyList()
     s.shortcuts = emptyList()
     s.shortcutsPkg = null
+    s.browserLooked = false
     s.asyncGen++
     s.permContacts = hasPerm(Manifest.permission.READ_CONTACTS)
     s.permCalendar = hasPerm(Manifest.permission.READ_CALENDAR)
@@ -850,18 +856,60 @@ private fun HomeView.searchShortHit(x: Float, y: Float): Int {
 // ── Search in Apps ──
 
 // Apps con búsqueda propia que se pueden abrir ya con el texto escrito
+// (el navegador predeterminado se añade aparte)
 private val S_INAPP_PKGS = listOf(
     "com.google.android.apps.maps",
     "com.android.vending",
     "com.google.android.youtube",
     "com.google.android.apps.youtube.music",
-    "com.spotify.music",
-    "com.android.chrome",
     "org.wikipedia"
 )
 
-private fun HomeView.searchInAppList(): List<String> =
-    S_INAPP_PKGS.filter { apps.containsKey(it) }
+private fun HomeView.searchBrowserPkg(): String? {
+    val s = search
+
+    if (!s.browserLooked) {
+        s.browserLooked = true
+
+        s.browserPkg = try {
+            val ri = act.packageManager.resolveActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")),
+                PackageManager.MATCH_DEFAULT_ONLY
+            )
+
+            val p = ri?.activityInfo?.packageName
+
+            if (p == null || p == "android" || p == act.packageName) {
+                if (apps.containsKey("com.android.chrome")) "com.android.chrome" else null
+            } else {
+                p
+            }
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
+    return s.browserPkg
+}
+
+// Maps, Play Store y el navegador predeterminado; si falta alguno, otras apps
+private fun HomeView.searchInAppList(): List<String> {
+    val out = ArrayList<String>()
+
+    for (p in listOf("com.google.android.apps.maps", "com.android.vending")) {
+        if (apps.containsKey(p)) out.add(p)
+    }
+
+    searchBrowserPkg()?.let {
+        if (apps.containsKey(it) && !out.contains(it)) out.add(it)
+    }
+
+    for (p in S_INAPP_PKGS) {
+        if (out.size < 3 && apps.containsKey(p) && !out.contains(p)) out.add(p)
+    }
+
+    return out.take(3)
+}
 
 private fun HomeView.searchInApp(pkg: String, q: String) {
     val text = q.trim()
@@ -870,7 +918,14 @@ private fun HomeView.searchInApp(pkg: String, q: String) {
 
     val enc = Uri.encode(text)
 
-    val intent = when (pkg) {
+    val browser = searchBrowserPkg()
+
+    val intent = if (pkg == browser) {
+        Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://www.google.com/search?q=" + enc)
+        )
+    } else when (pkg) {
         "com.google.android.apps.maps" ->
             Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + enc))
 
@@ -887,15 +942,6 @@ private fun HomeView.searchInApp(pkg: String, q: String) {
             Intent(
                 Intent.ACTION_VIEW,
                 Uri.parse("https://music.youtube.com/search?q=" + enc)
-            )
-
-        "com.spotify.music" ->
-            Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:" + enc))
-
-        "com.android.chrome" ->
-            Intent(
-                Intent.ACTION_VIEW,
-                Uri.parse("https://www.google.com/search?q=" + enc)
             )
 
         "org.wikipedia" ->
@@ -1138,16 +1184,21 @@ private fun HomeView.searchBuildItems(
 
     var apps = results
     var people = contacts
+    var evs = events
     var top: SItem? = null
 
+    // Orden: operación, app que coincide bien, contacto y evento
     if (calc != null) {
         top = SItem(SK_CALC, null, calc.expr, calc)
-    } else if (topApp != null && (strong || contacts.isEmpty())) {
+    } else if (topApp != null && (strong || (contacts.isEmpty() && events.isEmpty()))) {
         top = SItem(SK_TOP, topApp, "")
         apps = results.drop(1)
     } else if (contacts.isNotEmpty()) {
         top = SItem(SK_TOP_CONTACT, null, contacts[0].name, contacts[0])
         people = contacts.drop(1)
+    } else if (events.isNotEmpty()) {
+        top = SItem(SK_TOP_EVENT, null, events[0].title, events[0])
+        evs = events.drop(1)
     }
 
     if (top != null) {
@@ -1164,10 +1215,10 @@ private fun HomeView.searchBuildItems(
         for (ct in people) out.add(SItem(SK_CONTACT, null, ct.name, ct))
     }
 
-    if (events.isNotEmpty()) {
+    if (evs.isNotEmpty()) {
         out.add(SItem(SK_HEADER, "calendar", "Calendar"))
 
-        for (ev in events) out.add(SItem(SK_EVENT, null, ev.title, ev))
+        for (ev in evs) out.add(SItem(SK_EVENT, null, ev.title, ev))
     }
 
     val sets = if (calc == null) searchSettingsMatches(q) else emptyList()
@@ -1393,6 +1444,41 @@ private fun HomeView.searchLoadEvents(q: String): List<SEvent> {
     return (upcoming + past).take(5)
 }
 
+// Icono de fecha (mes en rojo y día) de un evento, de lado [size]
+private fun HomeView.drawEventTile(c: Canvas, left: Float, top: Float, size: Float, ev: SEvent) {
+    sTmp.set(left, top, left + size, top + size)
+    sFill.color = Color.WHITE
+
+    c.drawRoundRect(sTmp, size * 0.22f, size * 0.22f, sFill)
+
+    val cal = Calendar.getInstance(
+        if (ev.allDay) TimeZone.getTimeZone("UTC") else TimeZone.getDefault()
+    )
+
+    cal.timeInMillis = ev.begin
+
+    val month = cal.getDisplayName(
+        Calendar.MONTH, Calendar.SHORT, Locale.getDefault()
+    ) ?: ""
+
+    sTile.typeface = SfFont.bold()
+    sTile.textSize = size * 0.23f
+    sTile.color = 0xFFFF3B30.toInt()
+
+    sText(c, month, left + size / 2f, top + size * 0.27f, sTile)
+
+    sTile.textSize = size * 0.46f
+    sTile.color = 0xFF1C1C1E.toInt()
+
+    sText(
+        c,
+        cal.get(Calendar.DAY_OF_MONTH).toString(),
+        left + size / 2f,
+        top + size * 0.68f,
+        sTile
+    )
+}
+
 private fun searchEventWhen(ev: SEvent): String {
     val tz = if (ev.allDay) TimeZone.getTimeZone("UTC") else TimeZone.getDefault()
 
@@ -1599,7 +1685,7 @@ private fun HomeView.searchSubmit() {
     }
 
     val top = s.items.firstOrNull {
-        it.kind == SK_TOP || it.kind == SK_TOP_CONTACT
+        it.kind == SK_TOP || it.kind == SK_TOP_CONTACT || it.kind == SK_TOP_EVENT
     }
 
     if (top != null) {
@@ -1616,6 +1702,8 @@ private fun HomeView.searchSubmit() {
 
                 searchLaunch(pkg, r)
             }
+        } else if (top.kind == SK_TOP_EVENT) {
+            (top.ref as? SEvent)?.let { searchOpenEvent(it) }
         } else {
             (top.ref as? SContact)?.let { searchOpenContact(it) }
         }
@@ -1643,7 +1731,7 @@ private fun HomeView.searchStartInput() {
 
     val host = parent as? ViewGroup ?: return
 
-    val boxW = (width - dp(32f) - dp(41f) - dp(52f))
+    val boxW = (width - dp(60f) - dp(41f) - dp(52f))
         .toInt()
         .coerceAtLeast(dp(80f).toInt())
 
@@ -1841,6 +1929,32 @@ private fun HomeView.sText(
     c.drawText(text, x, cy - (lib.tmp.top + lib.tmp.bottom) / 2f, p)
 }
 
+// Etiqueta centrada en cx, de hasta maxLines líneas, sin salirse de maxW
+private fun HomeView.drawTopLabel(
+    c: Canvas,
+    text: String,
+    cx: Float,
+    y0: Float,
+    maxW: Float,
+    maxLines: Int
+) {
+    sLabel.typeface = SfFont.regular()
+    sLabel.textSize = dp(14.5f)
+    sLabel.alpha = 255
+
+    val lines = sWrap(text, sLabel, maxW)
+
+    for (ln in 0 until min(maxLines, lines.size)) {
+        val t = if (ln == maxLines - 1 && lines.size > maxLines) {
+            fitSearchText(lines.subList(ln, lines.size).joinToString(" "), sLabel, maxW)
+        } else {
+            fitSearchText(lines[ln], sLabel, maxW)
+        }
+
+        sText(c, t, cx, y0 + ln * dp(17f), sLabel)
+    }
+}
+
 // Parte el texto en líneas que caben en maxW
 private fun sWrap(text: String, p: Paint, maxW: Float): List<String> {
     val lines = ArrayList<String>()
@@ -1906,14 +2020,14 @@ internal fun HomeView.drawSearch(c: Canvas, t: Float) {
     val side = dp(17f)
 
     // Barra de búsqueda: justo encima del teclado
-    val fieldH = dp(48f)
+    // Sin teclado la barra es más pequeña (como en iOS); con él, casi todo el ancho
+    val kbFrac = (s.imeNow / dp(120f)).coerceIn(0f, 1f)
+    val fieldH = dp(44f) + dp(4f) * kbFrac
     val kb = max(bottomInset, s.imeNow)
     val gap = if (s.imeNow > 1f) dp(6f) else dp(12f)
     val fieldBottom = h - kb - gap
 
-    // Sin teclado la barra se estrecha (como en iOS); con él ocupa casi todo
-    val kbFrac = (s.imeNow / dp(120f)).coerceIn(0f, 1f)
-    val fm = dp(8f) + dp(8f) * (1f - kbFrac)
+    val fm = dp(8f) + dp(22f) * (1f - kbFrac)
 
     s.fieldRect.set(fm, fieldBottom - fieldH, w - fm, fieldBottom)
 
@@ -1937,7 +2051,7 @@ internal fun HomeView.drawSearch(c: Canvas, t: Float) {
     // El campo de texto real va encima del dibujo
     s.edit?.let {
         it.translationX = x + s.fieldRect.left + dp(41f)
-        it.translationY = y + s.fieldRect.top
+        it.translationY = y + s.fieldRect.top + (s.fieldRect.height() - dp(48f)) / 2f
         it.alpha = t
     }
 
@@ -2107,7 +2221,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 s.shortcuts.isNotEmpty()
             ) dp(128f) else dp(106f)
 
-            SK_TOP_CONTACT, SK_CALC -> dp(106f)
+            SK_TOP_CONTACT, SK_CALC, SK_TOP_EVENT -> dp(106f)
             SK_WEB -> dp(54f)
             SK_EVENT -> dp(68f)
             else -> dp(64f)
@@ -2193,9 +2307,21 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
                 s.rowRects.add(card)
 
+                val pkg = item.pkg ?: ""
                 val icon = dp(60f)
-                val il = card.left + dp(14f)
-                val itp = card.top + dp(11f)
+                val ring = dp(3f)
+                val hasShort = pkg == s.shortcutsPkg && s.shortcuts.isNotEmpty()
+                val lineCount = if (hasShort) 2 else 1
+
+                // Contenido centrado en vertical dentro de la tarjeta
+                val contentH = ring + icon + dp(21f) + (lineCount - 1) * dp(17f)
+                val itp = card.top + (h - contentH) / 2f + ring
+
+                // Con atajos: 4 columnas iguales a lo ancho; sin ellos, a la izquierda
+                val cw = (card.width() - dp(16f)) / 4f
+                val c0 = if (hasShort) card.left + dp(8f) + cw / 2f
+                else card.left + dp(14f) + icon / 2f
+                val il = c0 - icon / 2f
 
                 iconRect.set(il, itp, il + icon, itp + icon)
 
@@ -2203,8 +2329,6 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     sGlass(c, card, dp(28f), 0x34)
 
                     // Aro de selección alrededor del icono
-                    val ring = dp(3f)
-
                     sTmp.set(
                         il - ring, itp - ring,
                         il + icon + ring, itp + icon + ring
@@ -2220,32 +2344,24 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                         sStroke
                     )
 
-                    val pkg = item.pkg ?: ""
-
                     drawSlot(c, pkg, il, itp, icon, false)
 
-                    sLabel.typeface = SfFont.regular()
-                    sLabel.textSize = dp(14.5f)
-                    sLabel.alpha = 255
+                    val labelY = itp + icon + dp(14f)
 
-                    sText(
-                        c,
-                        fitSearchText(appName(pkg), sLabel, dp(120f)),
-                        il + icon / 2f,
-                        itp + icon + dp(14f),
-                        sLabel
-                    )
+                    if (hasShort) {
+                        drawTopLabel(c, appName(pkg), c0, labelY, cw - dp(4f), 2)
+                    } else {
+                        drawTopLabel(c, appName(pkg), c0, labelY, dp(120f), 1)
+                    }
 
                     // Atajos de la app, como "Open Current / Play Current" de iOS
-                    if (pkg == s.shortcutsPkg) {
-                        val pitch = min(dp(96f), (card.width() - dp(28f)) / 4f)
+                    if (hasShort) {
                         val d = dp(54f)
                         val ctop = itp + (icon - d) / 2f
-                        val lw = pitch - dp(4f)
 
                         for (k in s.shortcuts.indices) {
                             val sc = s.shortcuts[k]
-                            val cx = il + icon / 2f + (k + 1) * pitch
+                            val cx = c0 + (k + 1) * cw
                             val cy = ctop + d / 2f
 
                             sFill.color = 0x38FFFFFF
@@ -2267,34 +2383,10 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                                 c.restoreToCount(sv)
                             }
 
-                            sLabel.typeface = SfFont.regular()
-                            sLabel.textSize = dp(14.5f)
-                            sLabel.alpha = 255
-
-                            val lines = sWrap(sc.label, sLabel, lw)
-
-                            for (ln in 0 until min(2, lines.size)) {
-                                val txt = if (ln == 1 && lines.size > 2) {
-                                    fitSearchText(
-                                        lines.subList(1, lines.size).joinToString(" "),
-                                        sLabel,
-                                        lw
-                                    )
-                                } else {
-                                    fitSearchText(lines[ln], sLabel, lw)
-                                }
-
-                                sText(
-                                    c,
-                                    txt,
-                                    cx,
-                                    itp + icon + dp(14f) + ln * dp(17f),
-                                    sLabel
-                                )
-                            }
+                            drawTopLabel(c, sc.label, cx, labelY, cw - dp(4f), 2)
 
                             s.shortRects.add(
-                                RectF(cx - pitch / 2f, itp, cx + pitch / 2f, itp + icon + dp(38f))
+                                RectF(cx - cw / 2f, itp - ring, cx + cw / 2f, itp + icon + dp(38f))
                             )
                         }
                     }
@@ -2393,6 +2485,38 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                             w - side, top + h, sLine
                         )
                     }
+                }
+            }
+
+            SK_TOP_EVENT -> {
+                val ev = item.ref as? SEvent
+                val card = RectF(side, top, w - side, top + h)
+
+                s.rowRects.add(card)
+
+                if (visible && ev != null) {
+                    sGlass(c, card, dp(28f), 0x34)
+
+                    val tile = dp(64f)
+                    val tl = card.left + dp(16f)
+                    val tt = card.centerY() - tile / 2f
+                    val cy = card.centerY()
+                    val textX = tl + tile + dp(14f)
+                    val maxW = card.right - dp(16f) - textX
+
+                    drawEventTile(c, tl, tt, tile, ev)
+
+                    sRowText.typeface = SfFont.bold()
+                    sRowText.textSize = dp(21f)
+                    sRowText.alpha = 255
+
+                    sText(c, fitSearchText(ev.title, sRowText, maxW), textX, cy - dp(12f), sRowText)
+
+                    sSub.typeface = SfFont.regular()
+                    sSub.textSize = dp(15f)
+                    sSub.alpha = 175
+
+                    sText(c, fitSearchText(searchEventWhen(ev), sSub, maxW), textX, cy + dp(13f), sSub)
                 }
             }
 
@@ -2732,7 +2856,9 @@ private fun HomeView.drawSearchField(c: Canvas) {
     if (
         edit != null &&
         s.query.isNotBlank() &&
-        s.items.any { it.kind == SK_TOP || it.kind == SK_TOP_CONTACT }
+        s.items.any {
+            it.kind == SK_TOP || it.kind == SK_TOP_CONTACT || it.kind == SK_TOP_EVENT
+        }
     ) {
         val typed = edit.text?.toString() ?: s.query
 
@@ -3030,6 +3156,8 @@ private fun HomeView.searchTap(e: MotionEvent) {
 
                         if (pkg != null) searchLaunch(pkg, s.iconRects[i])
                     }
+
+                    SK_TOP_EVENT -> (item.ref as? SEvent)?.let { searchOpenEvent(it) }
 
                     SK_TOP_CONTACT, SK_CONTACT ->
                         (item.ref as? SContact)?.let { searchOpenContact(it) }
