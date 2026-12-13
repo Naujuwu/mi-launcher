@@ -6,11 +6,19 @@ import android.animation.ValueAnimator
 import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.RenderEffect
+import android.graphics.RenderNode
+import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -84,6 +92,20 @@ internal class SearchState {
     var blurApplied = -1
     var blurOk = true
 
+    // Fondo desenfocado propio: el wallpaper lo dibuja el inicio y el
+    // desenfoque de la ventana no lo alcanza
+    var ownBlur = false
+    var blurNode: RenderNode? = null
+    var blurBmp: Bitmap? = null
+    var blurW = 0
+    var blurH = 0
+    var blurLx = 0
+    var blurLy = 0
+    var blurScale = 0f
+    var blurWx = 0f
+    var blurWy = 0f
+    var blurDim = 0
+
     // Gesto sobre la píldora Search del inicio
     var pillOwn = false
     var pillTap = false
@@ -149,6 +171,13 @@ private val sDivider = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 }
 
 private val sTmp = RectF()
+private val sMatrix = Matrix()
+private val sLoc = IntArray(2)
+private val sBmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+// Desenfoque (sigma, dp) y saturación del fondo, como el Spotlight de iOS
+private const val S_BLUR_DP = 24f
+private const val S_SATURATION = 1.35f
 private val sClip = Path()
 
 private val sMarks = Regex("\\p{M}+")
@@ -182,6 +211,7 @@ internal fun HomeView.openSearch() {
     s.suggestPkgs = searchSuggestions()
 
     s.blurOk = searchBlurSupported()
+    s.ownBlur = searchOwnBlurAvailable()
 
     animateSearch(1f)
     searchStartInput()
@@ -274,6 +304,9 @@ private fun HomeView.applySearchBlur(t: Float) {
 
     val s = search
 
+    // Con fondo desenfocado propio no hace falta el de la ventana
+    if (s.ownBlur) return
+
     if (!s.blurOk && t > 0f) return
 
     val full = min(dp(WALL_BEHIND_DP).toInt(), WALL_BEHIND_MAX_PX)
@@ -302,6 +335,106 @@ private fun HomeView.applySearchBlur(t: Float) {
         w.attributes = lp
     } catch (e: Throwable) {
         // Sin desenfoque de ventana: queda el oscurecido
+    }
+}
+
+private fun searchOwnBlurAvailable(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+
+    val bmp = LiquidGlass.wallpaper ?: return false
+
+    return LiquidGlass.ready() && !bmp.isRecycled
+}
+
+// Dibuja el wallpaper (misma colocación que WallpaperBackdropView) con un
+// desenfoque fuerte y más saturación. false si no se pudo.
+private fun HomeView.drawSearchBackdrop(c: Canvas, t: Float): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+
+    if (!c.isHardwareAccelerated) return false
+
+    val bmp = LiquidGlass.wallpaper ?: return false
+
+    if (!LiquidGlass.ready() || bmp.isRecycled) return false
+
+    val w = width
+    val h = height
+
+    if (w <= 0 || h <= 0) return false
+
+    return try {
+        val s = search
+
+        getLocationOnScreen(sLoc)
+
+        val scale = LiquidGlass.bgScale
+        val wx = LiquidGlass.wallX
+        val wy = LiquidGlass.wallY
+        val dim = dimBackground.color
+
+        var node = s.blurNode
+
+        if (node == null) {
+            node = RenderNode("searchBackdrop")
+            s.blurNode = node
+            s.blurBmp = null
+        }
+
+        val stale = s.blurBmp !== bmp ||
+            s.blurW != w || s.blurH != h ||
+            s.blurLx != sLoc[0] || s.blurLy != sLoc[1] ||
+            s.blurScale != scale || s.blurWx != wx || s.blurWy != wy ||
+            s.blurDim != dim
+
+        if (stale) {
+            node.setPosition(0, 0, w, h)
+
+            val rc = node.beginRecording(w, h)
+
+            try {
+                sMatrix.reset()
+                sMatrix.postScale(scale, scale)
+                sMatrix.postTranslate(-wx - sLoc[0], -wy - sLoc[1])
+
+                rc.drawBitmap(bmp, sMatrix, sBmpPaint)
+
+                if ((dim ushr 24) > 0) rc.drawColor(dim)
+            } finally {
+                node.endRecording()
+            }
+
+            val r = dp(S_BLUR_DP)
+
+            val blur = RenderEffect.createBlurEffect(
+                r, r, Shader.TileMode.CLAMP
+            )
+
+            val sat = ColorMatrix().apply { setSaturation(S_SATURATION) }
+
+            node.setRenderEffect(
+                RenderEffect.createColorFilterEffect(
+                    ColorMatrixColorFilter(sat),
+                    blur
+                )
+            )
+
+            s.blurBmp = bmp
+            s.blurW = w
+            s.blurH = h
+            s.blurLx = sLoc[0]
+            s.blurLy = sLoc[1]
+            s.blurScale = scale
+            s.blurWx = wx
+            s.blurWy = wy
+            s.blurDim = dim
+        }
+
+        node.setAlpha(t.coerceIn(0f, 1f))
+        c.drawRenderNode(node)
+
+        true
+    } catch (e: Throwable) {
+        false
     }
 }
 
@@ -587,15 +720,40 @@ private fun HomeView.searchToggleMore() {
 
 // ── Dibujo ──
 
-// Cristal mate de la pantalla: relleno claro y borde fino que brilla
+// Cristal esmerilado de iOS: aclara el fondo ya desenfocado (un poco más
+// arriba) y lleva un borde fino y suave, sin aro marcado
 private fun HomeView.sGlass(c: Canvas, r: RectF, radius: Float, alpha: Int) {
     glassPaint.style = Paint.Style.FILL
-    glassPaint.shader = null
-    glassPaint.color = Color.argb(alpha, 255, 255, 255)
+    glassPaint.color = Color.WHITE
+
+    glassPaint.shader = LinearGradient(
+        0f, r.top, 0f, r.bottom,
+        Color.argb(min(255, alpha + 14), 255, 255, 255),
+        Color.argb(max(0, alpha - 8), 255, 255, 255),
+        Shader.TileMode.CLAMP
+    )
 
     c.drawRoundRect(r, radius, radius, glassPaint)
 
-    drawDockRim(c, r, radius)
+    val sw = dp(1f)
+
+    sTmp.set(r)
+    sTmp.inset(sw / 2f, sw / 2f)
+
+    glassPaint.style = Paint.Style.STROKE
+    glassPaint.strokeWidth = sw
+
+    glassPaint.shader = LinearGradient(
+        0f, r.top, 0f, r.bottom,
+        intArrayOf(0x70FFFFFF, 0x1CFFFFFF, 0x16FFFFFF, 0x44FFFFFF),
+        floatArrayOf(0f, 0.3f, 0.7f, 1f),
+        Shader.TileMode.CLAMP
+    )
+
+    c.drawRoundRect(sTmp, radius - sw / 2f, radius - sw / 2f, glassPaint)
+
+    glassPaint.shader = null
+    glassPaint.style = Paint.Style.FILL
 }
 
 private fun HomeView.sText(
@@ -646,8 +804,24 @@ internal fun HomeView.drawSearch(c: Canvas, t: Float) {
         s.imeNow = target
     }
 
-    // Oscurecido del fondo (el desenfoque lo pone la ventana)
-    val scrim = if (s.blurOk) 0.30f else 0.62f
+    // Fondo desenfocado propio; si no se puede, el de la ventana
+    var own = false
+
+    if (s.ownBlur) {
+        own = drawSearchBackdrop(c, t)
+
+        if (!own) {
+            s.ownBlur = false
+            applySearchBlur(t)
+        }
+    }
+
+    // Velo ligero sobre el fondo desenfocado
+    val scrim = when {
+        own -> 0.18f
+        s.blurOk && !s.ownBlur -> 0.30f
+        else -> 0.62f
+    }
 
     c.drawColor(Color.argb((255 * scrim * t).toInt().coerceIn(0, 255), 0, 0, 0))
 
@@ -727,9 +901,9 @@ private fun HomeView.drawSearchSuggestions(c: Canvas, w: Float, side: Float) {
 
     s.panelRect.set(side, panelTop, w - side, panelTop + panelH)
 
-    val radius = dp(27f)
+    val radius = min(dp(33f), s.panelRect.height() / 2f)
 
-    sGlass(c, s.panelRect, radius, 0x30)
+    sGlass(c, s.panelRect, radius, 0x34)
 
     // Iconos: 4 columnas; la segunda fila aparece con "Show More"
     val panelW = s.panelRect.width()
@@ -851,9 +1025,9 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
     s.maxScroll = max(0f, contentH - panelH)
     s.scroll = s.scroll.coerceIn(0f, s.maxScroll)
 
-    val radius = dp(27f)
+    val radius = min(dp(33f), s.panelRect.height() / 2f)
 
-    sGlass(c, s.panelRect, radius, 0x30)
+    sGlass(c, s.panelRect, radius, 0x34)
 
     val save = c.save()
 
@@ -941,7 +1115,7 @@ private fun HomeView.drawSearchField(c: Canvas) {
     val s = search
     val r = s.fieldRect
 
-    sGlass(c, r, r.height() / 2f, 0x30)
+    sGlass(c, r, r.height() / 2f, 0x3C)
 
     // Lupa
     SfSymbols.draw(
