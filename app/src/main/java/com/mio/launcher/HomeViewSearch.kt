@@ -36,6 +36,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.speech.RecognizerIntent
@@ -107,6 +108,7 @@ internal const val SK_WEATHER = 13
 internal const val SK_DICT = 14
 internal const val SK_PLACE = 15
 internal const val SK_TOP_PLAY = 16
+internal const val SK_TOP_ACTION = 17
 
 internal class SItem(
     val kind: Int,
@@ -149,6 +151,16 @@ internal class SShortcut(
     val info: ShortcutInfo,
     val label: String,
     val icon: Bitmap?
+)
+
+// Acción rápida del Top Hit: 0 = temporizador, 1 = evento nuevo
+internal class SAction(
+    val kind: Int,
+    val title: String,
+    val sub: String,
+    val seconds: Long,
+    val evTitle: String,
+    val begin: Long
 )
 
 internal class SearchState {
@@ -795,6 +807,220 @@ private fun searchSettingsMatches(raw: String): List<SSetting> {
     }
 
     return (starts + contains).take(4)
+}
+
+// ── Acciones rápidas: temporizador y evento nuevo ──
+
+private val S_TIMER_RE = Regex(
+    "^(?:(?:set|start|create|new|crear|poner|pon|iniciar|nuevo)\\s+)?" +
+        "(?:(?:a|an|un)\\s+)?(?:timer|temporizador)\\b\\s*(.*)$",
+    RegexOption.IGNORE_CASE
+)
+
+private val S_TIMER_RE2 = Regex(
+    "^(.+?)\\s+(?:timer|temporizador)$",
+    RegexOption.IGNORE_CASE
+)
+
+private val S_DUR_RE = Regex(
+    "(\\d+(?:[.,]\\d+)?)\\s*(hours?|hrs?|h|horas?|minutes?|mins?|min|minutos?|m|" +
+        "seconds?|secs?|sec|segundos?|seg|s)?\\b",
+    RegexOption.IGNORE_CASE
+)
+
+private val S_EVENT_RE = Regex(
+    "^(?:(?:new|create|add|set|crear|nuevo|nueva|agregar|a\\u00f1adir|anadir)\\s+)?" +
+        "(?:(?:a|an|un|una)\\s+)?(?:event|evento|appointment|cita)\\b\\s*(.*)$",
+    RegexOption.IGNORE_CASE
+)
+
+private val S_DAY_RE = Regex(
+    "(?<!\\w)(today|tomorrow|hoy|ma[n\\u00f1]ana)(?!\\w)",
+    RegexOption.IGNORE_CASE
+)
+
+private val S_TIME_RES = listOf(
+    Regex(
+        "(?<!\\w)(?:at|a la|a las|@)\\s*(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?(?!\\w)",
+        RegexOption.IGNORE_CASE
+    ),
+    Regex("(?<!\\w)(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)(?!\\w)", RegexOption.IGNORE_CASE),
+    Regex("(?<!\\w)(\\d{1,2}):(\\d{2})\\s*(am|pm)?(?!\\w)", RegexOption.IGNORE_CASE)
+)
+
+private fun searchParseDuration(t: String): Long? {
+    var total = 0.0
+    var any = false
+
+    for (m in S_DUR_RE.findAll(t)) {
+        val v = m.groupValues[1].replace(',', '.').toDoubleOrNull() ?: continue
+        val u = m.groupValues[2].lowercase()
+
+        val mult = when {
+            u.startsWith("h") -> 3600.0
+            u.startsWith("s") -> 1.0
+            else -> 60.0
+        }
+
+        total += v * mult
+        any = true
+    }
+
+    return if (any && total >= 1.0) total.toLong().coerceAtMost(86400L) else null
+}
+
+private fun searchDurText(sec: Long): String {
+    val h = sec / 3600
+    val m = (sec % 3600) / 60
+    val r = sec % 60
+    val parts = ArrayList<String>()
+
+    if (h > 0) parts.add("$h hr")
+    if (m > 0) parts.add("$m min")
+    if (r > 0) parts.add("$r sec")
+
+    return parts.joinToString(" ")
+}
+
+// "set timer for 10 minutes", "10 min timer", "new event dinner tomorrow 8pm"...
+private fun searchParseAction(q: String): SAction? {
+    val t = q.trim()
+
+    if (t.length < 4) return null
+
+    val trest = S_TIMER_RE.find(t)?.groupValues?.get(1)
+        ?: S_TIMER_RE2.find(t)?.groupValues?.get(1)
+
+    if (trest != null) {
+        val r = trest.replace(
+            Regex("^(?:for|de|para|por|of)\\s+", RegexOption.IGNORE_CASE), ""
+        )
+
+        val sec = searchParseDuration(r)
+
+        return SAction(
+            0, "Set Timer",
+            if (sec != null) searchDurText(sec) else "",
+            sec ?: 0L, "", 0L
+        )
+    }
+
+    val em = S_EVENT_RE.find(t) ?: return null
+
+    var rest = em.groupValues[1]
+    var dayOffset = -1
+
+    S_DAY_RE.find(rest)?.let {
+        val v = it.value.lowercase()
+
+        dayOffset = if (v == "today" || v == "hoy") 0 else 1
+        rest = rest.removeRange(it.range)
+    }
+
+    var hh = -1
+    var mi = 0
+
+    for (re in S_TIME_RES) {
+        val tm = re.find(rest) ?: continue
+
+        var h = tm.groupValues[1].toIntOrNull() ?: continue
+        val m = tm.groupValues[2].toIntOrNull() ?: 0
+        val ap = tm.groupValues[3].lowercase()
+
+        if (ap.startsWith("p") && h < 12) h += 12
+        if (ap.startsWith("a") && h == 12) h = 0
+
+        if (h in 0..23 && m in 0..59) {
+            hh = h
+            mi = m
+            rest = rest.removeRange(tm.range)
+
+            break
+        }
+    }
+
+    var begin = 0L
+
+    if (hh >= 0 || dayOffset >= 0) {
+        val cal = Calendar.getInstance()
+
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+
+        if (dayOffset > 0) cal.add(Calendar.DAY_OF_YEAR, dayOffset)
+
+        if (hh >= 0) {
+            cal.set(Calendar.HOUR_OF_DAY, hh)
+            cal.set(Calendar.MINUTE, mi)
+
+            if (dayOffset < 0 && cal.timeInMillis < System.currentTimeMillis()) {
+                cal.add(Calendar.DAY_OF_YEAR, 1)
+            }
+        } else {
+            cal.set(Calendar.HOUR_OF_DAY, 9)
+            cal.set(Calendar.MINUTE, 0)
+        }
+
+        begin = cal.timeInMillis
+    }
+
+    var title = rest.trim()
+        .replace(Regex("^(?:for|de|para|called|llamado|llamada|:|-)+\\s*", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("\\s+(?:on|at|el|a)$", RegexOption.IGNORE_CASE), "")
+        .trim()
+
+    if (title.isNotEmpty()) title = title.substring(0, 1).uppercase() + title.substring(1)
+
+    val whenText = if (begin > 0L) {
+        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+            .format(Date(begin))
+    } else {
+        ""
+    }
+
+    val sub = listOf(title, whenText).filter { it.isNotEmpty() }.joinToString(" \u00B7 ")
+
+    return SAction(1, "New Event", sub, 0L, title, begin)
+}
+
+private fun HomeView.searchRunAction(a: SAction) {
+    closeSearch(animated = false)
+
+    try {
+        if (a.kind == 0) {
+            val i = Intent(AlarmClock.ACTION_SET_TIMER)
+
+            if (a.seconds > 0L) {
+                i.putExtra(AlarmClock.EXTRA_LENGTH, a.seconds.toInt())
+                i.putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            }
+
+            try {
+                act.startActivity(i)
+
+                if (a.seconds > 0L) {
+                    Toast.makeText(act, "Timer: " + searchDurText(a.seconds), Toast.LENGTH_SHORT)
+                        .show()
+                }
+            } catch (e: Throwable) {
+                act.startActivity(Intent(AlarmClock.ACTION_SHOW_TIMERS))
+            }
+        } else {
+            val i = Intent(Intent.ACTION_INSERT)
+                .setData(CalendarContract.Events.CONTENT_URI)
+
+            if (a.evTitle.isNotEmpty()) i.putExtra(CalendarContract.Events.TITLE, a.evTitle)
+
+            if (a.begin > 0L) {
+                i.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, a.begin)
+                i.putExtra(CalendarContract.EXTRA_EVENT_END_TIME, a.begin + 3600000L)
+            }
+
+            act.startActivity(i)
+        }
+    } catch (e: Throwable) {
+        Toast.makeText(act, "No app available", Toast.LENGTH_SHORT).show()
+    }
 }
 
 private fun HomeView.searchOpenSetting(st: SSetting) {
@@ -1458,6 +1684,8 @@ private fun HomeView.searchBuildItems(
 
     // Orden: operación, app que coincide bien, contacto, evento, ajuste
     // y, si no hay nada de eso, la app que coincide a medias
+    val action = if (calc == null) searchParseAction(q) else null
+
     val wx = weatherCityOf(q)?.let { city ->
         search.weather?.takeIf { search.weatherKey == city.lowercase() }
     }
@@ -1466,6 +1694,8 @@ private fun HomeView.searchBuildItems(
         top = SItem(SK_WEATHER, null, wx.place, wx)
     } else if (calc != null) {
         top = SItem(SK_CALC, null, calc.expr, calc)
+    } else if (action != null) {
+        top = SItem(SK_TOP_ACTION, null, action.title, action)
     } else if (
         topApp != null &&
         (strong || (
@@ -2179,7 +2409,7 @@ private fun HomeView.searchSubmit() {
 
     val top = s.items.firstOrNull {
         it.kind == SK_TOP || it.kind == SK_TOP_CONTACT ||
-            it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING ||
+            it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING || it.kind == SK_TOP_ACTION ||
             it.kind == SK_WEATHER || it.kind == SK_TOP_PLAY
     }
 
@@ -2201,6 +2431,8 @@ private fun HomeView.searchSubmit() {
             (top.ref as? PlayHit)?.let { searchOpenPlay(it) }
         } else if (top.kind == SK_WEATHER) {
             searchWeb(s.query)
+        } else if (top.kind == SK_TOP_ACTION) {
+            (top.ref as? SAction)?.let { searchRunAction(it) }
         } else if (top.kind == SK_TOP_SETTING) {
             (top.ref as? SSetting)?.let { searchOpenSetting(it) }
         } else if (top.kind == SK_TOP_EVENT) {
@@ -2750,7 +2982,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 dp(114f)
             }
 
-            SK_TOP_CONTACT, SK_CALC, SK_TOP_EVENT, SK_TOP_SETTING -> dp(106f)
+            SK_TOP_CONTACT, SK_CALC, SK_TOP_EVENT, SK_TOP_SETTING, SK_TOP_ACTION -> dp(106f)
             SK_WEB -> dp(54f)
             SK_INAPP -> dp(54f)
             SK_WEATHER -> dp(112f)
@@ -2841,7 +3073,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
                 val pkg = item.pkg ?: ""
                 val icon = dp(60f)
-                val ring = dp(6f)
+                val ring = dp(3f)
                 val hasShort = pkg == s.shortcutsPkg && s.shortcuts.isNotEmpty()
                 val lineCount = searchTopLines(pkg, card.width())
 
@@ -3057,6 +3289,60 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     sSub.alpha = 175
 
                     sText(c, "Settings", textX, cy + dp(13f), sSub)
+                }
+            }
+
+            SK_TOP_ACTION -> {
+                val ac = item.ref as? SAction
+                val card = RectF(side + dp(3f), top, w - side - dp(3f), top + h)
+
+                s.rowRects.add(card)
+
+                if (visible && ac != null) {
+                    sGlass(c, card, dp(28f), 0x34)
+
+                    val tile = dp(64f)
+                    val tl = card.left + dp(16f)
+                    val tt = card.centerY() - tile / 2f
+                    val cy = card.centerY()
+                    val textX = tl + tile + dp(14f)
+                    val sym = if (ac.kind == 0) "timer" else "calendar.badge.plus"
+
+                    sTmp.set(tl, tt, tl + tile, tt + tile)
+                    sFill.color = if (ac.kind == 0) 0xFFFF9F0A.toInt() else 0xFFFF3B30.toInt()
+
+                    c.drawRoundRect(sTmp, tile * 0.225f, tile * 0.225f, sFill)
+
+                    SfSymbols.drawFit(c, sym, tl + tile / 2f, cy, tile * 0.52f, Color.WHITE, 255)
+
+                    // Símbolo a la derecha, como el de "Set Timer" en iOS
+                    val gx = card.right - dp(40f)
+
+                    SfSymbols.drawFit(c, sym, gx, cy, dp(30f), Color.WHITE, 215)
+
+                    val maxW = gx - dp(26f) - textX
+
+                    sRowText.typeface = SfFont.bold()
+                    sRowText.textSize = dp(21f)
+                    sRowText.alpha = 255
+
+                    val hasSub = ac.sub.isNotEmpty()
+
+                    sText(
+                        c,
+                        fitSearchText(ac.title, sRowText, maxW),
+                        textX,
+                        if (hasSub) cy - dp(12f) else cy,
+                        sRowText
+                    )
+
+                    if (hasSub) {
+                        sSub.typeface = SfFont.regular()
+                        sSub.textSize = dp(15f)
+                        sSub.alpha = 175
+
+                        sText(c, fitSearchText(ac.sub, sSub, maxW), textX, cy + dp(13f), sSub)
+                    }
                 }
             }
 
@@ -3633,13 +3919,6 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                         bx += pw + dp(10f)
                     }
 
-                    // Atribución de OpenStreetMap
-                    sAction.typeface = SfFont.regular()
-                    sAction.textSize = dp(11f)
-                    sAction.alpha = 120
-
-                    sText(c, "\u00A9 OpenStreetMap", w - side, top + h - dp(12f), sAction)
-
                     if (i + 1 < n && items[i + 1].kind != SK_HEADER) {
                         c.drawRect(
                             textX, top + h - dp(1f),
@@ -3925,7 +4204,7 @@ private fun HomeView.drawSearchField(c: Canvas) {
         s.query.isNotBlank() &&
         s.items.any {
             it.kind == SK_TOP || it.kind == SK_TOP_CONTACT ||
-                it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING ||
+                it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING || it.kind == SK_TOP_ACTION ||
                 it.kind == SK_WEATHER || it.kind == SK_TOP_PLAY
         }
     ) {
@@ -3937,7 +4216,7 @@ private fun HomeView.drawSearchField(c: Canvas) {
 
         val topKind = s.items.firstOrNull {
             it.kind == SK_TOP || it.kind == SK_TOP_CONTACT ||
-                it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING ||
+                it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING || it.kind == SK_TOP_ACTION ||
                 it.kind == SK_WEATHER || it.kind == SK_TOP_PLAY
         }?.kind
 
@@ -4249,6 +4528,8 @@ private fun HomeView.searchTap(e: MotionEvent) {
                     SK_TOP_EVENT -> (item.ref as? SEvent)?.let { searchOpenEvent(it) }
 
                     SK_TOP_SETTING -> (item.ref as? SSetting)?.let { searchOpenSetting(it) }
+
+                    SK_TOP_ACTION -> (item.ref as? SAction)?.let { searchRunAction(it) }
 
                     SK_TOP_CONTACT, SK_CONTACT ->
                         (item.ref as? SContact)?.let { searchOpenContact(it) }
