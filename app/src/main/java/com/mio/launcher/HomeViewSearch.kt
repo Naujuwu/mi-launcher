@@ -11,7 +11,9 @@ import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -27,6 +29,7 @@ import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -94,6 +97,7 @@ internal const val SK_CONTACT = 5
 internal const val SK_EVENT = 6
 internal const val SK_CALC = 7
 internal const val SK_INAPP = 8
+internal const val SK_SETTING = 9
 
 internal class SItem(
     val kind: Int,
@@ -122,6 +126,20 @@ internal class SCalc(
     val expr: String,
     val result: String,
     val raw: String
+)
+
+internal class SSetting(
+    val title: String,
+    val sym: String,
+    val color: Int,
+    val keys: String,
+    val actions: List<String>
+)
+
+internal class SShortcut(
+    val info: ShortcutInfo,
+    val label: String,
+    val icon: Bitmap?
 )
 
 internal class SearchState {
@@ -182,6 +200,11 @@ internal class SearchState {
     var blurWx = 0f
     var blurWy = 0f
     var blurDim = 0
+
+    // Atajos (shortcuts) de la app del Top Hit
+    var shortcuts: List<SShortcut> = emptyList()
+    var shortcutsPkg: String? = null
+    val shortRects = ArrayList<RectF>()
 
     // Gesto sobre la píldora Search del inicio
     var pillOwn = false
@@ -327,6 +350,8 @@ internal fun HomeView.openSearch() {
     s.items = emptyList()
     s.contacts = emptyList()
     s.events = emptyList()
+    s.shortcuts = emptyList()
+    s.shortcutsPkg = null
     s.asyncGen++
     s.permContacts = hasPerm(Manifest.permission.READ_CONTACTS)
     s.permCalendar = hasPerm(Manifest.permission.READ_CALENDAR)
@@ -595,6 +620,232 @@ private fun searchNorm(s: String): String =
     Normalizer.normalize(s, Normalizer.Form.NFD)
         .replace(sMarks, "")
         .lowercase()
+
+// ── Ajustes (atajos a pantallas de Settings) ──
+
+private fun mkSetting(
+    title: String,
+    sym: String,
+    color: Long,
+    keys: String,
+    vararg actions: String
+) = SSetting(title, sym, color.toInt(), keys, actions.toList())
+
+private val S_SETTINGS = listOf(
+    mkSetting("Wi-Fi", "wifi", 0xFF0A84FF, "wifi internet red network wireless inalambrico",
+        "android.settings.WIFI_SETTINGS"),
+    mkSetting("Bluetooth", "dot.radiowaves.left.and.right", 0xFF0A84FF,
+        "bluetooth audifonos headphones auriculares",
+        "android.settings.BLUETOOTH_SETTINGS"),
+    mkSetting("Airplane Mode", "airplane", 0xFFFF9F0A, "avion airplane flight modo vuelo",
+        "android.settings.AIRPLANE_MODE_SETTINGS"),
+    mkSetting("Cellular", "antenna.radiowaves.left.and.right", 0xFF30D158,
+        "mobile data datos moviles celular red sim operador",
+        "android.settings.NETWORK_OPERATOR_SETTINGS", "android.settings.WIRELESS_SETTINGS"),
+    mkSetting("Personal Hotspot", "personalhotspot", 0xFF30D158,
+        "hotspot tethering compartir internet zona wifi anclaje",
+        "android.settings.TETHER_SETTINGS", "android.settings.WIRELESS_SETTINGS"),
+    mkSetting("Data Usage", "chart.bar.fill", 0xFF30D158, "uso datos data usage consumo",
+        "android.settings.DATA_USAGE_SETTINGS", "android.settings.WIRELESS_SETTINGS"),
+    mkSetting("Battery", "battery.100", 0xFF30D158,
+        "bateria battery saver ahorro energia power carga",
+        "android.settings.BATTERY_SAVER_SETTINGS"),
+    mkSetting("Do Not Disturb", "moon.fill", 0xFF5E5CE6,
+        "dnd no molestar focus concentracion silencio silence",
+        "android.settings.ZEN_MODE_SETTINGS", "android.settings.SOUND_SETTINGS"),
+    mkSetting("Notifications", "bell.fill", 0xFFFF3B30, "notificaciones notifications avisos alertas",
+        "android.settings.ALL_APPS_NOTIFICATION_SETTINGS", "android.settings.APP_NOTIFICATION_SETTINGS"),
+    mkSetting("Sound", "speaker.fill", 0xFFFF2D55,
+        "sonido sound volumen volume ringtone tono vibracion vibration",
+        "android.settings.SOUND_SETTINGS"),
+    mkSetting("Display", "sun.max.fill", 0xFF0A84FF,
+        "pantalla display brillo brightness dark mode tema oscuro modo oscuro",
+        "android.settings.DISPLAY_SETTINGS"),
+    mkSetting("Night Light", "moon.stars.fill", 0xFFFF9F0A, "luz nocturna night light night shift",
+        "android.settings.NIGHT_DISPLAY_SETTINGS", "android.settings.DISPLAY_SETTINGS"),
+    mkSetting("Font Size", "textformat.size", 0xFF0A84FF, "texto letra tamano text size fuente font",
+        "android.settings.DISPLAY_SETTINGS"),
+    mkSetting("Wallpaper", "photo.fill", 0xFF32ADE6, "fondo pantalla wallpaper",
+        "android.intent.action.SET_WALLPAPER"),
+    mkSetting("Location", "location.fill", 0xFF0A84FF, "ubicacion location gps localizacion",
+        "android.settings.LOCATION_SOURCE_SETTINGS"),
+    mkSetting("Privacy", "hand.raised.fill", 0xFF0A84FF, "privacidad privacy permisos permissions",
+        "android.settings.PRIVACY_SETTINGS"),
+    mkSetting("Security", "lock.shield.fill", 0xFF8E8E93,
+        "seguridad security bloqueo lock huella fingerprint pin contrasena password face rostro",
+        "android.settings.SECURITY_SETTINGS"),
+    mkSetting("VPN", "lock.shield.fill", 0xFF0A84FF, "vpn red privada",
+        "android.net.vpn.SETTINGS", "android.settings.WIRELESS_SETTINGS"),
+    mkSetting("Accessibility", "eye.fill", 0xFF0A84FF, "accesibilidad accessibility talkback",
+        "android.settings.ACCESSIBILITY_SETTINGS"),
+    mkSetting("Date & Time", "clock.fill", 0xFF8E8E93, "fecha hora date time zona horaria timezone",
+        "android.settings.DATE_SETTINGS"),
+    mkSetting("Language", "globe", 0xFF0A84FF, "idioma language region",
+        "android.settings.LOCALE_SETTINGS"),
+    mkSetting("Keyboard", "keyboard", 0xFF8E8E93, "teclado keyboard",
+        "android.settings.INPUT_METHOD_SETTINGS"),
+    mkSetting("Storage", "archivebox.fill", 0xFF8E8E93, "almacenamiento storage espacio memoria memory",
+        "android.settings.INTERNAL_STORAGE_SETTINGS", "android.settings.MEMORY_CARD_SETTINGS"),
+    mkSetting("Apps", "square.grid.2x2.fill", 0xFF0A84FF, "aplicaciones apps applications",
+        "android.settings.APPLICATION_SETTINGS"),
+    mkSetting("Default Apps", "app.fill", 0xFF8E8E93, "predeterminadas default apps launcher",
+        "android.settings.MANAGE_DEFAULT_APPS_SETTINGS"),
+    mkSetting("Accounts", "person.crop.circle.fill", 0xFF8E8E93, "cuentas accounts sincronizar sync",
+        "android.settings.SYNC_SETTINGS"),
+    mkSetting("NFC", "dot.radiowaves.left.and.right", 0xFF8E8E93, "nfc pagos payments",
+        "android.settings.NFC_SETTINGS", "android.settings.WIRELESS_SETTINGS"),
+    mkSetting("Cast", "rectangle.on.rectangle", 0xFF0A84FF, "cast transmitir screen mirroring duplicar",
+        "android.settings.CAST_SETTINGS"),
+    mkSetting("Software Update", "arrow.down.circle.fill", 0xFF8E8E93,
+        "actualizacion update sistema system software",
+        "android.settings.SYSTEM_UPDATE_SETTINGS", "android.settings.DEVICE_INFO_SETTINGS"),
+    mkSetting("About Phone", "info.circle.fill", 0xFF8E8E93,
+        "acerca telefono about phone dispositivo device informacion imei version android",
+        "android.settings.DEVICE_INFO_SETTINGS"),
+    mkSetting("Developer Options", "slider.horizontal.3", 0xFF8E8E93,
+        "desarrollador developer opciones options usb debugging depuracion",
+        "android.settings.APPLICATION_DEVELOPMENT_SETTINGS"),
+    mkSetting("Settings", "gear", 0xFF8E8E93, "ajustes settings configuracion",
+        "android.settings.SETTINGS")
+)
+
+private fun searchSettingsMatches(raw: String): List<SSetting> {
+    val q = searchNorm(raw).trim()
+
+    if (q.length < 2) return emptyList()
+
+    val starts = ArrayList<SSetting>()
+    val contains = ArrayList<SSetting>()
+
+    for (st in S_SETTINGS) {
+        val title = searchNorm(st.title)
+        val hay = title + " " + st.keys
+        val words = hay.split(sWords)
+
+        val hit = title.startsWith(q) ||
+            words.any { it.startsWith(q) } ||
+            (q.contains(' ') && hay.contains(q))
+
+        if (hit) {
+            starts.add(st)
+        } else if (title.contains(q)) {
+            contains.add(st)
+        }
+    }
+
+    return (starts + contains).take(4)
+}
+
+private fun HomeView.searchOpenSetting(st: SSetting) {
+    closeSearch(animated = false)
+
+    for (a in st.actions + "android.settings.SETTINGS") {
+        try {
+            act.startActivity(Intent(a))
+
+            return
+        } catch (e: Throwable) {
+            // Prueba la siguiente pantalla
+        }
+    }
+}
+
+// "Search in App" del encabezado de sección: abre la app de origen
+private fun HomeView.searchOpenSource(tag: String) {
+    val intent = when (tag) {
+        "settings" -> Intent("android.settings.SETTINGS")
+
+        "calendar" -> Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("content://com.android.calendar/time/" + System.currentTimeMillis())
+        )
+
+        "contacts" -> Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI)
+
+        else -> return
+    }
+
+    closeSearch(animated = false)
+
+    try {
+        act.startActivity(intent)
+    } catch (e: Throwable) {
+    }
+}
+
+// ── Atajos de las apps (long-press shortcuts) ──
+
+private fun searchBitmapOf(d: Drawable, size: Int): Bitmap {
+    val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val cv = Canvas(b)
+
+    d.setBounds(0, 0, size, size)
+    d.draw(cv)
+
+    return b
+}
+
+private fun HomeView.searchLoadShortcuts(pkg: String?): List<SShortcut> {
+    if (pkg == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) {
+        return emptyList()
+    }
+
+    val la = act.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+        ?: return emptyList()
+
+    if (!la.hasShortcutHostPermission()) return emptyList()
+
+    val q = LauncherApps.ShortcutQuery()
+        .setPackage(pkg)
+        .setQueryFlags(
+            LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+                LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+                LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
+        )
+
+    val list = la.getShortcuts(q, android.os.Process.myUserHandle())
+        ?: return emptyList()
+
+    val dpi = act.resources.displayMetrics.densityDpi
+    val out = ArrayList<SShortcut>()
+
+    val usable = list
+        .filter { it.isEnabled && !it.shortLabel.isNullOrBlank() }
+        .sortedWith(compareBy<ShortcutInfo>({ it.isPinned }, { it.rank }))
+        .take(3)
+
+    for (si in usable) {
+        val icon = try {
+            la.getShortcutIconDrawable(si, dpi)?.let { searchBitmapOf(it, 160) }
+        } catch (e: Throwable) {
+            null
+        }
+
+        out.add(SShortcut(si, si.shortLabel.toString().trim(), icon))
+    }
+
+    return out
+}
+
+private fun HomeView.searchLaunchShortcut(sc: SShortcut) {
+    closeSearch(animated = false)
+
+    try {
+        (act.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps)
+            .startShortcut(sc.info, null, null)
+    } catch (e: Throwable) {
+    }
+}
+
+private fun HomeView.searchShortHit(x: Float, y: Float): Int {
+    val rects = search.shortRects
+
+    for (i in rects.indices) {
+        if (rects[i].hitExpanded(x, y, 0f)) return i
+    }
+
+    return -1
+}
 
 // ── Search in Apps ──
 
@@ -908,15 +1159,23 @@ private fun HomeView.searchBuildItems(
     out.add(SItem(SK_WEB, null, q.trim()))
 
     if (people.isNotEmpty()) {
-        out.add(SItem(SK_HEADER, null, "Contacts"))
+        out.add(SItem(SK_HEADER, "contacts", "Contacts"))
 
         for (ct in people) out.add(SItem(SK_CONTACT, null, ct.name, ct))
     }
 
     if (events.isNotEmpty()) {
-        out.add(SItem(SK_HEADER, null, "Calendar"))
+        out.add(SItem(SK_HEADER, "calendar", "Calendar"))
 
         for (ev in events) out.add(SItem(SK_EVENT, null, ev.title, ev))
+    }
+
+    val sets = if (calc == null) searchSettingsMatches(q) else emptyList()
+
+    if (sets.isNotEmpty()) {
+        out.add(SItem(SK_HEADER, "settings", "Settings"))
+
+        for (st in sets) out.add(SItem(SK_SETTING, null, st.title, st))
     }
 
     if (apps.isNotEmpty()) {
@@ -992,6 +1251,9 @@ private fun HomeView.searchAsync(raw: String) {
 
     if (q.isEmpty()) return
 
+    // Atajos de la app que será el Top Hit
+    val topPkg = if (searchCalc(raw) != null) null else s.results.firstOrNull()
+
     sExec.execute {
         if (gen != s.asyncGen) return@execute
 
@@ -1009,11 +1271,19 @@ private fun HomeView.searchAsync(raw: String) {
             emptyList()
         }
 
+        val shorts = try {
+            searchLoadShortcuts(topPkg)
+        } catch (e: Throwable) {
+            emptyList()
+        }
+
         post {
             if (gen != s.asyncGen || !s.open) return@post
 
             s.contacts = people
             s.events = evs
+            s.shortcuts = shorts
+            s.shortcutsPkg = topPkg
             s.items = searchBuildItems(s.query, s.results, people, evs)
 
             invalidate()
@@ -1495,6 +1765,8 @@ private fun HomeView.searchStopInput() {
     s.items = emptyList()
     s.contacts = emptyList()
     s.events = emptyList()
+    s.shortcuts = emptyList()
+    s.shortcutsPkg = null
     s.asyncGen++
 }
 
@@ -1789,6 +2061,7 @@ private fun HomeView.drawSearchSuggestions(c: Canvas, w: Float, side: Float) {
     }
 
     s.rowRects.clear()
+    s.shortRects.clear()
 }
 
 private fun fitSearchText(text: String, p: Paint, maxW: Float): String {
@@ -1810,6 +2083,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
     s.toggleRect.setEmpty()
     s.rowRects.clear()
     s.iconRects.clear()
+    s.shortRects.clear()
 
     val items = s.items
     val n = items.size
@@ -1827,7 +2101,13 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
     for (i in 0 until n) {
         val h = when (items[i].kind) {
             SK_HEADER -> (if (i == 0) 0f else dp(16f)) + dp(36f)
-            SK_TOP, SK_TOP_CONTACT, SK_CALC -> dp(106f)
+            SK_TOP -> if (
+                items[i].pkg != null &&
+                items[i].pkg == s.shortcutsPkg &&
+                s.shortcuts.isNotEmpty()
+            ) dp(128f) else dp(106f)
+
+            SK_TOP_CONTACT, SK_CALC -> dp(106f)
             SK_WEB -> dp(54f)
             SK_EVENT -> dp(68f)
             else -> dp(64f)
@@ -1859,7 +2139,15 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
         when (item.kind) {
             SK_HEADER -> {
-                s.rowRects.add(RectF())
+                val hgap = if (i == 0) 0f else dp(16f)
+
+                s.rowRects.add(
+                    if (item.pkg != null) {
+                        RectF(w - side - dp(150f), top + hgap, w, top + hgap + dp(36f))
+                    } else {
+                        RectF()
+                    }
+                )
 
                 if (visible) {
                     val gap = if (i == 0) 0f else dp(16f)
@@ -1870,6 +2158,27 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     sTitle.textAlign = Paint.Align.LEFT
 
                     sText(c, item.text, side, top + gap + dp(18f), sTitle)
+
+                    // "Search in App" a la derecha, como en iOS
+                    if (item.pkg != null) {
+                        val ty = top + gap + dp(18f)
+
+                        SfSymbols.drawFit(
+                            c,
+                            "arrow.up.right.square.fill",
+                            w - side - dp(7f),
+                            ty,
+                            dp(14f),
+                            Color.WHITE,
+                            215
+                        )
+
+                        sAction.typeface = SfFont.bold()
+                        sAction.textSize = dp(15f)
+                        sAction.alpha = 215
+
+                        sText(c, "Search in App", w - side - dp(20f), ty, sAction)
+                    }
 
                     if (item.text != "Top Hit") {
                         val ly = top + gap + dp(36f) - dp(1f)
@@ -1926,6 +2235,69 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                         itp + icon + dp(14f),
                         sLabel
                     )
+
+                    // Atajos de la app, como "Open Current / Play Current" de iOS
+                    if (pkg == s.shortcutsPkg) {
+                        val pitch = min(dp(96f), (card.width() - dp(28f)) / 4f)
+                        val d = dp(54f)
+                        val ctop = itp + (icon - d) / 2f
+                        val lw = pitch - dp(4f)
+
+                        for (k in s.shortcuts.indices) {
+                            val sc = s.shortcuts[k]
+                            val cx = il + icon / 2f + (k + 1) * pitch
+                            val cy = ctop + d / 2f
+
+                            sFill.color = 0x38FFFFFF
+
+                            c.drawCircle(cx, cy, d / 2f, sFill)
+
+                            val bmp = sc.icon
+
+                            if (bmp != null && !bmp.isRecycled) {
+                                sDst.set(cx - d / 2f, ctop, cx + d / 2f, ctop + d)
+
+                                sClip.reset()
+                                sClip.addCircle(cx, cy, d / 2f, Path.Direction.CW)
+
+                                val sv = c.save()
+
+                                c.clipPath(sClip)
+                                c.drawBitmap(bmp, null, sDst, sBmpPaint)
+                                c.restoreToCount(sv)
+                            }
+
+                            sLabel.typeface = SfFont.regular()
+                            sLabel.textSize = dp(14.5f)
+                            sLabel.alpha = 255
+
+                            val lines = sWrap(sc.label, sLabel, lw)
+
+                            for (ln in 0 until min(2, lines.size)) {
+                                val txt = if (ln == 1 && lines.size > 2) {
+                                    fitSearchText(
+                                        lines.subList(1, lines.size).joinToString(" "),
+                                        sLabel,
+                                        lw
+                                    )
+                                } else {
+                                    fitSearchText(lines[ln], sLabel, lw)
+                                }
+
+                                sText(
+                                    c,
+                                    txt,
+                                    cx,
+                                    itp + icon + dp(14f) + ln * dp(17f),
+                                    sLabel
+                                )
+                            }
+
+                            s.shortRects.add(
+                                RectF(cx - pitch / 2f, itp, cx + pitch / 2f, itp + icon + dp(38f))
+                            )
+                        }
+                    }
                 }
             }
 
@@ -2188,6 +2560,53 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
                     if (i + 1 < n && items[i + 1].kind != SK_HEADER) {
                         c.drawRect(textX, top + h - dp(1f), w - side, top + h, sLine)
+                    }
+                }
+            }
+
+            SK_SETTING -> {
+                s.rowRects.add(row)
+
+                val st = item.ref as? SSetting
+                val icon = dp(46f)
+                val iconTop = top + (h - icon) / 2f
+                val textX = side + icon + dp(14f)
+
+                iconRect.set(side, iconTop, side + icon, iconTop + icon)
+
+                if (visible && st != null) {
+                    sTmp.set(side, iconTop, side + icon, iconTop + icon)
+                    sFill.color = st.color
+
+                    c.drawRoundRect(sTmp, icon * 0.225f, icon * 0.225f, sFill)
+
+                    SfSymbols.drawFit(
+                        c,
+                        st.sym,
+                        side + icon / 2f,
+                        iconTop + icon / 2f,
+                        icon * 0.52f,
+                        Color.WHITE,
+                        255
+                    )
+
+                    sRowText.typeface = SfFont.bold()
+                    sRowText.textSize = dp(19f)
+                    sRowText.alpha = 255
+
+                    sText(
+                        c,
+                        fitSearchText(st.title, sRowText, w - textX - side),
+                        textX,
+                        top + h / 2f,
+                        sRowText
+                    )
+
+                    if (i + 1 < n && items[i + 1].kind != SK_HEADER) {
+                        c.drawRect(
+                            textX, top + h - dp(1f),
+                            w - side, top + h, sLine
+                        )
                     }
                 }
             }
@@ -2480,6 +2899,11 @@ internal fun HomeView.handleSearchTouch(e: MotionEvent): Boolean {
 
                 s.fieldRect.hitExpanded(e.x, e.y, 0f) -> s.pressKind = 6
 
+                s.query.isNotBlank() && searchShortHit(e.x, e.y) >= 0 -> {
+                    s.pressKind = 9
+                    s.pressIdx = searchShortHit(e.x, e.y)
+                }
+
                 s.query.isBlank() && s.toggleRect.hitExpanded(e.x, e.y, 0f) ->
                     s.pressKind = 1
 
@@ -2585,6 +3009,8 @@ private fun HomeView.searchTap(e: MotionEvent) {
         8 -> (s.items.firstOrNull { it.kind == SK_TOP_CONTACT }?.ref as? SContact)
             ?.let { searchDial(it) }
 
+        9 -> s.shortcuts.getOrNull(s.pressIdx)?.let { searchLaunchShortcut(it) }
+
         4 -> {
             val i = s.pressIdx
 
@@ -2613,6 +3039,10 @@ private fun HomeView.searchTap(e: MotionEvent) {
                     SK_CALC -> (item.ref as? SCalc)?.let { searchCopyCalc(it) }
 
                     SK_INAPP -> item.pkg?.let { searchInApp(it, s.query) }
+
+                    SK_SETTING -> (item.ref as? SSetting)?.let { searchOpenSetting(it) }
+
+                    SK_HEADER -> item.pkg?.let { searchOpenSource(it) }
 
                     SK_WEB -> searchWeb(s.query)
                 }
