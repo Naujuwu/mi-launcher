@@ -196,13 +196,16 @@ internal object KnowSearch {
             .ifBlank { "English" }
 
         val prompt = "You power the \"Siri Knowledge\" card of a phone search bar. " +
-            "The user types a search query. If it clearly refers to ONE well-known " +
-            "real-world subject (person, place, company, brand, product, film, song, " +
-            "book, game, animal, concept, event...), reply with JSON " +
+            "The user types a search query. If it names or describes a subject " +
+            "that has an encyclopedia entry (person, place, company, brand, product, " +
+            "film, series, song, book, game, animal, plant, food, object, science, " +
+            "concept, event, sport, technology, app...), reply with JSON " +
             "{\"title\": the commonly used proper name, \"kind\": a 1-3 word category, " +
             "\"desc\": one factual sentence of at most 110 characters}. " +
-            "If the query is a generic phrase, a question, a command, a name nobody " +
-            "would know, gibberish or ambiguous, reply {\"none\": true}. " +
+            "If the word has several meanings, pick the most common one. " +
+            "Accept lowercase, typos, partial names and single common words. " +
+            "Reply {\"none\": true} only if the query is a full sentence or question, " +
+            "a command, a private or personal string, or gibberish. " +
             "Never invent facts. Write kind and desc in " + lang + "."
 
         val body = JSONObject()
