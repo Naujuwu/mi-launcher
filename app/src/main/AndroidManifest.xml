@@ -16,6 +16,10 @@
     <!-- Liquid Glass: leer el fondo de pantalla del sistema -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
+    <!-- Search: contactos y eventos de calendario -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
