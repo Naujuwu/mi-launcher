@@ -87,11 +87,26 @@ class NotifService : NotificationListenerService() {
         if (had) onDownloadsChanged?.invoke()
     }
 
+    // Las notificaciones en curso (música, cronómetros, llamadas...) se
+    // actualizan sin parar y no cuentan en los globos: leerlas todas de nuevo
+    // cada vez despertaba al launcher en segundo plano. Solo las de Play Store
+    // importan (descargas con progreso)
+    private fun irrelevant(sbn: StatusBarNotification?): Boolean {
+        if (sbn == null) return false
+        if (sbn.packageName == PLAY_STORE) return false
+
+        return (sbn.notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        if (irrelevant(sbn)) return
+
         scheduleRefresh()
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        if (irrelevant(sbn)) return
+
         scheduleRefresh()
     }
 

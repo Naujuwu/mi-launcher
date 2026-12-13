@@ -237,9 +237,6 @@ private fun HomeView.drawSlotContent(
         iconPaint
     )
 
-    // Luz dinámica según la inclinación (SpecularLight.kt)
-    specular.drawIcon(c, left, top, size)
-
     // Descargando o actualizándose: velo y círculo de progreso
     drawInstallOverlay(c, slot, left, top, size)
 

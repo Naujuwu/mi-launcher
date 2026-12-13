@@ -40,14 +40,16 @@ internal class SpecularLight(private val home: HomeView) :
         fun of(home: HomeView): SpecularLight =
             map.getOrPut(home) { SpecularLight(home) }
 
-        // Periodo del sensor en microsegundos (~20 Hz): a 30 Hz el inicio
-        // entero se redibujaba casi sin parar solo por sostener el móvil
-        private const val PERIOD_US = 50_000
+        // Periodo del sensor en microsegundos (~10 Hz): cada cambio redibuja
+        // el inicio entero (todos los iconos llevan destello), así que a
+        // 20-30 Hz el temblor de la mano lo mantenía dibujando sin parar y
+        // gastaba CPU y batería
+        private const val PERIOD_US = 100_000
 
         // Cambio mínimo de inclinación para volver a dibujar, y tiempo mínimo
         // entre dos redibujos por el sensor
-        private const val MIN_DELTA = 0.03f
-        private const val MIN_GAP_MS = 45L
+        private const val MIN_DELTA = 0.09f
+        private const val MIN_GAP_MS = 90L
 
         // Cuánto se amplifica la inclinación (1 = unos 25° llegan al tope)
         private const val GAIN = 2.4f
