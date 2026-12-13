@@ -1,12 +1,17 @@
 package com.mio.launcher
 
+import android.Manifest
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.SearchManager
+import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
@@ -15,6 +20,7 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
@@ -22,6 +28,9 @@ import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
+import android.provider.CalendarContract
+import android.provider.ContactsContract
 import android.speech.RecognizerIntent
 import android.text.Editable
 import android.text.InputType
@@ -38,7 +47,13 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import java.text.DateFormat
 import java.text.Normalizer
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -64,8 +79,32 @@ internal const val SK_HEADER = 0
 internal const val SK_TOP = 1
 internal const val SK_APP = 2
 internal const val SK_WEB = 3
+internal const val SK_TOP_CONTACT = 4
+internal const val SK_CONTACT = 5
+internal const val SK_EVENT = 6
 
-internal class SItem(val kind: Int, val pkg: String?, val text: String)
+internal class SItem(
+    val kind: Int,
+    val pkg: String?,
+    val text: String,
+    val ref: Any? = null
+)
+
+internal class SContact(
+    val id: Long,
+    val lookup: String,
+    val name: String,
+    val phone: String?,
+    val photo: Bitmap?
+)
+
+internal class SEvent(
+    val id: Long,
+    val title: String,
+    val begin: Long,
+    val end: Long,
+    val allDay: Boolean
+)
 
 internal class SearchState {
     var open = false
@@ -85,6 +124,16 @@ internal class SearchState {
     var query = ""
     var results: List<String> = emptyList()
     var items: List<SItem> = emptyList()
+    var contacts: List<SContact> = emptyList()
+    var events: List<SEvent> = emptyList()
+
+    // Para descartar resultados de contactos/calendario de una búsqueda vieja
+    @Volatile var asyncGen = 0
+
+    // Permisos de contactos y calendario (se comprueban cada medio segundo)
+    var permContacts = false
+    var permCalendar = false
+    var permStamp = 0L
 
     // Altura suavizada del teclado
     var imeNow = 0f
@@ -123,7 +172,7 @@ internal class SearchState {
     var pillDownY = 0f
 
     // Toques dentro de la pantalla
-    var pressKind = 0 // 1 Show More, 2 borrar, 3 micrófono, 4 sugerencia, 5 fila, 6 barra
+    var pressKind = 0 // 1 Show More, 2 borrar, 3 micrófono, 4 sugerencia, 5 fila, 6 barra, 7 mensaje, 8 llamar
     var pressIdx = -1
     var downX = 0f
     var downY = 0f
@@ -139,6 +188,8 @@ internal class SearchState {
     val suggestRects = ArrayList<RectF>()
     val rowRects = ArrayList<RectF>()
     val iconRects = ArrayList<RectF>()
+    val btnMsg = RectF()
+    val btnCall = RectF()
 }
 
 // ── Pinturas ──
@@ -196,6 +247,22 @@ private val sHint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     textAlign = Paint.Align.LEFT
 }
 
+private val sSub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.WHITE
+    textAlign = Paint.Align.LEFT
+}
+
+private val sTile = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    textAlign = Paint.Align.CENTER
+}
+
+private val sSrc = Rect()
+private val sDst = RectF()
+
+private val sExec = Executors.newSingleThreadExecutor { r ->
+    Thread(r, "search-io").apply { isDaemon = true }
+}
+
 private val sTmp = RectF()
 private val sMatrix = Matrix()
 private val sLoc = IntArray(2)
@@ -238,6 +305,16 @@ internal fun HomeView.openSearch() {
     s.pressIdx = -1
     s.pillOwn = false
     s.suggestPkgs = searchSuggestions()
+
+    s.items = emptyList()
+    s.contacts = emptyList()
+    s.events = emptyList()
+    s.asyncGen++
+    s.permContacts = hasPerm(Manifest.permission.READ_CONTACTS)
+    s.permCalendar = hasPerm(Manifest.permission.READ_CALENDAR)
+    s.permStamp = SystemClock.uptimeMillis()
+
+    searchAskPerms()
 
     s.blurOk = searchBlurSupported()
     s.ownBlur = searchOwnBlurAvailable()
@@ -531,27 +608,375 @@ private fun HomeView.searchCompute(raw: String): List<String> {
     return starts + contains
 }
 
-// Secciones, en el orden de iOS: Top Hit, Suggestions y Applications
-private fun searchBuildItems(q: String, results: List<String>): List<SItem> {
+// Secciones, en el orden de iOS: Top Hit, Suggestions, Contacts, Calendar
+// y Applications. El Top Hit es la app si coincide bien con lo escrito; si
+// no, el primer contacto
+private fun HomeView.searchBuildItems(
+    q: String,
+    results: List<String>,
+    contacts: List<SContact>,
+    events: List<SEvent>
+): List<SItem> {
     val out = ArrayList<SItem>()
+    val qn = searchNorm(q).trim()
 
-    if (results.isNotEmpty()) {
+    val topApp = results.firstOrNull()
+
+    val strong = topApp != null && searchNorm(appName(topApp)).let { l ->
+        l.startsWith(qn) || l.split(sWords).any { it.startsWith(qn) }
+    }
+
+    var apps = results
+    var people = contacts
+    var top: SItem? = null
+
+    if (topApp != null && (strong || contacts.isEmpty())) {
+        top = SItem(SK_TOP, topApp, "")
+        apps = results.drop(1)
+    } else if (contacts.isNotEmpty()) {
+        top = SItem(SK_TOP_CONTACT, null, contacts[0].name, contacts[0])
+        people = contacts.drop(1)
+    }
+
+    if (top != null) {
         out.add(SItem(SK_HEADER, null, "Top Hit"))
-        out.add(SItem(SK_TOP, results[0], ""))
+        out.add(top)
     }
 
     out.add(SItem(SK_HEADER, null, "Suggestions"))
     out.add(SItem(SK_WEB, null, q.trim()))
 
-    if (results.size > 1) {
+    if (people.isNotEmpty()) {
+        out.add(SItem(SK_HEADER, null, "Contacts"))
+
+        for (ct in people) out.add(SItem(SK_CONTACT, null, ct.name, ct))
+    }
+
+    if (events.isNotEmpty()) {
+        out.add(SItem(SK_HEADER, null, "Calendar"))
+
+        for (ev in events) out.add(SItem(SK_EVENT, null, ev.title, ev))
+    }
+
+    if (apps.isNotEmpty()) {
         out.add(SItem(SK_HEADER, null, "Applications"))
 
-        for (i in 1 until results.size) {
-            out.add(SItem(SK_APP, results[i], ""))
+        for (pkg in apps) out.add(SItem(SK_APP, pkg, ""))
+    }
+
+    return out
+}
+
+// ── Contactos y calendario (en segundo plano) ──
+
+private fun HomeView.hasPerm(p: String): Boolean =
+    act.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+
+// Se piden una sola vez, al abrir la búsqueda por primera vez
+private fun HomeView.searchAskPerms() {
+    val prefs = act.getSharedPreferences("layout", Context.MODE_PRIVATE)
+
+    if (prefs.getBoolean("askedSearchPerms", false)) return
+
+    val need = arrayOf(
+        Manifest.permission.READ_CONTACTS,
+        Manifest.permission.READ_CALENDAR
+    ).filter { !hasPerm(it) }
+
+    if (need.isEmpty()) return
+
+    prefs.edit().putBoolean("askedSearchPerms", true).apply()
+
+    try {
+        act.requestPermissions(need.toTypedArray(), 4711)
+    } catch (e: Throwable) {
+    }
+}
+
+// Si el permiso se concede con la búsqueda abierta, se repite la consulta
+private fun HomeView.searchCheckPerms() {
+    val s = search
+    val now = SystemClock.uptimeMillis()
+
+    if (now - s.permStamp < 500L) return
+
+    s.permStamp = now
+
+    val pc = hasPerm(Manifest.permission.READ_CONTACTS)
+    val pk = hasPerm(Manifest.permission.READ_CALENDAR)
+
+    if (pc != s.permContacts || pk != s.permCalendar) {
+        s.permContacts = pc
+        s.permCalendar = pk
+
+        if (s.query.isNotBlank()) searchAsync(s.query)
+    }
+}
+
+private fun HomeView.searchAsync(raw: String) {
+    val s = search
+    val gen = ++s.asyncGen
+    val q = raw.trim().replace("/", " ")
+
+    if (q.isEmpty()) return
+
+    sExec.execute {
+        if (gen != s.asyncGen) return@execute
+
+        val people = try {
+            searchLoadContacts(q)
+        } catch (e: Throwable) {
+            emptyList()
+        }
+
+        if (gen != s.asyncGen) return@execute
+
+        val evs = try {
+            searchLoadEvents(q)
+        } catch (e: Throwable) {
+            emptyList()
+        }
+
+        post {
+            if (gen != s.asyncGen || !s.open) return@post
+
+            s.contacts = people
+            s.events = evs
+            s.items = searchBuildItems(s.query, s.results, people, evs)
+
+            invalidate()
+        }
+    }
+}
+
+private fun HomeView.searchLoadContacts(q: String): List<SContact> {
+    if (!hasPerm(Manifest.permission.READ_CONTACTS)) return emptyList()
+
+    val cr = act.contentResolver
+    val out = ArrayList<SContact>()
+
+    val uri = Uri.withAppendedPath(
+        ContactsContract.Contacts.CONTENT_FILTER_URI,
+        Uri.encode(q)
+    )
+
+    val proj = arrayOf(
+        ContactsContract.Contacts._ID,
+        ContactsContract.Contacts.LOOKUP_KEY,
+        ContactsContract.Contacts.DISPLAY_NAME_PRIMARY,
+        ContactsContract.Contacts.PHOTO_THUMBNAIL_URI
+    )
+
+    cr.query(uri, proj, null, null, null)?.use { cur ->
+        while (cur.moveToNext() && out.size < 6) {
+            val id = cur.getLong(0)
+            val lookup = cur.getString(1) ?: continue
+            val name = cur.getString(2) ?: continue
+            val photoUri = cur.getString(3)
+
+            var photo: Bitmap? = null
+
+            if (photoUri != null) {
+                photo = try {
+                    cr.openInputStream(Uri.parse(photoUri))?.use {
+                        BitmapFactory.decodeStream(it)
+                    }
+                } catch (e: Throwable) {
+                    null
+                }
+            }
+
+            out.add(SContact(id, lookup, name, searchPhone(cr, id), photo))
         }
     }
 
     return out
+}
+
+private fun searchPhone(cr: ContentResolver, id: Long): String? {
+    cr.query(
+        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+        arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
+        ContactsContract.CommonDataKinds.Phone.CONTACT_ID + "=?",
+        arrayOf(id.toString()),
+        null
+    )?.use {
+        if (it.moveToFirst()) return it.getString(0)
+    }
+
+    return null
+}
+
+// Próximos eventos que coinciden (y, si no hay, los pasados más recientes)
+private fun HomeView.searchLoadEvents(q: String): List<SEvent> {
+    if (!hasPerm(Manifest.permission.READ_CALENDAR)) return emptyList()
+
+    val now = System.currentTimeMillis()
+    val day = 24L * 3600L * 1000L
+
+    val b = CalendarContract.Instances.CONTENT_SEARCH_URI.buildUpon()
+
+    ContentUris.appendId(b, now - 90L * day)
+    ContentUris.appendId(b, now + 365L * day)
+    b.appendPath(q)
+
+    val proj = arrayOf(
+        CalendarContract.Instances.EVENT_ID,
+        CalendarContract.Instances.TITLE,
+        CalendarContract.Instances.BEGIN,
+        CalendarContract.Instances.END,
+        CalendarContract.Instances.ALL_DAY
+    )
+
+    val best = LinkedHashMap<Long, SEvent>()
+
+    act.contentResolver.query(b.build(), proj, null, null, "begin ASC")?.use { cur ->
+        while (cur.moveToNext()) {
+            val id = cur.getLong(0)
+            val title = cur.getString(1)?.trim().orEmpty()
+
+            if (title.isEmpty()) continue
+
+            val ev = SEvent(id, title, cur.getLong(2), cur.getLong(3), cur.getInt(4) == 1)
+            val old = best[id]
+
+            // Una serie repetida cuenta una vez: su próxima ocurrencia
+            if (old == null || old.begin < now) best[id] = ev
+        }
+    }
+
+    val upcoming = best.values.filter { it.begin >= now }.sortedBy { it.begin }
+    val past = best.values.filter { it.begin < now }.sortedByDescending { it.begin }
+
+    return (upcoming + past).take(5)
+}
+
+private fun searchEventWhen(ev: SEvent): String {
+    val tz = if (ev.allDay) TimeZone.getTimeZone("UTC") else TimeZone.getDefault()
+
+    val df = DateFormat.getDateInstance(DateFormat.MEDIUM)
+
+    df.timeZone = tz
+
+    val day = df.format(Date(ev.begin))
+
+    if (ev.allDay) return day + " \u00B7 All Day"
+
+    val tf = DateFormat.getTimeInstance(DateFormat.SHORT)
+
+    tf.timeZone = tz
+
+    return day + " \u00B7 " + tf.format(Date(ev.begin))
+}
+
+private fun searchInitials(name: String): String {
+    val parts = name.trim().split(" ").filter { it.isNotEmpty() }
+
+    if (parts.isEmpty()) return "?"
+
+    val a = parts.first().first().uppercaseChar()
+
+    if (parts.size == 1) return a.toString()
+
+    return "" + a + parts.last().first().uppercaseChar()
+}
+
+private fun HomeView.drawAvatar(
+    c: Canvas,
+    cx: Float,
+    cy: Float,
+    d: Float,
+    ct: SContact
+) {
+    val r = d / 2f
+    val bmp = ct.photo
+
+    if (bmp != null && !bmp.isRecycled) {
+        val sq = min(bmp.width, bmp.height)
+
+        sSrc.set(
+            (bmp.width - sq) / 2,
+            (bmp.height - sq) / 2,
+            (bmp.width + sq) / 2,
+            (bmp.height + sq) / 2
+        )
+
+        sDst.set(cx - r, cy - r, cx + r, cy + r)
+
+        sClip.reset()
+        sClip.addCircle(cx, cy, r, Path.Direction.CW)
+
+        val save = c.save()
+
+        c.clipPath(sClip)
+        c.drawBitmap(bmp, sSrc, sDst, sBmpPaint)
+        c.restoreToCount(save)
+    } else {
+        sFill.color = 0xFF8E8E93.toInt()
+
+        c.drawCircle(cx, cy, r, sFill)
+
+        sTile.typeface = SfFont.bold()
+        sTile.textSize = d * 0.38f
+        sTile.color = Color.WHITE
+
+        sText(c, searchInitials(ct.name), cx, cy, sTile)
+    }
+}
+
+private fun HomeView.searchOpenContact(ct: SContact) {
+    closeSearch(animated = false)
+
+    try {
+        act.startActivity(
+            Intent(
+                Intent.ACTION_VIEW,
+                ContactsContract.Contacts.getLookupUri(ct.id, ct.lookup)
+            )
+        )
+    } catch (e: Throwable) {
+    }
+}
+
+private fun HomeView.searchOpenEvent(ev: SEvent) {
+    closeSearch(animated = false)
+
+    try {
+        act.startActivity(
+            Intent(
+                Intent.ACTION_VIEW,
+                ContentUris.withAppendedId(
+                    CalendarContract.Events.CONTENT_URI,
+                    ev.id
+                )
+            )
+                .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, ev.begin)
+                .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, ev.end)
+        )
+    } catch (e: Throwable) {
+    }
+}
+
+private fun HomeView.searchDial(ct: SContact) {
+    val ph = ct.phone ?: return
+
+    closeSearch(animated = false)
+
+    try {
+        act.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(ph))))
+    } catch (e: Throwable) {
+    }
+}
+
+private fun HomeView.searchSms(ct: SContact) {
+    val ph = ct.phone ?: return
+
+    closeSearch(animated = false)
+
+    try {
+        act.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(ph))))
+    } catch (e: Throwable) {
+    }
 }
 
 private fun HomeView.searchApplyQuery(q: String) {
@@ -559,7 +984,17 @@ private fun HomeView.searchApplyQuery(q: String) {
 
     s.query = q
     s.results = if (q.isBlank()) emptyList() else searchCompute(q)
-    s.items = if (q.isBlank()) emptyList() else searchBuildItems(q, s.results)
+
+    if (q.isBlank()) {
+        s.contacts = emptyList()
+        s.events = emptyList()
+        s.asyncGen++
+        s.items = emptyList()
+    } else {
+        s.items = searchBuildItems(q, s.results, s.contacts, s.events)
+
+        searchAsync(q)
+    }
 
     s.fling?.cancel()
     s.scroll = 0f
@@ -609,21 +1044,31 @@ private fun HomeView.searchLaunch(pkg: String, src: RectF) {
     launch(pkg, r)
 }
 
-// Tecla "buscar" del teclado: abre la mejor coincidencia
+// Tecla "buscar" del teclado: abre el Top Hit (app o contacto)
 private fun HomeView.searchSubmit() {
     val s = search
 
-    val top = s.results.firstOrNull()
+    val top = s.items.firstOrNull {
+        it.kind == SK_TOP || it.kind == SK_TOP_CONTACT
+    }
 
     if (top != null) {
-        val r = RectF(
-            width / 2f - dp(30f),
-            height / 2f - dp(30f),
-            width / 2f + dp(30f),
-            height / 2f + dp(30f)
-        )
+        if (top.kind == SK_TOP) {
+            val pkg = top.pkg
 
-        searchLaunch(top, r)
+            if (pkg != null) {
+                val r = RectF(
+                    width / 2f - dp(30f),
+                    height / 2f - dp(30f),
+                    width / 2f + dp(30f),
+                    height / 2f + dp(30f)
+                )
+
+                searchLaunch(pkg, r)
+            }
+        } else {
+            (top.ref as? SContact)?.let { searchOpenContact(it) }
+        }
     } else if (s.query.isNotBlank()) {
         searchWeb(s.query)
     }
@@ -767,6 +1212,10 @@ private fun HomeView.searchStopInput() {
 
     s.query = ""
     s.results = emptyList()
+    s.items = emptyList()
+    s.contacts = emptyList()
+    s.events = emptyList()
+    s.asyncGen++
 }
 
 // ── Show More / Show Less ──
@@ -913,6 +1362,11 @@ internal fun HomeView.drawSearch(c: Canvas, t: Float) {
     s.fieldRect.set(dp(8f), fieldBottom - fieldH, w - dp(8f), fieldBottom)
 
     val blank = s.query.isBlank()
+
+    searchCheckPerms()
+
+    s.btnMsg.setEmpty()
+    s.btnCall.setEmpty()
 
     if (blank) {
         drawSearchSuggestions(c, w, side)
@@ -1089,8 +1543,9 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
     for (i in 0 until n) {
         val h = when (items[i].kind) {
             SK_HEADER -> (if (i == 0) 0f else dp(16f)) + dp(36f)
-            SK_TOP -> dp(106f)
+            SK_TOP, SK_TOP_CONTACT -> dp(106f)
             SK_WEB -> dp(54f)
+            SK_EVENT -> dp(68f)
             else -> dp(64f)
         }
 
@@ -1241,7 +1696,175 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 }
             }
 
-            else -> {
+            SK_TOP_CONTACT -> {
+                val ct = item.ref as? SContact
+                val card = RectF(side, top, w - side, top + h)
+
+                s.rowRects.add(card)
+
+                if (visible && ct != null) {
+                    sGlass(c, card, dp(28f), 0x34)
+
+                    val d = dp(64f)
+                    val acx = card.left + dp(16f) + d / 2f
+                    val cy = card.centerY()
+                    val ph = ct.phone
+
+                    drawAvatar(c, acx, cy, d, ct)
+
+                    val textX = acx + d / 2f + dp(14f)
+                    val btn = dp(44f)
+                    val gap = dp(10f)
+                    val right = card.right - dp(14f)
+                    val textMax =
+                        (if (ph != null) right - btn * 2f - gap * 2f else right) - textX
+
+                    sRowText.typeface = SfFont.bold()
+                    sRowText.textSize = dp(21f)
+                    sRowText.alpha = 255
+
+                    sText(
+                        c,
+                        fitSearchText(ct.name, sRowText, textMax),
+                        textX,
+                        if (ph != null) cy - dp(12f) else cy,
+                        sRowText
+                    )
+
+                    if (ph != null) {
+                        sSub.typeface = SfFont.regular()
+                        sSub.textSize = dp(15f)
+                        sSub.alpha = 175
+
+                        sText(c, fitSearchText(ph, sSub, textMax), textX, cy + dp(13f), sSub)
+
+                        val callL = right - btn
+                        val msgL = callL - gap - btn
+
+                        s.btnMsg.set(msgL, cy - btn / 2f, msgL + btn, cy + btn / 2f)
+                        s.btnCall.set(callL, cy - btn / 2f, callL + btn, cy + btn / 2f)
+
+                        sFill.color = 0x40FFFFFF
+
+                        c.drawCircle(s.btnMsg.centerX(), cy, btn / 2f, sFill)
+                        c.drawCircle(s.btnCall.centerX(), cy, btn / 2f, sFill)
+
+                        SfSymbols.drawFit(
+                            c, "message.fill",
+                            s.btnMsg.centerX(), cy, dp(20f), Color.WHITE, 235
+                        )
+
+                        SfSymbols.drawFit(
+                            c, "phone.fill",
+                            s.btnCall.centerX(), cy, dp(20f), Color.WHITE, 235
+                        )
+                    }
+                }
+            }
+
+            SK_CONTACT -> {
+                s.rowRects.add(row)
+
+                val ct = item.ref as? SContact
+
+                if (visible && ct != null) {
+                    val d = dp(46f)
+                    val cy = top + h / 2f
+                    val ph = ct.phone
+                    val textX = side + d + dp(14f)
+                    val maxW = w - textX - side
+
+                    drawAvatar(c, side + d / 2f, cy, d, ct)
+
+                    sRowText.typeface = SfFont.bold()
+                    sRowText.textSize = dp(19f)
+                    sRowText.alpha = 255
+
+                    sText(
+                        c,
+                        fitSearchText(ct.name, sRowText, maxW),
+                        textX,
+                        if (ph != null) cy - dp(9f) else cy,
+                        sRowText
+                    )
+
+                    if (ph != null) {
+                        sSub.typeface = SfFont.regular()
+                        sSub.textSize = dp(14f)
+                        sSub.alpha = 165
+
+                        sText(c, fitSearchText(ph, sSub, maxW), textX, cy + dp(12f), sSub)
+                    }
+
+                    if (i + 1 < n && items[i + 1].kind != SK_HEADER) {
+                        c.drawRect(textX, top + h - dp(1f), w - side, top + h, sLine)
+                    }
+                }
+            }
+
+            SK_EVENT -> {
+                s.rowRects.add(row)
+
+                val ev = item.ref as? SEvent
+
+                if (visible && ev != null) {
+                    val tile = dp(46f)
+                    val tt = top + (h - tile) / 2f
+                    val cy = top + h / 2f
+                    val textX = side + tile + dp(14f)
+                    val maxW = w - textX - side
+
+                    sTmp.set(side, tt, side + tile, tt + tile)
+                    sFill.color = Color.WHITE
+
+                    c.drawRoundRect(sTmp, dp(10f), dp(10f), sFill)
+
+                    val cal = Calendar.getInstance(
+                        if (ev.allDay) TimeZone.getTimeZone("UTC") else TimeZone.getDefault()
+                    )
+
+                    cal.timeInMillis = ev.begin
+
+                    val month = cal.getDisplayName(
+                        Calendar.MONTH, Calendar.SHORT, Locale.getDefault()
+                    ) ?: ""
+
+                    sTile.typeface = SfFont.bold()
+                    sTile.textSize = dp(10.5f)
+                    sTile.color = 0xFFFF3B30.toInt()
+
+                    sText(c, month, side + tile / 2f, tt + dp(12f), sTile)
+
+                    sTile.textSize = dp(21f)
+                    sTile.color = 0xFF1C1C1E.toInt()
+
+                    sText(
+                        c,
+                        cal.get(Calendar.DAY_OF_MONTH).toString(),
+                        side + tile / 2f,
+                        tt + dp(31f),
+                        sTile
+                    )
+
+                    sRowText.typeface = SfFont.bold()
+                    sRowText.textSize = dp(19f)
+                    sRowText.alpha = 255
+
+                    sText(c, fitSearchText(ev.title, sRowText, maxW), textX, cy - dp(10f), sRowText)
+
+                    sSub.typeface = SfFont.regular()
+                    sSub.textSize = dp(14f)
+                    sSub.alpha = 165
+
+                    sText(c, fitSearchText(searchEventWhen(ev), sSub, maxW), textX, cy + dp(12f), sSub)
+
+                    if (i + 1 < n && items[i + 1].kind != SK_HEADER) {
+                        c.drawRect(textX, top + h - dp(1f), w - side, top + h, sLine)
+                    }
+                }
+            }
+
+            SK_APP -> {
                 s.rowRects.add(row)
 
                 val icon = dp(46f)
@@ -1279,6 +1902,8 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     }
                 }
             }
+
+            else -> s.rowRects.add(RectF())
         }
 
         s.iconRects.add(iconRect)
@@ -1308,7 +1933,11 @@ private fun HomeView.drawSearchField(c: Canvas) {
     // Autocompletado "— Open" tras el texto cuando hay una app coincidente
     val edit = s.edit
 
-    if (edit != null && s.query.isNotBlank() && s.results.isNotEmpty()) {
+    if (
+        edit != null &&
+        s.query.isNotBlank() &&
+        s.items.any { it.kind == SK_TOP || it.kind == SK_TOP_CONTACT }
+    ) {
         val typed = edit.text?.toString() ?: s.query
 
         sHint.typeface = SfFont.regular()
@@ -1468,6 +2097,10 @@ internal fun HomeView.handleSearchTouch(e: MotionEvent): Boolean {
 
                 s.micRect.hitExpanded(e.x, e.y, 0f) -> s.pressKind = 3
 
+                s.btnMsg.hitExpanded(e.x, e.y, 0f) -> s.pressKind = 7
+
+                s.btnCall.hitExpanded(e.x, e.y, 0f) -> s.pressKind = 8
+
                 s.fieldRect.hitExpanded(e.x, e.y, 0f) -> s.pressKind = 6
 
                 s.query.isBlank() && s.toggleRect.hitExpanded(e.x, e.y, 0f) ->
@@ -1569,6 +2202,12 @@ private fun HomeView.searchTap(e: MotionEvent) {
 
         6 -> searchShowKeyboard()
 
+        7 -> (s.items.firstOrNull { it.kind == SK_TOP_CONTACT }?.ref as? SContact)
+            ?.let { searchSms(it) }
+
+        8 -> (s.items.firstOrNull { it.kind == SK_TOP_CONTACT }?.ref as? SContact)
+            ?.let { searchDial(it) }
+
         4 -> {
             val i = s.pressIdx
 
@@ -1588,6 +2227,11 @@ private fun HomeView.searchTap(e: MotionEvent) {
 
                         if (pkg != null) searchLaunch(pkg, s.iconRects[i])
                     }
+
+                    SK_TOP_CONTACT, SK_CONTACT ->
+                        (item.ref as? SContact)?.let { searchOpenContact(it) }
+
+                    SK_EVENT -> (item.ref as? SEvent)?.let { searchOpenEvent(it) }
 
                     SK_WEB -> searchWeb(s.query)
                 }
