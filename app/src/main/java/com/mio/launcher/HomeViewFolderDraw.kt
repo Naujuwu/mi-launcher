@@ -31,7 +31,7 @@ internal fun HomeView.drawFolderIcon(
     val glassOk = glass && drawGlass(
         c, left, top, left + size, top + size, size * 0.24f,
         glassKey(GLASS_KEY_FOLDER), GLASS_WALLPAPER,
-        if (darkIcons) 0xC8141416.toInt() else 0,
+        if (darkIcons) 0x4A141416 else 0,
         squirclePath(left, top, size)
     )
 
@@ -277,7 +277,7 @@ internal fun HomeView.drawOpenFolder(c: Canvas) {
 
     if (p >= 0.999f) {
         drawFolderFrost(c, 1f, null)
-        drawOpenFolderBody(c)
+        drawOpenFolderBody(c, true)
         return
     }
 
@@ -323,7 +323,8 @@ internal fun HomeView.drawOpenFolder(c: Canvas) {
         alpha
     )
 
-    drawOpenFolderBody(c)
+    // Con el panel creciendo (canvas escalado) no se usa cristal
+    drawOpenFolderBody(c, false)
 
     c.restoreToCount(outer)
 }
@@ -390,7 +391,7 @@ private fun HomeView.fitFolderTitle(name: String, maxWidth: Float): String {
     return result + "…"
 }
 
-private fun HomeView.drawOpenFolderBody(c: Canvas) {
+private fun HomeView.drawOpenFolderBody(c: Canvas, glass: Boolean) {
     val id = openFolderId ?: return
     val folder = store.folders[id] ?: return
 
@@ -402,14 +403,31 @@ private fun HomeView.drawOpenFolderBody(c: Canvas) {
 
     syncFolderShaders()
 
-    folderPanelPaint.shader = fdPanelShader
-
-    c.drawPath(
-        folderPanelPath(),
-        folderPanelPaint
+    // Cristal líquido (refracta el fondo de pantalla); si no hay, el panel
+    // translúcido de siempre
+    val panelGlass = glass && drawGlass(
+        c,
+        folderPanel.left,
+        folderPanel.top,
+        folderPanel.right,
+        folderPanel.bottom,
+        folderPanel.width() * 0.2f,
+        GLASS_KEY_FOLDER_PANEL,
+        GLASS_WALLPAPER,
+        0,
+        folderPanelPath()
     )
 
-    folderPanelPaint.shader = null
+    if (!panelGlass) {
+        folderPanelPaint.shader = fdPanelShader
+
+        c.drawPath(
+            folderPanelPath(),
+            folderPanelPaint
+        )
+
+        folderPanelPaint.shader = null
+    }
 
     // Borde fino y brillante, más fuerte arriba y abajo (como en iOS 27)
     folderPanelBorderPaint.shader = fdBorderShader

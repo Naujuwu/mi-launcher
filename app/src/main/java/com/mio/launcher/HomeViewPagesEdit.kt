@@ -389,8 +389,10 @@ internal fun HomeView.drawPagesEdit(c: Canvas, t: Float) {
 
     pe.doneRect.set(right - dw, dTop, right, dTop + doneH)
 
-    c.drawRoundRect(pe.doneRect, doneH / 2f, doneH / 2f, menu.panelFill)
-    c.drawRoundRect(pe.doneRect, doneH / 2f, doneH / 2f, menu.panelBorder)
+    if (!drawGlassSurface(c, pe.doneRect, doneH / 2f)) {
+        c.drawRoundRect(pe.doneRect, doneH / 2f, doneH / 2f, menu.panelFill)
+        c.drawRoundRect(pe.doneRect, doneH / 2f, doneH / 2f, menu.panelBorder)
+    }
 
     peDonePaint.typeface = SfFont.bold()
     peDonePaint.textSize = pillBtnText()
@@ -424,12 +426,20 @@ private fun HomeView.drawPageCard(
 ) {
     peTmp.set(left, top, left + cardW, top + cardH)
 
-    peCardFill.color = if (hidden) 0x18FFFFFF else 0x47FFFFFF
-    c.drawRoundRect(peTmp, radius, radius, peCardFill)
+    // Cristal líquido (las páginas ocultas siguen apagadas)
+    val cardGlass = !hidden && drawGlass(
+        c, left, top, left + cardW, top + cardH, radius,
+        15, GLASS_WALLPAPER
+    )
 
-    peCardRim.strokeWidth = dp(1f)
-    peCardRim.color = if (hidden) 0x40FFFFFF else 0x8CFFFFFF.toInt()
-    c.drawRoundRect(peTmp, radius, radius, peCardRim)
+    if (!cardGlass) {
+        peCardFill.color = if (hidden) 0x18FFFFFF else 0x47FFFFFF
+        c.drawRoundRect(peTmp, radius, radius, peCardFill)
+
+        peCardRim.strokeWidth = dp(1f)
+        peCardRim.color = if (hidden) 0x40FFFFFF else 0x8CFFFFFF.toInt()
+        c.drawRoundRect(peTmp, radius, radius, peCardRim)
+    }
 
     drawPageThumbnail(
         c,
@@ -454,12 +464,19 @@ private fun HomeView.drawPageCard(
         ccy + circleD / 2f
     )
 
-    peCardFill.color = if (hidden) 0x1FFFFFFF else 0x66FFFFFF
-    c.drawOval(peTmp, peCardFill)
+    val checkGlass = !hidden && drawGlass(
+        c, peTmp.left, peTmp.top, peTmp.right, peTmp.bottom, circleD / 2f,
+        16, GLASS_WALLPAPER
+    )
 
-    peCardRim.strokeWidth = dp(1f)
-    peCardRim.color = if (hidden) 0x66FFFFFF else 0xB3FFFFFF.toInt()
-    c.drawOval(peTmp, peCardRim)
+    if (!checkGlass) {
+        peCardFill.color = if (hidden) 0x1FFFFFFF else 0x66FFFFFF
+        c.drawOval(peTmp, peCardFill)
+
+        peCardRim.strokeWidth = dp(1f)
+        peCardRim.color = if (hidden) 0x66FFFFFF else 0xB3FFFFFF.toInt()
+        c.drawOval(peTmp, peCardRim)
+    }
 
     if (!hidden) {
         SfSymbols.drawFit(
