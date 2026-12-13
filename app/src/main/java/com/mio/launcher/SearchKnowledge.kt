@@ -1,0 +1,242 @@
+package com.mio.launcher
+
+import android.os.Environment
+import android.util.Log
+import android.util.LruCache
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+
+// "Siri Knowledge" del Spotlight, respondido con la API de Gemini.
+//
+// La clave NO va en el código (el repositorio puede ser público). Se guarda
+// en el teléfono, en un archivo de texto:
+//
+//     /sdcard/MiLauncher/gemini.txt
+//
+//   línea 1: tu clave de API
+//   línea 2 (opcional): el modelo; si falta se usa gemini-flash-latest
+//
+// Sin ese archivo la sección simplemente no aparece y no se envía nada.
+internal class SKnow(
+    val title: String,
+    val kind: String,
+    val desc: String
+)
+
+internal object KnowSearch {
+    private const val TAG = "KnowSearch"
+    private const val DEFAULT_MODEL = "gemini-flash-latest"
+
+    private val cache = LruCache<String, Pair<Long, SKnow>>(60)
+
+    // clave -> hora del último intento (Long.MAX_VALUE = en curso)
+    private val tried = ConcurrentHashMap<String, Long>()
+
+    private val pool = Executors.newSingleThreadExecutor()
+
+    private const val RETRY_MS = 30_000L
+    private const val FRESH_MS = 7 * 24 * 60 * 60_000L
+
+    // Se relee el archivo como mucho cada 10 s
+    @Volatile private var creds: Pair<String, String>? = null
+    @Volatile private var credsStamp = 0L
+
+    private fun credentials(): Pair<String, String>? {
+        val now = System.currentTimeMillis()
+
+        if (now - credsStamp < 10_000L) return creds
+
+        credsStamp = now
+
+        creds = try {
+            val f = File(Environment.getExternalStorageDirectory(), "MiLauncher/gemini.txt")
+
+            if (f.isFile) {
+                val lines = f.readLines().map { it.trim() }.filter { it.isNotEmpty() }
+                val key = lines.getOrNull(0)
+
+                if (key.isNullOrEmpty()) {
+                    null
+                } else {
+                    Pair(key, lines.getOrNull(1) ?: DEFAULT_MODEL)
+                }
+            } else {
+                null
+            }
+        } catch (e: Throwable) {
+            null
+        }
+
+        return creds
+    }
+
+    // Clave de caché de lo escrito, o null si no procede consultar a Gemini
+    fun keyOf(raw: String): String? {
+        val t = raw.trim()
+
+        if (t.length < 3 || t.length > 60) return null
+        if (t.count { it.isLetter() } < 3) return null
+        if (credentials() == null) return null
+
+        return t.lowercase() + "|" + Locale.getDefault().language
+    }
+
+    fun cached(key: String): SKnow? = synchronized(cache) {
+        cache.get(key)
+            ?.takeIf { System.currentTimeMillis() - it.first < FRESH_MS }
+            ?.second
+    }
+
+    // wanted() dice si lo escrito sigue siendo lo buscado; onDone se llama
+    // desde otro hilo cuando hay un dato nuevo en la caché
+    fun request(key: String, query: String, wanted: () -> Boolean, onDone: () -> Unit) {
+        val now = System.currentTimeMillis()
+        val last = tried[key]
+
+        if (last != null && (last == Long.MAX_VALUE || now - last < RETRY_MS)) return
+
+        tried[key] = Long.MAX_VALUE
+
+        pool.execute {
+            var k: SKnow? = null
+
+            try {
+                if (wanted()) k = load(query)
+            } catch (e: Throwable) {
+                Log.w(TAG, "Gemini: " + e.message)
+            }
+
+            val got = k
+
+            if (got != null) {
+                synchronized(cache) {
+                    cache.put(key, Pair(System.currentTimeMillis(), got))
+                }
+
+                tried.remove(key)
+                onDone()
+            } else {
+                tried[key] = System.currentTimeMillis()
+            }
+        }
+    }
+
+    private fun load(query: String): SKnow? {
+        val (apiKey, model) = credentials() ?: return null
+
+        val lang = Locale.getDefault().getDisplayLanguage(Locale.ENGLISH)
+            .ifBlank { "English" }
+
+        val prompt = "You power the \"Siri Knowledge\" card of a phone search bar. " +
+            "The user types a search query. If it clearly refers to ONE well-known " +
+            "real-world subject (person, place, company, brand, product, film, song, " +
+            "book, game, animal, concept, event...), reply with JSON " +
+            "{\"title\": the commonly used proper name, \"kind\": a 1-3 word category, " +
+            "\"desc\": one factual sentence of at most 110 characters}. " +
+            "If the query is a generic phrase, a question, a command, a name nobody " +
+            "would know, gibberish or ambiguous, reply {\"none\": true}. " +
+            "Never invent facts. Write kind and desc in " + lang + "."
+
+        val body = JSONObject()
+            .put(
+                "systemInstruction",
+                JSONObject().put(
+                    "parts", JSONArray().put(JSONObject().put("text", prompt))
+                )
+            )
+            .put(
+                "contents",
+                JSONArray().put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("parts", JSONArray().put(JSONObject().put("text", query)))
+                )
+            )
+            .put(
+                "generationConfig",
+                JSONObject()
+                    .put("temperature", 0.2)
+                    .put("maxOutputTokens", 1024)
+                    .put("responseMimeType", "application/json")
+            )
+
+        val c = URL(
+            "https://generativelanguage.googleapis.com/v1beta/models/" +
+                model + ":generateContent"
+        ).openConnection() as HttpURLConnection
+
+        c.connectTimeout = 6000
+        c.readTimeout = 15000
+        c.requestMethod = "POST"
+        c.doOutput = true
+        c.setRequestProperty("Content-Type", "application/json")
+        c.setRequestProperty("x-goog-api-key", apiKey)
+
+        return try {
+            c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+
+            if (c.responseCode != 200) {
+                val err = try {
+                    c.errorStream?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
+                } catch (e: Throwable) {
+                    ""
+                }
+
+                Log.w(TAG, "HTTP " + c.responseCode + " " + err.take(300))
+
+                null
+            } else {
+                parse(c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
+            }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun parse(resp: String): SKnow? {
+        val parts = JSONObject(resp)
+            .optJSONArray("candidates")
+            ?.optJSONObject(0)
+            ?.optJSONObject("content")
+            ?.optJSONArray("parts") ?: return null
+
+        val sb = StringBuilder()
+
+        for (i in 0 until parts.length()) {
+            val p = parts.optJSONObject(i) ?: continue
+
+            if (p.optBoolean("thought", false)) continue
+
+            sb.append(p.optString("text", ""))
+        }
+
+        val txt = sb.toString()
+            .replace("```json", "")
+            .replace("```", "")
+            .trim()
+
+        if (txt.isEmpty()) return null
+
+        val j = JSONObject(txt)
+
+        // Sin sujeto conocido: se guarda vacío para no volver a preguntar
+        if (j.optBoolean("none", false)) return SKnow("", "", "")
+
+        val title = j.optString("title", "").trim()
+        val desc = j.optString("desc", "").trim()
+
+        if (title.isEmpty() || desc.isEmpty()) return SKnow("", "", "")
+
+        return SKnow(
+            title = title.take(60),
+            kind = j.optString("kind", "").trim().take(30),
+            desc = if (desc.length > 160) desc.take(157) + "…" else desc
+        )
+    }
+}

@@ -109,6 +109,7 @@ internal const val SK_DICT = 14
 internal const val SK_PLACE = 15
 internal const val SK_TOP_PLAY = 16
 internal const val SK_TOP_ACTION = 17
+internal const val SK_KNOW = 18
 
 internal class SItem(
     val kind: Int,
@@ -195,6 +196,9 @@ internal class SearchState {
     // Altura suavizada del teclado
     var imeNow = 0f
 
+    // Vigilante ligero del teclado cuando la pantalla está quieta
+    var idle: Runnable? = null
+
     // Sugerencias
     var suggestPkgs: List<String> = emptyList()
 
@@ -233,6 +237,11 @@ internal class SearchState {
     var dict: SDict? = null
     var dictKey = ""
     var dictRun: Runnable? = null
+
+    // Siri Knowledge (Gemini)
+    var know: SKnow? = null
+    var knowKey = ""
+    var knowRun: Runnable? = null
 
     // Tiempo de la ciudad buscada ("weather in Madrid")
     var weather: SWeather? = null
@@ -396,6 +405,7 @@ internal fun HomeView.openSearch() {
 
     if (menu.open) closeAppMenu()
 
+    s.idle?.let { removeCallbacks(it) }
     s.open = true
     s.more = 0f
     s.moreOn = false
@@ -1726,6 +1736,18 @@ private fun HomeView.searchBuildItems(
     out.add(SItem(SK_HEADER, null, "Suggestions"))
     out.add(SItem(SK_WEB, null, q.trim()))
 
+    // Siri Knowledge: solo si Gemini reconoció un sujeto para lo escrito
+    val kk = KnowSearch.keyOf(q)
+
+    if (calc == null && action == null && wx == null && kk != null &&
+        search.knowKey == kk
+    ) {
+        search.know?.takeIf { it.title.isNotEmpty() }?.let { k ->
+            out.add(SItem(SK_HEADER, null, "Siri Knowledge"))
+            out.add(SItem(SK_KNOW, null, k.title, k))
+        }
+    }
+
     if (people.isNotEmpty()) {
         out.add(SItem(SK_HEADER, "contacts", "Contacts"))
 
@@ -1973,6 +1995,47 @@ private fun HomeView.searchAsync(raw: String) {
             s.weatherRun = run
 
             postDelayed(run, 500)
+        }
+    }
+
+    // Siri Knowledge (Gemini), tras una pausa más larga al teclear
+    val kkey = KnowSearch.keyOf(raw)
+
+    s.knowRun?.let { removeCallbacks(it) }
+    s.knowRun = null
+
+    if (kkey != null && searchCalc(raw) == null && weatherCityOf(raw) == null &&
+        searchParseAction(raw) == null
+    ) {
+        val khit = KnowSearch.cached(kkey)
+
+        if (khit != null) {
+            s.knowKey = kkey
+            s.know = khit
+        } else {
+            val run = Runnable {
+                KnowSearch.request(
+                    kkey,
+                    raw.trim(),
+                    { s.open && KnowSearch.keyOf(s.query) == kkey }
+                ) {
+                    post {
+                        if (s.open && KnowSearch.keyOf(s.query) == kkey) {
+                            s.knowKey = kkey
+                            s.know = KnowSearch.cached(kkey)
+                            s.items = searchBuildItems(
+                                s.query, s.results, s.contacts, s.events
+                            )
+
+                            invalidate()
+                        }
+                    }
+                }
+            }
+
+            s.knowRun = run
+
+            postDelayed(run, 900)
         }
     }
 
@@ -2808,8 +2871,42 @@ internal fun HomeView.drawSearch(c: Canvas, t: Float) {
         it.alpha = t
     }
 
-    // Sigue pidiendo fotogramas mientras esté abierta (teclado en movimiento)
-    if (s.open) postInvalidateOnAnimation()
+    // Solo se piden fotogramas seguidos mientras algo se mueve (teclado,
+    // animación de apertura, dedo sobre la pantalla). Quieta, un vigilante
+    // ligero mira el teclado cada 120 ms y redibuja solo si cambia
+    if (s.open) {
+        val moving = abs(target - s.imeNow) > 0.5f ||
+            s.t < 0.999f ||
+            s.pressKind != 0 ||
+            s.dragged ||
+            s.anim?.isRunning == true
+
+        if (moving) {
+            postInvalidateOnAnimation()
+        } else {
+            searchWatchIdle()
+        }
+    }
+}
+
+private fun HomeView.searchWatchIdle() {
+    val s = search
+
+    s.idle?.let { removeCallbacks(it) }
+
+    val run = Runnable {
+        if (!s.open) return@Runnable
+
+        if (abs(searchImeTarget() - s.imeNow) > 0.5f) {
+            invalidate()
+        } else {
+            searchWatchIdle()
+        }
+    }
+
+    s.idle = run
+
+    postDelayed(run, 120)
 }
 
 private fun HomeView.drawSearchSuggestions(c: Canvas, w: Float, side: Float) {
@@ -2987,6 +3084,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
             SK_INAPP -> dp(54f)
             SK_WEATHER -> dp(112f)
             SK_DICT -> dp(104f)
+            SK_KNOW -> dp(100f)
             SK_PLACE -> dp(112f)
             SK_TOP_PLAY -> dp(118f)
             SK_EVENT -> dp(68f)
@@ -3583,6 +3681,75 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                         top + h / 2f,
                         sRowText
                     )
+
+                    if (i + 1 < n && items[i + 1].kind != SK_HEADER) {
+                        c.drawRect(
+                            textX, top + h - dp(1f),
+                            w - side, top + h, sLine
+                        )
+                    }
+                }
+            }
+
+            SK_KNOW -> {
+                s.rowRects.add(row)
+
+                val k = item.ref as? SKnow
+                val tile = dp(64f)
+                val tileTop = top + (h - tile) / 2f
+                val textX = side + tile + dp(14f)
+                val maxW = w - textX - side
+
+                iconRect.set(side, tileTop, side + tile, tileTop + tile)
+
+                if (visible && k != null) {
+                    // Sin imagen: placa gris con la inicial
+                    sTmp.set(side, tileTop, side + tile, tileTop + tile)
+                    sFill.color = 0x55FFFFFF
+
+                    c.drawRoundRect(sTmp, tile * 0.225f, tile * 0.225f, sFill)
+
+                    sTile.typeface = SfFont.bold()
+                    sTile.textSize = tile * 0.46f
+                    sTile.color = Color.WHITE
+                    sTile.alpha = 235
+
+                    sText(
+                        c,
+                        k.title.take(1).uppercase(),
+                        side + tile / 2f,
+                        tileTop + tile / 2f,
+                        sTile
+                    )
+
+                    sRowText.typeface = SfFont.bold()
+                    sRowText.textSize = dp(19f)
+                    sRowText.alpha = 255
+
+                    sText(c, fitSearchText(k.title, sRowText, maxW), textX, top + dp(22f), sRowText)
+
+                    sSub.typeface = SfFont.regular()
+                    sSub.textSize = dp(15f)
+                    sSub.alpha = 220
+
+                    val lines = sWrap(k.desc, sSub, maxW)
+
+                    for (ln in 0 until min(2, lines.size)) {
+                        val txt = if (ln == 1 && lines.size > 2) {
+                            fitSearchText(lines.subList(1, lines.size).joinToString(" "), sSub, maxW)
+                        } else {
+                            fitSearchText(lines[ln], sSub, maxW)
+                        }
+
+                        sText(c, txt, textX, top + dp(44f) + ln * dp(19f), sSub)
+                    }
+
+                    sSub.textSize = dp(13f)
+                    sSub.alpha = 140
+
+                    val src = if (k.kind.isNotEmpty()) k.kind + " \u00B7 Gemini" else "Gemini"
+
+                    sText(c, fitSearchText(src, sSub, maxW), textX, top + dp(84f), sSub)
 
                     if (i + 1 < n && items[i + 1].kind != SK_HEADER) {
                         c.drawRect(
@@ -4553,6 +4720,8 @@ private fun HomeView.searchTap(e: MotionEvent) {
                     SK_TOP_PLAY -> (item.ref as? PlayHit)?.let { searchOpenPlay(it) }
 
                     SK_HEADER -> item.pkg?.let { searchOpenSource(it) }
+
+                    SK_KNOW -> (item.ref as? SKnow)?.let { searchWeb(it.title) }
 
                     SK_WEB -> searchWeb(s.query)
                 }
