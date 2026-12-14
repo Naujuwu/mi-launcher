@@ -39,7 +39,11 @@ internal class SGame(
     val whenMs: Long,
     val left: SSide,
     val right: SSide,
-    val link: String
+    val link: String,
+    // Para la pantalla de detalle (summary de ESPN)
+    val id: String = "",
+    val path: String = "",
+    val soccer: Boolean = false
 )
 
 private class SBoardEvent(val game: SGame, val homeId: String, val awayId: String)
@@ -432,7 +436,8 @@ internal object SportsData {
                     SBoardEvent(
                         SGame(
                             lg.label, state, status, parseDate(e.optString("date", "")),
-                            left, right, link
+                            left, right, link,
+                            e.optString("id", ""), lg.path, lg.soccer
                         ),
                         home.optJSONObject("team")?.optString("id", "") ?: "",
                         away.optJSONObject("team")?.optString("id", "") ?: ""
@@ -518,7 +523,7 @@ internal object SportsData {
 
 // Escudos: se descargan una vez y se guardan en memoria
 internal object SportsImg {
-    private val cache = LruCache<String, Bitmap>(24)
+    private val cache = LruCache<String, Bitmap>(80)
     private val loading = ConcurrentHashMap.newKeySet<String>()
     private val failedAt = ConcurrentHashMap<String, Long>()
     private val pool = Executors.newFixedThreadPool(2)
