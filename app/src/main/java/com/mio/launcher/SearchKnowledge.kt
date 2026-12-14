@@ -10,6 +10,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
+import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -30,7 +32,9 @@ internal class SKnow(
     val title: String,
     val kind: String,
     val desc: String,
-    val src: String = ""
+    val src: String = "",
+    // Miniatura de Wikipedia (vacía = todavía sin buscar o sin imagen)
+    val image: String = ""
 )
 
 internal object KnowSearch {
@@ -182,12 +186,30 @@ internal object KnowSearch {
                 null
             }
 
+            var shown: SKnow? = null
+
             if (fast != null) {
                 synchronized(cache) { cache.put(key, Pair(System.currentTimeMillis(), fast)) }
 
                 any = true
+                shown = fast
 
                 onDone()
+
+                // Imagen de Wikipedia: la tarjeta ya se ve; la foto llega después
+                if (fast.title.isNotEmpty() && wanted()) {
+                    val img = imageFor(fast.title, fast.kind)
+
+                    if (img.isNotEmpty()) {
+                        val withImg = SKnow(fast.title, fast.kind, fast.desc, fast.src, img)
+
+                        synchronized(cache) { cache.put(key, Pair(System.currentTimeMillis(), withImg)) }
+
+                        shown = withImg
+
+                        onDone()
+                    }
+                }
             }
 
             // 2) Verificada con Google Search: confirma, corrige o quita la tarjeta
@@ -201,7 +223,14 @@ internal object KnowSearch {
                 }
 
                 if (ver != null) {
-                    synchronized(cache) { cache.put(key, Pair(System.currentTimeMillis(), ver)) }
+                    // Si el sujeto es el mismo, se conserva la imagen ya encontrada
+                    var img = if (shown != null && shown.title.equals(ver.title, ignoreCase = true)) shown.image else ""
+
+                    if (img.isEmpty() && ver.title.isNotEmpty()) img = imageFor(ver.title, ver.kind)
+
+                    val fin = if (img.isEmpty()) ver else SKnow(ver.title, ver.kind, ver.desc, ver.src, img)
+
+                    synchronized(cache) { cache.put(key, Pair(System.currentTimeMillis(), fin)) }
 
                     any = true
 
@@ -211,6 +240,94 @@ internal object KnowSearch {
 
             if (any) tried.remove(key) else tried[key] = System.currentTimeMillis()
         }
+    }
+
+    // ── Imagen (miniatura de Wikipedia) ──
+
+    private val imgCache = ConcurrentHashMap<String, String>()
+
+    private fun plain(t: String): String =
+        Normalizer.normalize(t, Normalizer.Form.NFD)
+            .replace(Regex("\\p{M}+"), "")
+            .lowercase()
+            .replace(Regex("[^a-z0-9 ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    // URL de la miniatura del artículo que mejor corresponde, o "" si no hay
+    private fun imageFor(title: String, kind: String): String {
+        val lang = Locale.getDefault().language.ifBlank { "en" }
+        val ck = lang + "|" + title.lowercase() + "|" + kind.lowercase()
+
+        imgCache[ck]?.let { return it }
+
+        var out = ""
+
+        try {
+            val langs = if (lang == "en") listOf("en") else listOf(lang, "en")
+
+            for (lg in langs) {
+                out = wikiThumb(lg, title, kind)
+
+                if (out.isNotEmpty()) break
+            }
+
+            log("Imagen para \"" + title + "\": " + (out.ifEmpty { "ninguna" }))
+        } catch (e: Throwable) {
+            log("Error buscando imagen: " + e.message)
+
+            // No se guarda: se podrá reintentar
+            return ""
+        }
+
+        imgCache[ck] = out
+
+        return out
+    }
+
+    private fun wikiThumb(lang: String, title: String, kind: String): String {
+        val q = URLEncoder.encode((title + " " + kind).trim(), "UTF-8")
+
+        val url = "https://" + lang + ".wikipedia.org/w/api.php?action=query&format=json" +
+            "&generator=search&gsrsearch=" + q + "&gsrlimit=3&gsrnamespace=0" +
+            "&prop=pageimages&piprop=thumbnail&pithumbsize=300&pilicense=any"
+
+        val c = URL(url).openConnection() as HttpURLConnection
+
+        c.connectTimeout = 6000
+        c.readTimeout = 10000
+        c.setRequestProperty("User-Agent", "MiLauncher/1.0 (Android launcher; Spotlight)")
+
+        try {
+            if (c.responseCode != 200) return ""
+
+            val pages = JSONObject(c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
+                .optJSONObject("query")?.optJSONObject("pages") ?: return ""
+
+            val list = ArrayList<JSONObject>()
+            val keys = pages.keys()
+
+            while (keys.hasNext()) {
+                pages.optJSONObject(keys.next())?.let { list.add(it) }
+            }
+
+            list.sortBy { it.optInt("index", 99) }
+
+            val t = plain(title)
+
+            // Solo entre los 2 primeros resultados y que el título de la página
+            // se parezca al sujeto (evita fotos de otra cosa)
+            for (pg in list.take(2)) {
+                val pt = plain(pg.optString("title", ""))
+                val src = pg.optJSONObject("thumbnail")?.optString("source", "") ?: ""
+
+                if (src.isNotEmpty() && t.isNotEmpty() && (pt.contains(t) || t.contains(pt))) return src
+            }
+        } finally {
+            c.disconnect()
+        }
+
+        return ""
     }
 
     private fun load(query: String, search: Boolean): SKnow? {

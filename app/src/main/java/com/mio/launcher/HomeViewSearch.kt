@@ -4219,18 +4219,45 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
                     c.drawRoundRect(sTmp, tile * 0.225f, tile * 0.225f, sFill)
 
-                    sTile.typeface = SfFont.bold()
-                    sTile.textSize = tile * 0.46f
-                    sTile.color = Color.WHITE
-                    sTile.alpha = 235
+                    val kimg = if (k.image.isEmpty()) null
+                        else SportsImg.get(listOf(k.image)) { post { invalidate() } }
 
-                    sText(
-                        c,
-                        k.title.take(1).uppercase(),
-                        side + tile / 2f,
-                        tileTop + tile / 2f,
-                        sTile
-                    )
+                    if (kimg != null && !kimg.isRecycled) {
+                        // Foto de Wikipedia, recortada al cuadrado (más del lado de arriba: rostros)
+                        val sd0 = min(kimg.width, kimg.height)
+                        val sx = (kimg.width - sd0) / 2
+                        val sy = ((kimg.height - sd0) * 0.2f).toInt()
+
+                        sImgSrc.set(sx, sy, sx + sd0, sy + sd0)
+                        sImgDst.set(side, tileTop, side + tile, tileTop + tile)
+
+                        sClip.reset()
+                        sClip.addRoundRect(sImgDst, tile * 0.225f, tile * 0.225f, Path.Direction.CW)
+
+                        // Fondo claro por si la imagen tiene transparencia (logos)
+                        sFill.color = 0xFFF2F2F7.toInt()
+
+                        c.drawRoundRect(sImgDst, tile * 0.225f, tile * 0.225f, sFill)
+
+                        val svK = c.save()
+
+                        c.clipPath(sClip)
+                        c.drawBitmap(kimg, sImgSrc, sImgDst, sBmpPaint)
+                        c.restoreToCount(svK)
+                    } else {
+                        sTile.typeface = SfFont.bold()
+                        sTile.textSize = tile * 0.46f
+                        sTile.color = Color.WHITE
+                        sTile.alpha = 235
+
+                        sText(
+                            c,
+                            k.title.take(1).uppercase(),
+                            side + tile / 2f,
+                            tileTop + tile / 2f,
+                            sTile
+                        )
+                    }
 
                     sRowText.typeface = SfFont.bold()
                     sRowText.textSize = dp(19f)
