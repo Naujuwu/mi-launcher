@@ -2367,30 +2367,30 @@ private fun HomeView.searchAsync(raw: String) {
     }
 
     // Jugador (ESPN): Top Hit con foto, dorsal, posición y equipo
-    val pkey = PlayerSearch.keyOf(raw)
+    val plkey = PlayerSearch.keyOf(raw)
 
     s.playerRun?.let { removeCallbacks(it) }
     s.playerRun = null
 
-    if (pkey != null && !strongApp && searchCalc(raw) == null &&
+    if (plkey != null && !strongApp && searchCalc(raw) == null &&
         searchParseAction(raw) == null && weatherCityOf(raw) == null
     ) {
-        val phit = PlayerSearch.cached(pkey)
+        val phit = PlayerSearch.cached(plkey)
 
         if (phit != null) {
-            s.playerKey = pkey
+            s.playerKey = plkey
             s.player = phit.second
         } else {
             val run = Runnable {
                 PlayerSearch.request(
-                    pkey,
+                    plkey,
                     raw.trim(),
-                    { s.open && PlayerSearch.keyOf(s.query) == pkey }
+                    { s.open && PlayerSearch.keyOf(s.query) == plkey }
                 ) {
                     post {
-                        if (s.open && PlayerSearch.keyOf(s.query) == pkey) {
-                            s.playerKey = pkey
-                            s.player = PlayerSearch.cached(pkey)?.second
+                        if (s.open && PlayerSearch.keyOf(s.query) == plkey) {
+                            s.playerKey = plkey
+                            s.player = PlayerSearch.cached(plkey)?.second
                             s.items = searchBuildItems(
                                 s.query, s.results, s.contacts, s.events
                             )
