@@ -47,6 +47,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.VelocityTracker
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -257,6 +258,14 @@ internal class SearchState {
     var lastX = 0f
     val imgRect = RectF()
     var imgFling: ValueAnimator? = null
+
+    // Pantalla de detalle de un partido (segunda fase del Top Hit deportivo)
+    var detail: SGame? = null
+    var detailData: SGameDetail? = null
+    var savedScroll = 0f
+    var detailRun: Runnable? = null
+    val detailBack = RectF()
+    val detailActs = ArrayList<RectF>()
 
     // Deportes (ESPN)
     var sport: SGame? = null
@@ -474,6 +483,13 @@ internal fun HomeView.closeSearch(animated: Boolean = true) {
     val s = search
 
     if (!s.open && s.t <= 0.001f) return
+
+    // Atrás desde el detalle de un partido vuelve a los resultados
+    if (animated && s.detail != null) {
+        searchCloseDetail(true)
+
+        return
+    }
 
     s.open = false
     s.pressKind = 0
@@ -2667,6 +2683,13 @@ private fun HomeView.searchSms(ct: SContact) {
 private fun HomeView.searchApplyQuery(q: String) {
     val s = search
 
+    if (s.detail != null) {
+        s.detail = null
+        s.detailData = null
+        s.detailRun?.let { removeCallbacks(it) }
+        s.detailRun = null
+    }
+
     s.query = q
     s.results = if (q.isBlank()) emptyList() else searchCompute(q)
 
@@ -2779,7 +2802,7 @@ private fun HomeView.searchSubmit() {
         } else if (top.kind == SK_WEATHER) {
             searchWeb(s.query)
         } else if (top.kind == SK_TOP_SPORT) {
-            (top.ref as? SGame)?.let { searchOpenGame(it) }
+            (top.ref as? SGame)?.let { searchOpenDetail(it) }
         } else if (top.kind == SK_TOP_ACTION) {
             (top.ref as? SAction)?.let { searchRunAction(it) }
         } else if (top.kind == SK_TOP_SETTING) {
@@ -2937,6 +2960,10 @@ private fun HomeView.searchStopInput() {
     s.events = emptyList()
     s.shortcuts = emptyList()
     s.shortcutsPkg = null
+    s.detail = null
+    s.detailData = null
+    s.detailRun?.let { removeCallbacks(it) }
+    s.detailRun = null
     searchPlayReset()
     s.asyncGen++
 }
@@ -3140,7 +3167,9 @@ internal fun HomeView.drawSearch(c: Canvas, t: Float) {
     s.btnMsg.setEmpty()
     s.btnCall.setEmpty()
 
-    if (blank) {
+    if (s.detail != null) {
+        drawSearchDetail(c, w, side)
+    } else if (blank) {
         drawSearchSuggestions(c, w, side)
     } else {
         drawSearchResults(c, w, side)
@@ -3155,6 +3184,7 @@ internal fun HomeView.drawSearch(c: Canvas, t: Float) {
         it.translationX = x + s.fieldRect.left + dp(41f)
         it.translationY = y + s.fieldRect.top + (s.fieldRect.height() - dp(48f)) / 2f
         it.alpha = t
+        it.visibility = if (s.detail != null) View.INVISIBLE else View.VISIBLE
     }
 
     // Solo se piden fotogramas seguidos mientras algo se mueve (teclado,
@@ -4966,23 +4996,53 @@ private fun HomeView.drawSearchField(c: Canvas) {
 
     sGlass(c, r, r.height() / 2f, 0x3C)
 
-    // Lupa
-    SfSymbols.draw(
-        c,
-        "magnifyingglass",
-        r.left + dp(22f),
-        r.centerY(),
-        dp(20f),
-        Color.WHITE,
-        205,
-        0.05f
-    )
+    val det = s.detail
+
+    s.detailBack.setEmpty()
+
+    if (det != null) {
+        // Atrás, icono y título del partido
+        s.detailBack.set(r.left, r.top, r.left + dp(56f), r.bottom)
+
+        SfSymbols.drawFit(
+            c, "chevron.left", r.left + dp(26f), r.centerY(), dp(20f), Color.WHITE, 230
+        )
+
+        sRowText.typeface = SfFont.regular()
+        sRowText.textSize = dp(21f)
+        sRowText.alpha = 255
+
+        val title = det.left.name + " vs " + det.right.name
+        val maxT = r.width() - dp(56f) - dp(56f) - dp(30f)
+        val shown = fitSearchText(title, sRowText, maxT)
+        val tw = sRowText.measureText(shown)
+        val tx = r.centerX() - tw / 2f + dp(14f)
+
+        SfSymbols.drawFit(
+            c, "sportscourt.fill", tx - dp(16f), r.centerY(), dp(20f), Color.WHITE, 235
+        )
+
+        sText(c, shown, tx, r.centerY(), sRowText)
+    } else {
+        // Lupa
+        SfSymbols.draw(
+            c,
+            "magnifyingglass",
+            r.left + dp(22f),
+            r.centerY(),
+            dp(20f),
+            Color.WHITE,
+            205,
+            0.05f
+        )
+    }
 
     // Autocompletado "— Open" tras el texto cuando hay una app coincidente
     val edit = s.edit
 
     if (
         edit != null &&
+        det == null &&
         s.query.isNotBlank() &&
         s.items.any {
             it.kind == SK_TOP || it.kind == SK_TOP_CONTACT ||
@@ -5161,6 +5221,18 @@ internal fun HomeView.handleSearchTouch(e: MotionEvent): Boolean {
             val m = dp(6f)
 
             when {
+                s.detail != null && s.clearRect.hitExpanded(e.x, e.y, 0f) -> s.pressKind = 2
+
+                s.detail != null && s.detailBack.hitExpanded(e.x, e.y, 0f) -> s.pressKind = 12
+
+                s.detail != null && searchDetailActAt(e.x, e.y) >= 0 -> {
+                    s.pressKind = 13
+                    s.pressIdx = searchDetailActAt(e.x, e.y)
+                }
+
+                s.detail != null -> {
+                }
+
                 s.clearRect.hitExpanded(e.x, e.y, 0f) -> s.pressKind = 2
 
                 s.micRect.hitExpanded(e.x, e.y, 0f) -> s.pressKind = 3
@@ -5293,7 +5365,15 @@ private fun HomeView.searchTap(e: MotionEvent) {
     when (s.pressKind) {
         1 -> searchToggleMore()
 
-        2 -> s.edit?.setText("")
+        2 -> {
+            if (s.detail != null) searchCloseDetail(false)
+
+            s.edit?.setText("")
+        }
+
+        12 -> searchCloseDetail(true)
+
+        13 -> searchDetailAction(s.pressIdx)
 
         3 -> searchVoice()
 
@@ -5337,7 +5417,7 @@ private fun HomeView.searchTap(e: MotionEvent) {
 
                     SK_TOP_ACTION -> (item.ref as? SAction)?.let { searchRunAction(it) }
 
-                    SK_TOP_SPORT -> (item.ref as? SGame)?.let { searchOpenGame(it) }
+                    SK_TOP_SPORT -> (item.ref as? SGame)?.let { searchOpenDetail(it) }
 
                     SK_TOP_CONTACT, SK_CONTACT ->
                         (item.ref as? SContact)?.let { searchOpenContact(it) }
@@ -5445,6 +5525,481 @@ private fun HomeView.searchImgFling() {
 
     s.imgFling = a
     a.start()
+}
+
+// ── Detalle de un partido (segunda fase) ──
+
+private fun HomeView.searchOpenDetail(g: SGame) {
+    if (g.id.isEmpty()) {
+        searchOpenGame(g)
+
+        return
+    }
+
+    val s = search
+
+    s.savedScroll = s.scroll
+    s.scroll = 0f
+    s.fling?.cancel()
+    s.detail = g
+    s.detailData = GameDetail.cached(g.id)
+
+    // Sin teclado, como en iOS
+    s.edit?.let {
+        try {
+            val imm = act.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+
+            imm.hideSoftInputFromWindow(it.windowToken, 0)
+        } catch (e: Throwable) {
+        }
+    }
+
+    searchDetailLoad(g)
+
+    // Mientras el partido está en vivo se actualiza cada 25 s
+    s.detailRun?.let { removeCallbacks(it) }
+
+    val run = object : Runnable {
+        override fun run() {
+            if (!s.open || s.detail !== g) return
+
+            if ((s.detailData?.state ?: g.state) == "in") searchDetailLoad(g)
+
+            postDelayed(this, 25_000L)
+        }
+    }
+
+    s.detailRun = run
+
+    postDelayed(run, 25_000L)
+
+    invalidate()
+}
+
+private fun HomeView.searchDetailLoad(g: SGame) {
+    val s = search
+
+    GameDetail.request(g, { s.open && s.detail === g }) {
+        post {
+            if (s.open && s.detail === g) {
+                s.detailData = GameDetail.cached(g.id)
+
+                invalidate()
+            }
+        }
+    }
+}
+
+private fun HomeView.searchCloseDetail(showKeyboard: Boolean) {
+    val s = search
+
+    s.detail = null
+    s.detailData = null
+    s.detailRun?.let { removeCallbacks(it) }
+    s.detailRun = null
+    s.scroll = s.savedScroll
+
+    if (showKeyboard) searchShowKeyboard()
+
+    invalidate()
+}
+
+private fun HomeView.searchDetailActAt(x: Float, y: Float): Int {
+    val s = search
+
+    for (i in s.detailActs.indices) {
+        if (s.detailActs[i].contains(x, y)) return i
+    }
+
+    return -1
+}
+
+private fun HomeView.searchFollowed(g: SGame): Boolean =
+    act.getSharedPreferences("layout", Context.MODE_PRIVATE)
+        .getStringSet("followedGames", emptySet())?.contains(g.id) == true
+
+private fun HomeView.searchDetailAction(i: Int) {
+    val g = search.detail ?: return
+
+    when (i) {
+        // Dónde verlo y jugada por jugada: la página del partido en ESPN
+        0, 1 -> searchOpenGame(g)
+
+        2 -> {
+            val prefs = act.getSharedPreferences("layout", Context.MODE_PRIVATE)
+            val set = HashSet(prefs.getStringSet("followedGames", emptySet()) ?: emptySet())
+
+            if (!set.add(g.id)) set.remove(g.id)
+
+            prefs.edit().putStringSet("followedGames", set).apply()
+
+            invalidate()
+        }
+    }
+}
+
+private fun HomeView.drawCircleBitmap(c: Canvas, url: String, cx: Float, cy: Float, d: Float) {
+    val r = d / 2f
+
+    sClip.reset()
+    sClip.addCircle(cx, cy, r, Path.Direction.CW)
+
+    val sv = c.save()
+
+    c.clipPath(sClip)
+
+    val bmp = if (url.isEmpty()) null else SportsImg.get(listOf(url)) { post { invalidate() } }
+
+    sImgDst.set(cx - r, cy - r, cx + r, cy + r)
+
+    if (bmp != null && !bmp.isRecycled) {
+        val sd = min(bmp.width, bmp.height)
+        val sx = (bmp.width - sd) / 2
+        val sy = (bmp.height - sd) / 2
+
+        sImgSrc.set(sx, sy, sx + sd, sy + sd)
+
+        sFill.color = 0x33FFFFFF
+
+        c.drawCircle(cx, cy, r, sFill)
+        c.drawBitmap(bmp, sImgSrc, sImgDst, sBmpPaint)
+    } else {
+        sFill.color = 0x33FFFFFF
+
+        c.drawCircle(cx, cy, r, sFill)
+    }
+
+    c.restoreToCount(sv)
+}
+
+private fun HomeView.drawSearchDetail(c: Canvas, w: Float, side: Float) {
+    val s = search
+    val g = s.detail ?: return
+    val d = s.detailData
+
+    s.detailActs.clear()
+    s.rowRects.clear()
+    s.iconRects.clear()
+    s.shortRects.clear()
+    s.placeBtns.clear()
+    s.placeBtnCodes.clear()
+    s.imgRect.setEmpty()
+
+    val originY = topInset + dp(10f)
+    val viewBottom = s.fieldRect.top - dp(10f)
+    val drawBottom = s.fieldRect.bottom
+
+    val m = dp(8f)
+    val padX = m + dp(16f)
+    val right = w - m - dp(16f)
+
+    // Altura total del contenido
+    val hasTable = d != null && d.heads.isNotEmpty()
+    val hHeader = dp(176f)
+    val hTable = if (hasTable) dp(40f) + dp(46f) * 2f + dp(2f) else 0f
+    val hVenue = if (d != null && d.venue.isNotEmpty()) dp(52f) else 0f
+    val hActs = dp(76f) * 3f
+
+    var hTables = 0f
+
+    d?.tables?.forEach { t -> hTables += dp(64f) + dp(46f) + dp(52f) * t.rows.size }
+
+    val total = hHeader + hTable + hVenue + hActs + hTables + dp(14f)
+
+    s.panelRect.set(0f, topInset + 0f, w, viewBottom)
+    s.maxScroll = max(0f, originY + total + dp(24f) - viewBottom)
+    s.scroll = s.scroll.coerceIn(0f, s.maxScroll)
+
+    val sv = c.save()
+
+    c.clipRect(0f, 0f, w, drawBottom)
+
+    val top0 = originY - s.scroll
+
+    // Hoja oscura de cristal
+    val sheet = RectF(m, top0, w - m, top0 + total)
+
+    sGlass(c, sheet, dp(30f), 0x34)
+
+    sFill.color = 0x8C000000.toInt()
+
+    c.drawRoundRect(sheet, dp(30f), dp(30f), sFill)
+
+    var y = top0
+
+    // ── Marcador ──
+    val lx = w * 0.2f
+    val rx = w * 0.8f
+    val mx = w / 2f
+
+    drawSportLogo(c, g.left.logos, lx, y + dp(18f), dp(66f))
+    drawSportLogo(c, g.right.logos, rx, y + dp(18f), dp(66f))
+
+    for (k in 0..1) {
+        val sd = if (k == 0) g.left else g.right
+        val x = if (k == 0) lx else rx
+
+        sTile.typeface = SfFont.bold()
+        sTile.textSize = dp(20f)
+        sTile.color = Color.WHITE
+        sTile.alpha = 255
+
+        sText(c, fitSearchText(sd.name, sTile, w * 0.3f), x, y + dp(112f), sTile)
+
+        if (sd.record.isNotEmpty()) {
+            sTile.typeface = SfFont.regular()
+            sTile.textSize = dp(16f)
+            sTile.alpha = 150
+
+            sText(c, fitSearchText(sd.record, sTile, w * 0.3f), x, y + dp(138f), sTile)
+        }
+    }
+
+    val state = d?.state ?: g.state
+    val status = d?.status ?: g.status
+
+    if (state == "pre") {
+        val day = java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault())
+            .format(java.util.Date(g.whenMs))
+
+        sTile.typeface = SfFont.bold()
+        sTile.textSize = dp(34f)
+        sTile.color = Color.WHITE
+        sTile.alpha = 255
+
+        sText(
+            c,
+            java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+                .format(java.util.Date(g.whenMs)),
+            mx, y + dp(58f), sTile
+        )
+
+        sTile.typeface = SfFont.regular()
+        sTile.textSize = dp(16f)
+        sTile.alpha = 150
+
+        sText(c, day, mx, y + dp(104f), sTile)
+    } else {
+        val ls = d?.leftScore?.ifEmpty { null } ?: g.left.score
+        val rs = d?.rightScore?.ifEmpty { null } ?: g.right.score
+
+        sTile.typeface = SfFont.bold()
+        sTile.textSize = dp(46f)
+        sTile.color = Color.WHITE
+        sTile.alpha = 255
+
+        sText(c, "$ls \u2013 $rs", mx, y + dp(58f), sTile)
+
+        sTile.typeface = SfFont.regular()
+        sTile.textSize = dp(16f)
+        sTile.alpha = 150
+
+        sText(c, fitSearchText(status, sTile, w * 0.36f), mx, y + dp(104f), sTile)
+
+        if (state == "in") {
+            val pw = dp(56f)
+            val ph = dp(24f)
+
+            sTmp.set(mx - pw / 2f, y + dp(132f) - ph / 2f, mx + pw / 2f, y + dp(132f) + ph / 2f)
+            sFill.color = 0x40FFFFFF
+
+            c.drawRoundRect(sTmp, ph / 2f, ph / 2f, sFill)
+
+            sTile.typeface = SfFont.bold()
+            sTile.textSize = dp(13f)
+            sTile.color = Color.WHITE
+            sTile.alpha = 235
+
+            sText(c, "LIVE", mx, y + dp(132f), sTile)
+        }
+    }
+
+    y += hHeader
+
+    c.drawRect(m, y, w - m, y + dp(1f), sLine)
+
+    // ── Tabla por entradas / cuartos ──
+    if (hasTable && d != null) {
+        val n = d.heads.size
+        val x0 = padX + dp(84f)
+        val cw = (right - x0) / n
+
+        for (j in 0 until n) {
+            val tailCol = j >= n - d.boldTail
+            val cx = x0 + cw * j + cw / 2f
+
+            sTile.typeface = if (tailCol) SfFont.bold() else SfFont.regular()
+            sTile.textSize = dp(if (n > 10) 15f else 17f)
+            sTile.color = Color.WHITE
+            sTile.alpha = if (tailCol) 255 else 150
+
+            sText(c, d.heads[j], cx, y + dp(22f), sTile)
+        }
+
+        for (k in 0..1) {
+            val sd = if (k == 0) g.left else g.right
+            val vals = if (k == 0) d.leftVals else d.rightVals
+            val cy = y + dp(40f) + dp(46f) * k + dp(23f)
+
+            sRowText.typeface = SfFont.bold()
+            sRowText.textSize = dp(19f)
+            sRowText.alpha = 255
+
+            sText(c, fitSearchText(sd.name, sRowText, dp(80f)), padX, cy, sRowText)
+
+            for (j in 0 until n) {
+                val tailCol = j >= n - d.boldTail
+                val cx = x0 + cw * j + cw / 2f
+
+                sTile.typeface = if (tailCol) SfFont.bold() else SfFont.regular()
+                sTile.textSize = dp(if (n > 10) 17f else 19f)
+                sTile.color = Color.WHITE
+                sTile.alpha = 255
+
+                sText(c, vals.getOrElse(j) { "" }, cx, cy, sTile)
+            }
+
+            c.drawRect(m, cy + dp(23f), w - m, cy + dp(23f) + dp(1f), sLine)
+        }
+
+        y += hTable
+    }
+
+    // ── Estadio ──
+    if (d != null && d.venue.isNotEmpty()) {
+        sSub.typeface = SfFont.regular()
+        sSub.textSize = dp(18f)
+        sSub.alpha = 150
+
+        sText(c, fitSearchText(d.venue, sSub, right - padX), padX, y + dp(26f), sSub)
+
+        c.drawRect(m, y + hVenue - dp(1f), w - m, y + hVenue, sLine)
+
+        y += hVenue
+    }
+
+    // ── Acciones ──
+    val followed = searchFollowed(g)
+
+    for (k in 0..2) {
+        val rowTop = y + dp(76f) * k
+        val cy = rowTop + dp(38f)
+
+        val title = when (k) {
+            0 -> "Watch game"
+            1 -> "Open play-by-play"
+            else -> if (followed) "Following" else "Follow"
+        }
+
+        val sub = when (k) {
+            0 -> d?.watch?.ifEmpty { null } ?: "ESPN"
+            1 -> "ESPN"
+            else -> if (followed) "You follow this game" else "Get live updates for this game"
+        }
+
+        val sym = when (k) {
+            0 -> "tv.fill"
+            1 -> "play.rectangle.fill"
+            else -> if (followed) "checkmark.circle.fill" else "bell.fill"
+        }
+
+        val tile = dp(46f)
+
+        sTmp.set(padX, cy - tile / 2f, padX + tile, cy + tile / 2f)
+        sFill.color = 0x2EFFFFFF
+
+        c.drawRoundRect(sTmp, dp(11f), dp(11f), sFill)
+
+        SfSymbols.drawFit(c, sym, padX + tile / 2f, cy, dp(24f), Color.WHITE, 255)
+
+        sRowText.typeface = SfFont.bold()
+        sRowText.textSize = dp(21f)
+        sRowText.alpha = 255
+
+        sText(c, title, padX + tile + dp(14f), cy - dp(12f), sRowText)
+
+        sSub.typeface = SfFont.regular()
+        sSub.textSize = dp(17f)
+        sSub.alpha = 165
+
+        sText(
+            c,
+            fitSearchText(sub, sSub, right - padX - tile - dp(14f)),
+            padX + tile + dp(14f),
+            cy + dp(14f),
+            sSub
+        )
+
+        s.detailActs.add(RectF(m, rowTop, w - m, rowTop + dp(76f)))
+
+        if (k < 2) {
+            c.drawRect(padX + tile + dp(14f), rowTop + dp(76f) - dp(1f), w - m, rowTop + dp(76f), sLine)
+        }
+    }
+
+    y += hActs
+
+    // ── Estadísticas de jugadores ──
+    d?.tables?.forEach { t ->
+        c.drawRect(m, y, w - m, y + dp(1f), sLine)
+
+        sSub.typeface = SfFont.regular()
+        sSub.textSize = dp(18f)
+        sSub.alpha = 150
+
+        sText(c, fitSearchText(t.title, sSub, right - padX), padX, y + dp(36f), sSub)
+
+        y += dp(64f)
+
+        c.drawRect(m, y, w - m, y + dp(1f), sLine)
+
+        val nameX = padX + dp(52f)
+        val x0 = w * 0.56f
+        val cw = (right - x0) / t.cols.size
+
+        sSub.textSize = dp(17f)
+        sSub.alpha = 150
+
+        sText(c, t.head, nameX, y + dp(23f), sSub)
+
+        for (j in t.cols.indices) {
+            sTile.typeface = SfFont.regular()
+            sTile.textSize = dp(17f)
+            sTile.color = Color.WHITE
+            sTile.alpha = 150
+
+            sText(c, t.cols[j], x0 + cw * j + cw / 2f, y + dp(23f), sTile)
+        }
+
+        y += dp(46f)
+
+        for (row in t.rows) {
+            c.drawRect(m, y, w - m, y + dp(1f), sLine)
+
+            val cy = y + dp(26f)
+
+            drawCircleBitmap(c, row.photo, padX + dp(18f), cy, dp(34f))
+
+            sRowText.typeface = SfFont.regular()
+            sRowText.textSize = dp(19f)
+            sRowText.alpha = 255
+
+            sText(c, fitSearchText(row.name, sRowText, x0 - nameX - dp(6f)), nameX, cy, sRowText)
+
+            for (j in row.vals.indices) {
+                sTile.typeface = SfFont.regular()
+                sTile.textSize = dp(19f)
+                sTile.color = Color.WHITE
+                sTile.alpha = 255
+
+                sText(c, row.vals[j], x0 + cw * j + cw / 2f, cy, sTile)
+            }
+
+            y += dp(52f)
+        }
+    }
+
+    c.restoreToCount(sv)
 }
 
 private fun HomeView.searchFling() {
