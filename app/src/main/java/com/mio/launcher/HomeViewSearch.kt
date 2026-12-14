@@ -112,6 +112,7 @@ internal const val SK_TOP_PLAY = 16
 internal const val SK_TOP_ACTION = 17
 internal const val SK_KNOW = 18
 internal const val SK_TOP_SPORT = 19
+internal const val SK_TOP_PLAYER = 25
 internal const val SK_IMAGES = 20
 internal const val SK_SITE = 21
 internal const val SK_SECTION_MORE = 22
@@ -270,6 +271,11 @@ internal class SearchState {
     var detailRun: Runnable? = null
     val detailBack = RectF()
     val detailActs = ArrayList<RectF>()
+
+    // Jugador del Top Hit (ESPN)
+    var player: SPlayer? = null
+    var playerKey = ""
+    var playerRun: Runnable? = null
 
     // Deportes (ESPN)
     var sport: SGame? = null
@@ -1126,6 +1132,20 @@ private fun HomeView.searchOpenGame(g: SGame) {
     }
 }
 
+private fun HomeView.searchOpenPlayer(p: SPlayer) {
+    if (p.url.isEmpty()) return
+
+    closeSearch(animated = false)
+
+    try {
+        act.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(p.url))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    } catch (e: Throwable) {
+    }
+}
+
 private val sLogo = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
 private fun HomeView.drawSportLogo(c: Canvas, logos: List<String>, cx: Float, top: Float, size: Float) {
@@ -1871,6 +1891,10 @@ private fun HomeView.searchBuildItems(
         search.sportKey == SportsData.keyOf(q)
     ) search.sport else null
 
+    val playerHit = if (calc == null && action == null && game == null &&
+        search.playerKey == PlayerSearch.keyOf(q)
+    ) search.player else null
+
     val wx = weatherCityOf(q)?.let { city ->
         search.weather?.takeIf { search.weatherKey == city.lowercase() }
     }
@@ -1883,6 +1907,11 @@ private fun HomeView.searchBuildItems(
         top = SItem(SK_TOP_ACTION, null, action.title, action)
     } else if (game != null) {
         top = SItem(SK_TOP_SPORT, null, game.left.name + " vs " + game.right.name, game)
+    } else if (
+        playerHit != null && !strong &&
+        contacts.isEmpty() && events.isEmpty() && sets.isEmpty()
+    ) {
+        top = SItem(SK_TOP_PLAYER, null, playerHit.name, playerHit)
     } else if (
         dictHit != null && !strong &&
         contacts.isEmpty() && events.isEmpty() && sets.isEmpty()
@@ -2334,6 +2363,47 @@ private fun HomeView.searchAsync(raw: String) {
             s.placeRun = run
 
             postDelayed(run, 900)
+        }
+    }
+
+    // Jugador (ESPN): Top Hit con foto, dorsal, posición y equipo
+    val pkey = PlayerSearch.keyOf(raw)
+
+    s.playerRun?.let { removeCallbacks(it) }
+    s.playerRun = null
+
+    if (pkey != null && !strongApp && searchCalc(raw) == null &&
+        searchParseAction(raw) == null && weatherCityOf(raw) == null
+    ) {
+        val phit = PlayerSearch.cached(pkey)
+
+        if (phit != null) {
+            s.playerKey = pkey
+            s.player = phit.second
+        } else {
+            val run = Runnable {
+                PlayerSearch.request(
+                    pkey,
+                    raw.trim(),
+                    { s.open && PlayerSearch.keyOf(s.query) == pkey }
+                ) {
+                    post {
+                        if (s.open && PlayerSearch.keyOf(s.query) == pkey) {
+                            s.playerKey = pkey
+                            s.player = PlayerSearch.cached(pkey)?.second
+                            s.items = searchBuildItems(
+                                s.query, s.results, s.contacts, s.events
+                            )
+
+                            invalidate()
+                        }
+                    }
+                }
+            }
+
+            s.playerRun = run
+
+            postDelayed(run, 700)
         }
     }
 
@@ -2809,7 +2879,7 @@ private fun HomeView.searchSubmit() {
 
     val top = s.items.firstOrNull {
         it.kind == SK_TOP || it.kind == SK_TOP_CONTACT ||
-            it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING || it.kind == SK_TOP_ACTION || it.kind == SK_TOP_SPORT ||
+            it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING || it.kind == SK_TOP_ACTION || it.kind == SK_TOP_SPORT || it.kind == SK_TOP_PLAYER ||
             it.kind == SK_WEATHER || it.kind == SK_TOP_PLAY || it.kind == SK_DICT
     }
 
@@ -2835,6 +2905,8 @@ private fun HomeView.searchSubmit() {
             searchWeb(s.query)
         } else if (top.kind == SK_TOP_SPORT) {
             (top.ref as? SGame)?.let { searchOpenDetail(it) }
+        } else if (top.kind == SK_TOP_PLAYER) {
+            (top.ref as? SPlayer)?.let { searchOpenPlayer(it) }
         } else if (top.kind == SK_TOP_ACTION) {
             (top.ref as? SAction)?.let { searchRunAction(it) }
         } else if (top.kind == SK_TOP_SETTING) {
@@ -3459,12 +3531,13 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
             SK_TOP_CONTACT, SK_CALC, SK_TOP_EVENT, SK_TOP_SETTING, SK_TOP_ACTION -> dp(106f)
             SK_TOP_SPORT -> dp(172f)
+            SK_TOP_PLAYER -> dp(122f)
             SK_WEB -> dp(54f)
             SK_INAPP -> dp(54f)
             SK_WEATHER -> dp(112f)
             SK_DICT -> searchDictHeight(items[i].ref as? SDict, w - side * 2f)
             SK_SECTION_MORE -> (if (i == 0) 0f else dp(16f)) + dp(36f)
-            SK_IMAGES -> dp(110f) * 2f + dp(10f) + dp(20f)
+            SK_IMAGES -> w * 0.187f * 2f + w * 0.02f + dp(20f)
             SK_SITE -> dp(104f)
             SK_MORE_RESULTS -> dp(86f)
             SK_RELATED -> dp(54f)
@@ -3986,6 +4059,109 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 }
             }
 
+            SK_TOP_PLAYER -> {
+                val pl = item.ref as? SPlayer
+                val card = RectF(side + dp(3f), top, w - side - dp(3f), top + h)
+
+                s.rowRects.add(card)
+
+                if (visible && pl != null) {
+                    sGlass(c, card, dp(28f), 0x34)
+
+                    sTmp.set(card)
+                    sFill.color = 0x78000000
+
+                    c.drawRoundRect(sTmp, dp(28f), dp(28f), sFill)
+
+                    val d = dp(84f)
+                    val acx = card.left + dp(18f) + d / 2f
+                    val cy = card.centerY()
+
+                    // Foto redonda (fondo gris mientras carga)
+                    sFill.color = 0xFF4A4A4C.toInt()
+
+                    c.drawCircle(acx, cy, d / 2f, sFill)
+
+                    val hb = SportsImg.get(pl.images) { post { invalidate() } }
+
+                    if (hb != null && !hb.isRecycled) {
+                        val sd0 = min(hb.width, hb.height)
+                        val sx = (hb.width - sd0) / 2
+                        val sy = ((hb.height - sd0) * 0.1f).toInt()
+
+                        sImgSrc.set(sx, sy, sx + sd0, sy + sd0)
+                        sImgDst.set(acx - d / 2f, cy - d / 2f, acx + d / 2f, cy + d / 2f)
+
+                        sClip.reset()
+                        sClip.addCircle(acx, cy, d / 2f, Path.Direction.CW)
+
+                        val svP = c.save()
+
+                        c.clipPath(sClip)
+                        c.drawBitmap(hb, sImgSrc, sImgDst, sBmpPaint)
+                        c.restoreToCount(svP)
+                    }
+
+                    val textX = acx + d / 2f + dp(18f)
+                    val maxW = card.right - dp(18f) - textX
+
+                    val parts = ArrayList<String>()
+
+                    if (pl.jersey.isNotEmpty()) parts.add("#" + pl.jersey)
+                    if (pl.position.isNotEmpty()) parts.add(pl.position)
+                    if (pl.team.isNotEmpty()) parts.add(pl.team)
+
+                    val sub = parts.joinToString(" \u00B7 ")
+
+                    sRowText.typeface = SfFont.bold()
+                    sRowText.textSize = dp(21f)
+                    sRowText.alpha = 255
+
+                    sSub.typeface = SfFont.regular()
+                    sSub.textSize = dp(16f)
+                    sSub.alpha = 175
+
+                    // Subtítulo en hasta 2 líneas
+                    val lines = ArrayList<String>()
+                    var cur = ""
+
+                    for (wd in sub.split(" ")) {
+                        val t = if (cur.isEmpty()) wd else cur + " " + wd
+
+                        if (sSub.measureText(t) <= maxW || cur.isEmpty()) {
+                            cur = t
+                        } else {
+                            lines.add(cur)
+                            cur = wd
+                        }
+                    }
+
+                    if (cur.isNotEmpty()) lines.add(cur)
+
+                    val shown = ArrayList<String>()
+
+                    for (i in 0 until min(2, lines.size)) {
+                        shown.add(
+                            if (i == 1 && lines.size > 2) {
+                                fitSearchText(lines[1] + " \u2026", sSub, maxW)
+                            } else {
+                                fitSearchText(lines[i], sSub, maxW)
+                            }
+                        )
+                    }
+
+                    val lh = dp(21f)
+                    val blockH = dp(26f) + shown.size * lh
+                    val y0 = cy - blockH / 2f
+
+                    sText(c, fitSearchText(pl.name, sRowText, maxW), textX, y0 + dp(13f), sRowText)
+
+                    for (i in shown.indices) {
+                        sText(c, shown[i], textX, y0 + dp(26f) + lh * i + lh / 2f, sSub)
+                    }
+                }
+            }
+
             SK_TOP_CONTACT -> {
                 val ct = item.ref as? SContact
                 val card = RectF(side + dp(3f), top, w - side - dp(3f), top + h)
@@ -4465,8 +4641,8 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 @Suppress("UNCHECKED_CAST")
                 val imgs = item.ref as? List<SImage> ?: emptyList()
 
-                val tile = dp(110f)
-                val gapI = dp(10f)
+                val tile = w * 0.187f
+                val gapI = w * 0.02f
                 val cols = (imgs.size + 1) / 2
                 val contentW = cols * (tile + gapI) - gapI + side * 2f
 
@@ -4476,7 +4652,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 s.imgRect.set(0f, top, w, top + h - dp(20f))
 
                 if (visible) {
-                    val rad = dp(18f)
+                    val rad = tile * 0.16f
 
                     for (idx in imgs.indices) {
                         val row2 = idx / cols
@@ -5196,7 +5372,7 @@ private fun HomeView.drawSearchField(c: Canvas) {
         s.query.isNotBlank() &&
         s.items.any {
             it.kind == SK_TOP || it.kind == SK_TOP_CONTACT ||
-                it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING || it.kind == SK_TOP_ACTION || it.kind == SK_TOP_SPORT ||
+                it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING || it.kind == SK_TOP_ACTION || it.kind == SK_TOP_SPORT || it.kind == SK_TOP_PLAYER ||
                 it.kind == SK_WEATHER || it.kind == SK_TOP_PLAY
         }
     ) {
@@ -5208,7 +5384,7 @@ private fun HomeView.drawSearchField(c: Canvas) {
 
         val topKind = s.items.firstOrNull {
             it.kind == SK_TOP || it.kind == SK_TOP_CONTACT ||
-                it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING || it.kind == SK_TOP_ACTION || it.kind == SK_TOP_SPORT ||
+                it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING || it.kind == SK_TOP_ACTION || it.kind == SK_TOP_SPORT || it.kind == SK_TOP_PLAYER ||
                 it.kind == SK_WEATHER || it.kind == SK_TOP_PLAY
         }?.kind
 
@@ -5569,6 +5745,8 @@ private fun HomeView.searchTap(e: MotionEvent) {
 
                     SK_TOP_SPORT -> (item.ref as? SGame)?.let { searchOpenDetail(it) }
 
+                    SK_TOP_PLAYER -> (item.ref as? SPlayer)?.let { searchOpenPlayer(it) }
+
                     SK_TOP_CONTACT, SK_CONTACT ->
                         (item.ref as? SContact)?.let { searchOpenContact(it) }
 
@@ -5636,8 +5814,8 @@ private fun HomeView.searchImageTap(e: MotionEvent) {
     val imgs = item.ref as? List<SImage> ?: return
 
     val side = dp(17f)
-    val tile = dp(110f)
-    val gapI = dp(10f)
+    val tile = width * 0.187f
+    val gapI = width * 0.02f
     val cols = (imgs.size + 1) / 2
 
     for (idx in imgs.indices) {
