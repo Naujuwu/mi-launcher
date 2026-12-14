@@ -43,7 +43,9 @@ internal class SGame(
     // Para la pantalla de detalle (summary de ESPN)
     val id: String = "",
     val path: String = "",
-    val soccer: Boolean = false
+    val soccer: Boolean = false,
+    // Icono de la liga (esquina inferior derecha de la tarjeta Top Hit)
+    val leagueLogos: List<String> = emptyList()
 )
 
 private class SBoardEvent(val game: SGame, val homeId: String, val awayId: String)
@@ -394,8 +396,10 @@ internal object SportsData {
     }
 
     private fun parseBoard(lg: SLeague, body: String): List<SBoardEvent> {
-        val evs = JSONObject(body).optJSONArray("events") ?: return emptyList()
+        val root = JSONObject(body)
+        val evs = root.optJSONArray("events") ?: return emptyList()
         val out = ArrayList<SBoardEvent>()
+        val leagueLogos = leagueLogos(lg, root)
 
         for (i in 0 until evs.length()) {
             try {
@@ -437,7 +441,7 @@ internal object SportsData {
                         SGame(
                             lg.label, state, status, parseDate(e.optString("date", "")),
                             left, right, link,
-                            e.optString("id", ""), lg.path, lg.soccer
+                            e.optString("id", ""), lg.path, lg.soccer, leagueLogos
                         ),
                         home.optJSONObject("team")?.optString("id", "") ?: "",
                         away.optJSONObject("team")?.optString("id", "") ?: ""
@@ -445,6 +449,50 @@ internal object SportsData {
                 )
             } catch (ex: Throwable) {
             }
+        }
+
+        return out
+    }
+
+    // Icono de la liga: variante oscura primero (la tarjeta es oscura), luego la normal
+    private fun leagueLogos(lg: SLeague, root: JSONObject): List<String> {
+        val dark = ArrayList<String>()
+        val normal = ArrayList<String>()
+
+        try {
+            val logos = root.optJSONArray("leagues")?.optJSONObject(0)?.optJSONArray("logos")
+
+            if (logos != null) {
+                for (i in 0 until logos.length()) {
+                    val o = logos.getJSONObject(i)
+                    val href = o.optString("href", "")
+
+                    if (href.isEmpty()) continue
+
+                    val rel = o.optJSONArray("rel")
+                    var isDark = false
+
+                    if (rel != null) {
+                        for (k in 0 until rel.length()) {
+                            if (rel.optString(k) == "dark") isDark = true
+                        }
+                    }
+
+                    if (isDark) dark.add(href) else normal.add(href)
+                }
+            }
+        } catch (e: Throwable) {
+        }
+
+        val out = ArrayList<String>()
+
+        out.addAll(dark)
+        out.addAll(normal)
+
+        // Respaldo para ligas que no traen logo en el marcador
+        if (out.isEmpty() && (lg.id == "mlb" || lg.id == "nba")) {
+            out.add("https://a.espncdn.com/i/teamlogos/leagues/500-dark/" + lg.id + ".png")
+            out.add("https://a.espncdn.com/i/teamlogos/leagues/500/" + lg.id + ".png")
         }
 
         return out

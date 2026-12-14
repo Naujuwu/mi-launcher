@@ -3885,6 +3885,18 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     sSub.alpha = 95
 
                     sText(c, g.league, card.left + dp(18f), top + h - dp(20f), sSub)
+
+                    // Icono de la liga, abajo a la derecha (como en iOS)
+                    if (g.leagueLogos.isNotEmpty()) {
+                        val ls = dp(26f)
+
+                        drawSportLogo(
+                            c, g.leagueLogos,
+                            card.right - dp(18f) - ls / 2f,
+                            top + h - dp(20f) - ls / 2f,
+                            ls
+                        )
+                    }
                 }
             }
 
