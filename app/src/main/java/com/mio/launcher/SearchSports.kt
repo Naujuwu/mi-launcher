@@ -76,6 +76,27 @@ internal object SportsData {
 
     private val pool = Executors.newSingleThreadExecutor()
 
+    // Diagnóstico: /sdcard/MiLauncher/sports_log.txt (el hilo es único)
+    private val dbg = StringBuilder()
+    @Volatile private var lastErr = ""
+
+    private fun d(msg: String) {
+        dbg.append(msg).append('\n')
+    }
+
+    private fun flushLog() {
+        try {
+            val dir = File(android.os.Environment.getExternalStorageDirectory(), "MiLauncher")
+
+            if (dir.isDirectory) {
+                File(dir, "sports_log.txt").writeText(
+                    SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) + "\n" + dbg
+                )
+            }
+        } catch (e: Throwable) {
+        }
+    }
+
     @Volatile private var index: List<STeam>? = null
     @Volatile private var indexAt = 0L
 
@@ -129,16 +150,30 @@ internal object SportsData {
         pool.execute {
             var ok = false
 
+            dbg.setLength(0)
+            d("Consulta: \"" + key + "\"")
+
             try {
+                if (!wanted()) d("Cancelada: ya no es lo que está escrito")
+
                 if (wanted()) {
-                    val teams = loadIndex(dir).filter { matches(it, key) }.take(6)
+                    val all = loadIndex(dir)
+                    val teams = all.filter { matches(it, key) }.take(6)
+
+                    d("Equipos en el índice: " + all.size)
+                    d("Coincidencias: " + (if (teams.isEmpty()) "ninguna" else teams.joinToString { it.league.id + "/" + it.id + " " + it.names.firstOrNull() }))
+
                     var best: SGame? = null
                     var bestScore = Long.MAX_VALUE
 
                     for (lg in teams.map { it.league }.distinct()) {
                         val ids = teams.filter { it.league === lg }.map { it.id }.toSet()
 
-                        for (ev in board(lg)) {
+                        val evs = board(lg)
+
+                        d("Marcador " + lg.id + ": " + evs.size + " partidos; equipos buscados: " + ids.joinToString())
+
+                        for (ev in evs) {
                             if (ev.homeId !in ids && ev.awayId !in ids) continue
 
                             val sc = rank(ev.game)
@@ -150,13 +185,22 @@ internal object SportsData {
                         }
                     }
 
+                    d(
+                        "Elegido: " + (if (best == null) "ningún partido en la ventana" else
+                            best.left.name + " " + best.left.score + " - " + best.right.score + " " +
+                                best.right.name + " [" + best.state + "] " + best.status)
+                    )
+
                     synchronized(games) { games.put(key, Entry(System.currentTimeMillis(), best)) }
 
                     ok = true
                 }
             } catch (e: Throwable) {
                 Log.w(TAG, "Deportes: " + e.message)
+                d("ERROR: " + e)
             }
+
+            flushLog()
 
             if (ok) {
                 tried.remove(key)
@@ -215,7 +259,13 @@ internal object SportsData {
 
         for (lg in leagues) {
             try {
-                val body = get(BASE + lg.path + "/teams?limit=500") ?: continue
+                val body = get(BASE + lg.path + "/teams?limit=500")
+
+                if (body == null) {
+                    d("Equipos " + lg.id + ": falló (" + lastErr + ")")
+
+                    continue
+                }
                 val teams = JSONObject(body)
                     .getJSONArray("sports").getJSONObject(0)
                     .getJSONArray("leagues").getJSONObject(0)
@@ -242,6 +292,7 @@ internal object SportsData {
                 }
             } catch (e: Throwable) {
                 Log.w(TAG, "Equipos " + lg.id + ": " + e.message)
+                d("Equipos " + lg.id + ": error " + e)
             }
         }
 
@@ -301,7 +352,7 @@ internal object SportsData {
         val to = fmt.format(Date(now + 7 * 24 * 3600_000L))
 
         val body = get(BASE + lg.path + "/scoreboard?dates=" + from + "-" + to + "&limit=300")
-            ?: throw IllegalStateException("sin marcador " + lg.id)
+            ?: throw IllegalStateException("sin marcador " + lg.id + " (" + lastErr + ")")
 
         val list = parseBoard(lg, body)
 
@@ -421,6 +472,8 @@ internal object SportsData {
             if (c.responseCode == 200) {
                 c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
             } else {
+                lastErr = "HTTP " + c.responseCode
+
                 null
             }
         } finally {
