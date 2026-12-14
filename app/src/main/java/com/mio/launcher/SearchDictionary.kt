@@ -14,7 +14,10 @@ internal class SDict(
     val word: String,
     val phonetic: String,
     val pos: String,
-    val def: String
+    val def: String,
+    // Hasta 2 definiciones numeradas, como el Top Hit de iOS
+    val defs: List<String> = listOf(def),
+    val src: String = "Wiktionary"
 )
 
 private val DICT_RE = Regex("^\\p{L}[\\p{L}'-]{1,23}$")
@@ -133,27 +136,51 @@ internal object DictSearch {
             }
         }
 
+        // Sin las barras / / o [ ] que trae la API
+        phonetic = phonetic.trim().trim('/', '[', ']').trim()
+
         val meanings = e.optJSONArray("meanings") ?: return null
+
+        var pos = ""
+        val defs = ArrayList<String>()
 
         for (i in 0 until meanings.length()) {
             val m = meanings.optJSONObject(i) ?: continue
+            val list = m.optJSONArray("definitions") ?: continue
 
-            val def = m.optJSONArray("definitions")
-                ?.optJSONObject(0)
-                ?.optString("definition", "")
-                ?.trim() ?: ""
+            // Del primer significado se toman hasta 2; si solo tiene una,
+            // se completa con la primera de los siguientes
+            val max = if (defs.isEmpty()) 2 else 1
 
-            if (def.isNotEmpty()) {
-                return SDict(
-                    word = e.optString("word", word).ifBlank { word },
-                    phonetic = phonetic.trim(),
-                    pos = m.optString("partOfSpeech", "").trim(),
-                    def = if (def.length > 240) def.take(237) + "…" else def
-                )
+            var taken = 0
+
+            for (k in 0 until list.length()) {
+                if (taken >= max || defs.size >= 2) break
+
+                val d = list.optJSONObject(k)
+                    ?.optString("definition", "")
+                    ?.trim() ?: ""
+
+                if (d.isNotEmpty()) {
+                    if (defs.isEmpty()) pos = m.optString("partOfSpeech", "").trim()
+
+                    defs.add(if (d.length > 200) d.take(197) + "…" else d)
+                    taken++
+                }
             }
+
+            if (defs.size >= 2) break
         }
 
-        return null
+        if (defs.isEmpty()) return null
+
+        return SDict(
+            word = e.optString("word", word).ifBlank { word },
+            phonetic = phonetic,
+            pos = pos,
+            def = defs[0],
+            defs = defs
+        )
     }
 
     private fun get(url: String): String? {

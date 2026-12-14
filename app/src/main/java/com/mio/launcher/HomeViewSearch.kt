@@ -1528,6 +1528,9 @@ private class SCalcParser(private val s: String) {
     var pos = 0
     var ops = 0
 
+    // Cuenta las constantes (π) usadas
+    var consts = 0
+
     fun parse(): Double {
         val v = expr()
 
@@ -1554,9 +1557,18 @@ private class SCalcParser(private val s: String) {
         var v = unary()
 
         while (true) {
-            when (peek()) {
-                '*' -> { pos++; ops++; v *= unary() }
-                '/' -> { pos++; ops++; v /= unary() }
+            val ch = peek()
+
+            when {
+                ch == '*' -> { pos++; ops++; v *= unary() }
+                ch == '/' -> { pos++; ops++; v /= unary() }
+
+                // Multiplicación implícita: 2π, π2, 2(3), (1+2)(3+4)
+                ch == '\u03C0' || ch == '(' || ch.isDigit() || ch == '.' -> {
+                    ops++
+                    v *= unary()
+                }
+
                 else -> return v
             }
         }
@@ -1608,6 +1620,13 @@ private class SCalcParser(private val s: String) {
             return v
         }
 
+        if (peek() == '\u03C0') {
+            pos++
+            consts++
+
+            return Math.PI
+        }
+
         val start = pos
 
         while (pos < s.length && (s[pos].isDigit() || s[pos] == '.')) pos++
@@ -1622,7 +1641,12 @@ private class SCalcParser(private val s: String) {
 private fun searchCalc(raw: String): SCalc? {
     val t = raw.trim()
 
-    if (t.length < 3 || t.length > 80) return null
+    // Conversión de moneda ("100 usd to twd"): misma tarjeta que la calculadora
+    currencyCard(raw)?.let { return it }
+
+    val hasPi = t.contains('\u03C0') || t.contains("pi", ignoreCase = true)
+
+    if (t.length < (if (t.contains('\u03C0')) 1 else if (hasPi) 2 else 3) || t.length > 80) return null
 
     var e = t
         .replace(" ", "")
@@ -1639,9 +1663,12 @@ private fun searchCalc(raw: String): SCalc? {
         e = if (decimalComma) e.replace(',', '.') else e.replace(",", "")
     }
 
-    if (!e.all { it.isDigit() || it in ".+-*/^()%" }) return null
+    // "pi" se escribe como π
+    e = e.replace(Regex("(?i)pi"), "\u03C0")
 
-    if (!e.any { it.isDigit() }) return null
+    if (!e.all { it.isDigit() || it in ".+-*/^()%\u03C0" }) return null
+
+    if (!e.any { it.isDigit() || it == '\u03C0' }) return null
 
     val v: Double
     val parser = SCalcParser(e)
@@ -1652,11 +1679,16 @@ private fun searchCalc(raw: String): SCalc? {
         return null
     }
 
-    if (parser.ops == 0 || v.isNaN() || v.isInfinite() || abs(v) >= 1e300) return null
+    // Un número suelto no es una operación; la constante π sí (solo con el símbolo)
+    if (parser.ops == 0 && !(parser.consts > 0 && t.contains('\u03C0'))) return null
+
+    if (v.isNaN() || v.isInfinite() || abs(v) >= 1e300) return null
 
     val bd = BigDecimal(v).round(MathContext(12)).stripTrailingZeros()
 
-    if (bd.signum() == 0) return SCalc(t, "0", "0")
+    val exprShown = t.replace(Regex("(?i)pi"), "\u03C0")
+
+    if (bd.signum() == 0) return SCalc(exprShown, "0", "0")
 
     val big = abs(v) >= 1e15 || abs(v) < 1e-9
 
@@ -1671,10 +1703,12 @@ private fun searchCalc(raw: String): SCalc? {
         ).format(bd)
     }
 
-    return SCalc(t, shown, raw2)
+    return SCalc(exprShown, shown, raw2)
 }
 
 private fun HomeView.searchCopyCalc(c: SCalc) {
+    if (c.raw.isEmpty()) return
+
     try {
         val cm = act.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
 
@@ -1769,6 +1803,15 @@ private fun HomeView.searchBuildItems(
     // y, si no hay nada de eso, la app que coincide a medias
     val action = if (calc == null) searchParseAction(q) else null
 
+    // Definición de una palabra suelta: Top Hit como en iOS
+    val dw = dictWordOf(q)
+
+    val dictHit = if (calc == null && dw != null && search.dictKey == dw) {
+        search.dict
+    } else {
+        null
+    }
+
     val game = if (calc == null && action == null &&
         search.sportKey == SportsData.keyOf(q)
     ) search.sport else null
@@ -1785,6 +1828,11 @@ private fun HomeView.searchBuildItems(
         top = SItem(SK_TOP_ACTION, null, action.title, action)
     } else if (game != null) {
         top = SItem(SK_TOP_SPORT, null, game.left.name + " vs " + game.right.name, game)
+    } else if (
+        dictHit != null && !strong &&
+        contacts.isEmpty() && events.isEmpty() && sets.isEmpty()
+    ) {
+        top = SItem(SK_DICT, null, dictHit.word, dictHit)
     } else if (
         topApp != null &&
         (strong || (
@@ -1843,15 +1891,6 @@ private fun HomeView.searchBuildItems(
         out.add(SItem(SK_HEADER, "settings", "Settings"))
 
         for (st in sets) out.add(SItem(SK_SETTING, null, st.title, st))
-    }
-
-    val dw = dictWordOf(q)
-
-    if (calc == null && dw != null && search.dictKey == dw) {
-        search.dict?.let { d ->
-            out.add(SItem(SK_HEADER, null, "Dictionary"))
-            out.add(SItem(SK_DICT, null, d.word, d))
-        }
     }
 
     if (apps.isNotEmpty()) {
@@ -2034,6 +2073,23 @@ private fun HomeView.searchAsync(raw: String) {
             s.dictRun = run
 
             postDelayed(run, 600)
+        }
+    }
+
+    // Conversor de moneda: descarga las tasas (una vez por hora)
+    if (currencyQueryOf(raw) != null && !CurrencyRates.fresh()) {
+        CurrencyRates.request(
+            { s.open && currencyQueryOf(s.query) != null }
+        ) {
+            post {
+                if (s.open && currencyQueryOf(s.query) != null) {
+                    s.items = searchBuildItems(
+                        s.query, s.results, s.contacts, s.events
+                    )
+
+                    invalidate()
+                }
+            }
         }
     }
 
@@ -2571,7 +2627,7 @@ private fun HomeView.searchSubmit() {
     val top = s.items.firstOrNull {
         it.kind == SK_TOP || it.kind == SK_TOP_CONTACT ||
             it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING || it.kind == SK_TOP_ACTION || it.kind == SK_TOP_SPORT ||
-            it.kind == SK_WEATHER || it.kind == SK_TOP_PLAY
+            it.kind == SK_WEATHER || it.kind == SK_TOP_PLAY || it.kind == SK_DICT
     }
 
     if (top != null) {
@@ -2590,6 +2646,8 @@ private fun HomeView.searchSubmit() {
             }
         } else if (top.kind == SK_TOP_PLAY) {
             (top.ref as? PlayHit)?.let { searchOpenPlay(it) }
+        } else if (top.kind == SK_DICT) {
+            (top.ref as? SDict)?.let { searchWeb("define " + it.word) }
         } else if (top.kind == SK_WEATHER) {
             searchWeb(s.query)
         } else if (top.kind == SK_TOP_SPORT) {
@@ -3130,6 +3188,35 @@ private fun HomeView.drawSearchSuggestions(c: Canvas, w: Float, side: Float) {
     s.placeBtnCodes.clear()
 }
 
+// Líneas de las definiciones del Top Hit del diccionario (máximo 6)
+private fun HomeView.searchDictLines(d: SDict, maxW: Float): List<String> {
+    sSub.typeface = SfFont.regular()
+    sSub.textSize = dp(17f)
+
+    val all = ArrayList<String>()
+
+    for (i in d.defs.indices) {
+        all.addAll(sWrap((i + 1).toString() + ". " + d.defs[i], sSub, maxW))
+    }
+
+    if (all.size <= 6) return all
+
+    val cut = ArrayList(all.subList(0, 6))
+
+    cut[5] = fitSearchText(cut[5] + " \u2026", sSub, maxW)
+
+    return cut
+}
+
+private fun HomeView.searchDictHeight(d: SDict?, rowW: Float): Float {
+    if (d == null) return dp(104f)
+
+    val maxW = rowW - dp(6f) - dp(36f)
+    val n = max(1, searchDictLines(d, maxW).size)
+
+    return dp(68f) + (n - 1) * dp(22f) + dp(32f) + dp(24f)
+}
+
 private fun fitSearchText(text: String, p: Paint, maxW: Float): String {
     if (p.measureText(text) <= maxW) return text
 
@@ -3184,7 +3271,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
             SK_WEB -> dp(54f)
             SK_INAPP -> dp(54f)
             SK_WEATHER -> dp(112f)
-            SK_DICT -> dp(104f)
+            SK_DICT -> searchDictHeight(items[i].ref as? SDict, w - side * 2f)
             SK_KNOW -> dp(100f)
             SK_PLACE -> dp(112f)
             SK_TOP_PLAY -> dp(118f)
@@ -3977,64 +4064,69 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
             }
 
             SK_DICT -> {
-                s.rowRects.add(row)
+                val card = RectF(side + dp(3f), top, w - side - dp(3f), top + h)
+
+                s.rowRects.add(card)
 
                 val d = item.ref as? SDict
-                val tile = dp(46f)
-                val tileTop = top + dp(14f)
-                val textX = side + tile + dp(14f)
-                val maxW = w - textX - side
-
-                iconRect.set(side, tileTop, side + tile, tileTop + tile)
 
                 if (visible && d != null) {
-                    sTmp.set(side, tileTop, side + tile, tileTop + tile)
-                    sFill.color = 0xFFFF9F0A.toInt()
+                    sGlass(c, card, dp(28f), 0x34)
 
-                    c.drawRoundRect(sTmp, tile * 0.225f, tile * 0.225f, sFill)
+                    val padX = card.left + dp(18f)
+                    val maxW = card.width() - dp(36f)
 
-                    SfSymbols.drawFit(
-                        c,
-                        "book.fill",
-                        side + tile / 2f,
-                        tileTop + tile / 2f,
-                        tile * 0.52f,
-                        Color.WHITE,
-                        255
-                    )
-
-                    // Palabra
+                    // Palabra | pronunciación | categoría
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(19f)
+                    sRowText.textSize = dp(21f)
                     sRowText.alpha = 255
 
-                    sText(c, fitSearchText(d.word, sRowText, maxW), textX, top + dp(26f), sRowText)
+                    val wordTxt = fitSearchText(d.word, sRowText, maxW)
 
-                    // Categoría y pronunciación (tipo de letra del sistema por los símbolos IPA)
-                    val meta = listOf(d.pos, d.phonetic).filter { it.isNotEmpty() }.joinToString("  ")
+                    sText(c, wordTxt, padX, card.top + dp(38f), sRowText)
 
-                    sSub.typeface = android.graphics.Typeface.DEFAULT
-                    sSub.textSize = dp(14f)
-                    sSub.alpha = 165
+                    val meta = listOf(d.phonetic, d.pos)
+                        .filter { it.isNotEmpty() }
+                        .joinToString("  |  ")
 
-                    sText(c, fitSearchText(meta, sSub, maxW), textX, top + dp(47f), sSub)
+                    if (meta.isNotEmpty()) {
+                        val x0 = padX + sRowText.measureText(wordTxt) + dp(8f)
 
-                    // Definición, hasta 2 líneas
-                    sSub.typeface = SfFont.regular()
-                    sSub.textSize = dp(15f)
-                    sSub.alpha = 225
+                        sSub.typeface = android.graphics.Typeface.DEFAULT
+                        sSub.textSize = dp(18f)
+                        sSub.alpha = 215
 
-                    val lines = sWrap(d.def, sSub, maxW)
-
-                    for (ln in 0 until min(2, lines.size)) {
-                        val txt = if (ln == 1 && lines.size > 2) {
-                            fitSearchText(lines.subList(1, lines.size).joinToString(" "), sSub, maxW)
-                        } else {
-                            fitSearchText(lines[ln], sSub, maxW)
-                        }
-
-                        sText(c, txt, textX, top + dp(70f) + ln * dp(19f), sSub)
+                        sText(
+                            c,
+                            fitSearchText("|  " + meta, sSub, card.right - dp(18f) - x0),
+                            x0,
+                            card.top + dp(38f),
+                            sSub
+                        )
                     }
+
+                    // Definiciones numeradas
+                    val lines = searchDictLines(d, maxW)
+
+                    sSub.typeface = SfFont.regular()
+                    sSub.textSize = dp(17f)
+                    sSub.alpha = 235
+
+                    for (ln in lines.indices) {
+                        sText(c, lines[ln], padX, card.top + dp(68f) + ln * dp(22f), sSub)
+                    }
+
+                    // Fuente
+                    sSub.textSize = dp(15f)
+                    sSub.alpha = 130
+
+                    sText(
+                        c,
+                        d.src,
+                        padX,
+                        card.top + dp(68f) + (lines.size - 1) * dp(22f) + dp(32f),
+                        sSub
+                    )
                 }
             }
 
