@@ -1983,17 +1983,6 @@ private fun HomeView.searchBuildItems(
         for (pkg in apps) out.add(SItem(SK_APP, pkg, ""))
     }
 
-    // Play Store: apps que aún no están instaladas
-    if (calc == null && q.isNotBlank() && search.playQuery == q.trim().lowercase()) {
-        val hits = if (top?.kind == SK_TOP_PLAY) playAll.drop(1) else playAll
-
-        if (hits.isNotEmpty()) {
-            out.add(SItem(SK_HEADER, "playstore", searchStoreName()))
-
-            for (hit in hits) out.add(SItem(SK_PLAY, null, hit.title, hit))
-        }
-    }
-
     // Images y Websites (como en iOS)
     val wkey = q.trim().lowercase()
 
@@ -2014,6 +2003,17 @@ private fun HomeView.searchBuildItems(
             }
 
             for (st in shown) out.add(SItem(SK_SITE, null, st.title, st))
+        }
+    }
+
+    // Play Store: apps que aún no están instaladas
+    if (calc == null && q.isNotBlank() && search.playQuery == q.trim().lowercase()) {
+        val hits = if (top?.kind == SK_TOP_PLAY) playAll.drop(1) else playAll
+
+        if (hits.isNotEmpty()) {
+            out.add(SItem(SK_HEADER, "playstore", searchStoreName()))
+
+            for (hit in hits) out.add(SItem(SK_PLAY, null, hit.title, hit))
         }
     }
 
@@ -3586,7 +3586,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     val gap = if (i == 0) 0f else dp(16f)
 
                     sTitle.typeface = SfFont.bold()
-                    sTitle.textSize = dp(17f)
+                    sTitle.textSize = dp(16f)
                     sTitle.alpha = 175
                     sTitle.textAlign = Paint.Align.LEFT
 
@@ -3730,7 +3730,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
                     // Operación
                     sTile.typeface = SfFont.regular()
-                    sTile.textSize = dp(22f)
+                    sTile.textSize = dp(19f)
                     sTile.color = Color.WHITE
                     sTile.alpha = 205
 
@@ -3772,7 +3772,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     drawSafariIcon(c, side, cy, dp(27f))
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(20f)
+                    sRowText.textSize = dp(18f)
                     sRowText.alpha = 255
 
                     sText(
@@ -3834,7 +3834,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     )
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(21f)
+                    sRowText.textSize = dp(19f)
                     sRowText.alpha = 255
 
                     sText(c, fitSearchText(st.title, sRowText, maxW), textX, cy - dp(12f), sRowText)
@@ -3905,7 +3905,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                         }
 
                         sTile.typeface = SfFont.bold()
-                        sTile.textSize = dp(30f)
+                        sTile.textSize = dp(26f)
                         sTile.color = Color.WHITE
                         sTile.alpha = 255
 
@@ -3923,7 +3923,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                         sText(c, whenDay, mx, top + dp(92f), sTile)
                     } else {
                         sTile.typeface = SfFont.bold()
-                        sTile.textSize = dp(42f)
+                        sTile.textSize = dp(36f)
                         sTile.color = Color.WHITE
                         sTile.alpha = 255
 
@@ -4004,7 +4004,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     val maxW = gx - dp(26f) - textX
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(21f)
+                    sRowText.textSize = dp(19f)
                     sRowText.alpha = 255
 
                     val hasSub = ac.sub.isNotEmpty()
@@ -4046,7 +4046,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     drawEventTile(c, tl, tt, tile, ev)
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(21f)
+                    sRowText.textSize = dp(19f)
                     sRowText.alpha = 255
 
                     sText(c, fitSearchText(ev.title, sRowText, maxW), textX, cy - dp(12f), sRowText)
@@ -4114,7 +4114,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     val sub = parts.joinToString(" \u00B7 ")
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(21f)
+                    sRowText.textSize = dp(19f)
                     sRowText.alpha = 255
 
                     sSub.typeface = SfFont.regular()
@@ -4186,7 +4186,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                         (if (ph != null) right - btn * 2f - gap * 2f else right) - textX
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(21f)
+                    sRowText.textSize = dp(19f)
                     sRowText.alpha = 255
 
                     sText(
@@ -4243,7 +4243,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     drawAvatar(c, side + d / 2f, cy, d, ct)
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(19f)
+                    sRowText.textSize = dp(17f)
                     sRowText.alpha = 255
 
                     sText(
@@ -4301,7 +4301,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
                     sText(c, month, side + tile / 2f, tt + dp(12f), sTile)
 
-                    sTile.textSize = dp(21f)
+                    sTile.textSize = dp(19f)
                     sTile.color = 0xFF1C1C1E.toInt()
 
                     sText(
@@ -4313,7 +4313,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     )
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(19f)
+                    sRowText.textSize = dp(17f)
                     sRowText.alpha = 255
 
                     sText(c, fitSearchText(ev.title, sRowText, maxW), textX, cy - dp(10f), sRowText)
@@ -4357,7 +4357,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     )
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(19f)
+                    sRowText.textSize = dp(17f)
                     sRowText.alpha = 255
 
                     sText(
@@ -4436,7 +4436,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     }
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(19f)
+                    sRowText.textSize = dp(17f)
                     sRowText.alpha = 255
 
                     sText(c, fitSearchText(k.title, sRowText, maxW), textX, top + dp(22f), sRowText)
@@ -4489,7 +4489,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
                     // Palabra | pronunciación | categoría
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(21f)
+                    sRowText.textSize = dp(19f)
                     sRowText.alpha = 255
 
                     val wordTxt = fitSearchText(d.word, sRowText, maxW)
@@ -4553,7 +4553,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     c.drawRoundRect(pill, pill.height() / 2f, pill.height() / 2f, sFill)
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(21f)
+                    sRowText.textSize = dp(19f)
                     sRowText.alpha = 255
 
                     val label = "Show More Results"
@@ -4579,7 +4579,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     )
 
                     sRowText.typeface = SfFont.regular()
-                    sRowText.textSize = dp(20f)
+                    sRowText.textSize = dp(18f)
                     sRowText.alpha = 255
 
                     sText(
@@ -4752,7 +4752,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
                     // Título (hasta 2 líneas)
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(19f)
+                    sRowText.textSize = dp(17f)
                     sRowText.alpha = 255
 
                     val tl = sWrap(st.title, sRowText, maxW)
@@ -4838,7 +4838,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
                     // Temperatura a la derecha
                     sAction.typeface = SfFont.regular()
-                    sAction.textSize = dp(32f)
+                    sAction.textSize = dp(28f)
                     sAction.alpha = 255
 
                     sText(c, wx.temp.toString() + "°", card.right - dp(18f), cy - dp(10f), sAction)
@@ -4924,7 +4924,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     val maxW = sDst.left - dp(12f) - textX
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(20f)
+                    sRowText.textSize = dp(18f)
                     sRowText.alpha = 255
 
                     sText(
@@ -5005,7 +5005,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     val maxW = w - textX - side
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(19f)
+                    sRowText.textSize = dp(17f)
                     sRowText.alpha = 255
 
                     sText(c, fitSearchText(pl.name, sRowText, maxW), textX, top + dp(24f), sRowText)
@@ -5118,7 +5118,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     val maxW = w - textX - side - pw - dp(12f)
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(19f)
+                    sRowText.textSize = dp(17f)
                     sRowText.alpha = 255
 
                     sText(
@@ -5159,7 +5159,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     drawSlotNoBadge(c, pkg, side, iconTop, icon, false)
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(19f)
+                    sRowText.textSize = dp(17f)
                     sRowText.alpha = 255
 
                     sText(
@@ -5198,7 +5198,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     drawSlotNoBadge(c, pkg, side, iconTop, icon, false)
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(19f)
+                    sRowText.textSize = dp(17f)
                     sRowText.alpha = 255
 
                     sText(
@@ -6072,7 +6072,7 @@ private fun HomeView.drawSearchDetail(c: Canvas, w: Float, side: Float) {
         val x = if (k == 0) lx else rx
 
         sTile.typeface = SfFont.bold()
-        sTile.textSize = dp(20f)
+        sTile.textSize = dp(18f)
         sTile.color = Color.WHITE
         sTile.alpha = 255
 
@@ -6095,7 +6095,7 @@ private fun HomeView.drawSearchDetail(c: Canvas, w: Float, side: Float) {
             .format(java.util.Date(g.whenMs))
 
         sTile.typeface = SfFont.bold()
-        sTile.textSize = dp(34f)
+        sTile.textSize = dp(30f)
         sTile.color = Color.WHITE
         sTile.alpha = 255
 
@@ -6116,7 +6116,7 @@ private fun HomeView.drawSearchDetail(c: Canvas, w: Float, side: Float) {
         val rs = d?.rightScore?.ifEmpty { null } ?: g.right.score
 
         sTile.typeface = SfFont.bold()
-        sTile.textSize = dp(46f)
+        sTile.textSize = dp(40f)
         sTile.color = Color.WHITE
         sTile.alpha = 255
 
@@ -6174,7 +6174,7 @@ private fun HomeView.drawSearchDetail(c: Canvas, w: Float, side: Float) {
             val cy = y + dp(40f) + dp(46f) * k + dp(23f)
 
             sRowText.typeface = SfFont.bold()
-            sRowText.textSize = dp(19f)
+            sRowText.textSize = dp(17f)
             sRowText.alpha = 255
 
             sText(c, fitSearchText(sd.name, sRowText, dp(80f)), padX, cy, sRowText)
@@ -6245,7 +6245,7 @@ private fun HomeView.drawSearchDetail(c: Canvas, w: Float, side: Float) {
         SfSymbols.drawFit(c, sym, padX + tile / 2f, cy, dp(24f), Color.WHITE, 255)
 
         sRowText.typeface = SfFont.bold()
-        sRowText.textSize = dp(21f)
+        sRowText.textSize = dp(19f)
         sRowText.alpha = 255
 
         sText(c, title, padX + tile + dp(14f), cy - dp(12f), sRowText)
@@ -6313,14 +6313,14 @@ private fun HomeView.drawSearchDetail(c: Canvas, w: Float, side: Float) {
             drawCircleBitmap(c, row.photo, padX + dp(18f), cy, dp(34f))
 
             sRowText.typeface = SfFont.regular()
-            sRowText.textSize = dp(19f)
+            sRowText.textSize = dp(17f)
             sRowText.alpha = 255
 
             sText(c, fitSearchText(row.name, sRowText, x0 - nameX - dp(6f)), nameX, cy, sRowText)
 
             for (j in row.vals.indices) {
                 sTile.typeface = SfFont.regular()
-                sTile.textSize = dp(19f)
+                sTile.textSize = dp(17f)
                 sTile.color = Color.WHITE
                 sTile.alpha = 255
 
