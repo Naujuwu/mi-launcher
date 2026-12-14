@@ -3,14 +3,18 @@ package com.mio.launcher
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Environment
 import android.text.Html
 import android.util.LruCache
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -20,8 +24,10 @@ import java.util.concurrent.Executors
  *
  * Sin claves de API:
  *   - Websites: DuckDuckGo (html.duckduckgo.com); si falla, Wikipedia.
- *   - Images:   DuckDuckGo Images; si falla, Wikimedia Commons.
+ *   - Images:   Bing Images, DuckDuckGo Images, Wikimedia Commons y Openverse
+ *               (se prueban en ese orden hasta juntar suficientes imágenes).
  * Lo escrito en la barra se envía a esos servicios.
+ * Diagnóstico: /sdcard/MiLauncher/web_log.txt (si la carpeta existe).
  */
 
 internal class SSite(
@@ -82,6 +88,27 @@ private fun plain(html: String): String =
         .trim()
 
 private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
+
+private val webLogLock = Any()
+
+private fun wlog(msg: String) {
+    try {
+        synchronized(webLogLock) {
+            val d = File(Environment.getExternalStorageDirectory(), "MiLauncher")
+
+            if (!d.isDirectory) return
+
+            val f = File(d, "web_log.txt")
+            val old = if (f.isFile) f.readLines().takeLast(59) else emptyList()
+
+            f.writeText(
+                (old + (SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) + "  " + msg))
+                    .joinToString("\n") + "\n"
+            )
+        }
+    } catch (e: Throwable) {
+    }
+}
 
 private fun siteOf(title: String, snippet: String, url: String): SSite? {
     val u = try {
@@ -382,6 +409,7 @@ internal object WebData {
             try {
                 if (wanted()) list = loadImages(query)
             } catch (e: Throwable) {
+                wlog("Imágenes: error general " + e)
             }
 
             val got = list
@@ -541,15 +569,72 @@ internal object WebData {
 
     // ── Images ──
 
+    // Se prueban varias fuentes en orden hasta juntar al menos 8 imágenes
     private fun loadImages(q: String): List<SImage>? {
-        try {
-            val r = loadDdgImages(q)
+        val out = ArrayList<SImage>()
+        val seen = HashSet<String>()
 
-            if (r.isNotEmpty()) return r
-        } catch (e: Throwable) {
+        val sources = listOf<Pair<String, () -> List<SImage>>>(
+            "Bing" to { loadBingImages(q) },
+            "DuckDuckGo" to { loadDdgImages(q) },
+            "Commons" to { loadCommonsSmart(q) },
+            "Openverse" to { loadOpenverse(q) }
+        )
+
+        for ((name, fn) in sources) {
+            if (out.size >= 8) break
+
+            try {
+                val r = fn()
+
+                wlog("Imágenes \"" + q + "\" · " + name + ": " + r.size)
+
+                for (im in r) {
+                    if (out.size >= 14) break
+
+                    if (seen.add(im.thumbUrl)) out.add(im)
+                }
+            } catch (e: Throwable) {
+                wlog("Imágenes \"" + q + "\" · " + name + ": error " + e)
+            }
         }
 
-        return loadCommons(q)
+        return out.ifEmpty { null }
+    }
+
+    private fun htmlAttr(s: String): String =
+        s.replace("&quot;", "\"").replace("&amp;", "&").replace("&#39;", "'")
+            .replace("&lt;", "<").replace("&gt;", ">")
+
+    // Bing Images (fragmento HTML; cada imagen trae un JSON en el atributo m="...")
+    private fun loadBingImages(q: String): List<SImage> {
+        val html = webText(
+            "https://www.bing.com/images/async?q=" + enc(q) +
+                "&first=0&count=35&mmasync=1&adlt=moderate",
+            "https://www.bing.com/"
+        ) ?: run {
+            wlog("Bing: sin respuesta (HTTP distinto de 200)")
+
+            return emptyList()
+        }
+
+        val out = ArrayList<SImage>()
+
+        for (m in Regex("\\sm=\"(\\{.*?\\})\"").findAll(html)) {
+            if (out.size >= 14) break
+
+            try {
+                val o = JSONObject(htmlAttr(m.groupValues[1]))
+                val t = o.optString("turl")
+
+                if (t.startsWith("http")) {
+                    out.add(SImage(t, o.optString("purl").ifEmpty { o.optString("murl") }))
+                }
+            } catch (e: Throwable) {
+            }
+        }
+
+        return out
     }
 
     private fun loadDdgImages(q: String): List<SImage> {
@@ -582,39 +667,101 @@ internal object WebData {
         return out
     }
 
-    private fun loadCommons(q: String): List<SImage>? {
-        try {
-            val body = webText(
-                "https://commons.wikimedia.org/w/api.php?action=query&generator=search" +
-                    "&gsrsearch=" + enc(q) + "&gsrnamespace=6&gsrlimit=20" +
-                    "&prop=imageinfo&iiprop=url&iiurlwidth=360&format=json"
-            ) ?: return null
+    // Wikipedia resuelve lo escrito a un título ("heung min" -> "Son Heung-min")
+    // y con ese título se buscan fotos en Commons
+    private fun resolveTitle(q: String): String? {
+        val lang = Locale.getDefault().language.ifBlank { "en" }
 
-            val pages = JSONObject(body).optJSONObject("query")?.optJSONObject("pages")
-                ?: return null
+        for (lg in (if (lang == "en") listOf("en") else listOf(lang, "en"))) {
+            try {
+                val body = webText(
+                    "https://" + lg + ".wikipedia.org/w/api.php?action=query&list=search" +
+                        "&srsearch=" + enc(q) + "&srlimit=1&format=json"
+                ) ?: continue
 
-            val out = ArrayList<SImage>()
-            val it = pages.keys()
+                val t = JSONObject(body).optJSONObject("query")
+                    ?.optJSONArray("search")?.optJSONObject(0)?.optString("title")
 
-            while (it.hasNext() && out.size < 14) {
-                val p = pages.optJSONObject(it.next()) ?: continue
-                val title = p.optString("title").lowercase()
-
-                if (!(title.endsWith(".jpg") || title.endsWith(".jpeg") ||
-                        title.endsWith(".png") || title.endsWith(".webp"))
-                ) continue
-
-                val ii = p.optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
-                val th = ii.optString("thumburl")
-
-                if (th.startsWith("http")) {
-                    out.add(SImage(th, ii.optString("descriptionurl")))
-                }
+                if (!t.isNullOrBlank()) return t
+            } catch (e: Throwable) {
             }
-
-            return out.ifEmpty { null }
-        } catch (e: Throwable) {
-            return null
         }
+
+        return null
+    }
+
+    private fun loadCommonsSmart(q: String): List<SImage> {
+        val title = resolveTitle(q)
+
+        if (title != null) {
+            val r = commonsSearch(title)
+
+            if (r.isNotEmpty()) return r
+        }
+
+        return commonsSearch(q)
+    }
+
+    private fun commonsSearch(term: String): List<SImage> {
+        val body = webText(
+            "https://commons.wikimedia.org/w/api.php?action=query&generator=search" +
+                "&gsrsearch=" + enc("filetype:bitmap " + term) +
+                "&gsrnamespace=6&gsrlimit=30" +
+                "&prop=imageinfo&iiprop=url|mime&iiurlwidth=360&format=json"
+        ) ?: return emptyList()
+
+        val pages = JSONObject(body).optJSONObject("query")?.optJSONObject("pages")
+            ?: return emptyList()
+
+        val list = ArrayList<JSONObject>()
+        val keys = pages.keys()
+
+        while (keys.hasNext()) {
+            pages.optJSONObject(keys.next())?.let { list.add(it) }
+        }
+
+        list.sortBy { it.optInt("index", 99) }
+
+        val out = ArrayList<SImage>()
+
+        for (p in list) {
+            if (out.size >= 14) break
+
+            val ii = p.optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
+            val mime = ii.optString("mime")
+
+            if (mime != "image/jpeg" && mime != "image/png" && mime != "image/webp") continue
+
+            val th = ii.optString("thumburl")
+
+            if (th.startsWith("http")) {
+                out.add(SImage(th, ii.optString("descriptionurl")))
+            }
+        }
+
+        return out
+    }
+
+    // Openverse: imágenes con licencia abierta, sin clave
+    private fun loadOpenverse(q: String): List<SImage> {
+        val body = webText(
+            "https://api.openverse.org/v1/images/?q=" + enc(q) + "&page_size=20&mature=false"
+        ) ?: return emptyList()
+
+        val arr = JSONObject(body).optJSONArray("results") ?: return emptyList()
+        val out = ArrayList<SImage>()
+
+        for (i in 0 until arr.length()) {
+            if (out.size >= 14) break
+
+            val o = arr.optJSONObject(i) ?: continue
+            val th = o.optString("thumbnail")
+
+            if (th.startsWith("http")) {
+                out.add(SImage(th, o.optString("foreign_landing_url").ifEmpty { o.optString("url") }))
+            }
+        }
+
+        return out
     }
 }
