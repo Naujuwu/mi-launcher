@@ -208,15 +208,9 @@ private fun HomeView.drawSlotContent(
 
             labelPaint.alpha = labelAlphaInt()
 
-            // Nombre de carpeta completo: algo más ancho que la celda y, si
-            // aún no cabe, con la letra un poco más pequeña antes de recortar
+            // Nombre de carpeta: siempre al mismo tamaño; si no cabe, se
+            // recorta con "…" (como en iOS), sin encoger la letra
             val maxW = cellW + dp(6f)
-            val tw = labelPaint.measureText(name)
-            val labelSize = labelPaint.textSize
-
-            if (tw > maxW) {
-                labelPaint.textSize = labelSize * (maxW / tw).coerceAtLeast(0.8f)
-            }
 
             c.drawText(
                 fit(name, maxW),
@@ -225,7 +219,6 @@ private fun HomeView.drawSlotContent(
                 labelPaint
             )
 
-            labelPaint.textSize = labelSize
             labelPaint.alpha = 255
         }
         return

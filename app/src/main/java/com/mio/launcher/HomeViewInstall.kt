@@ -414,9 +414,7 @@ internal object WebIcons {
 
         val file = File(dir, key.hashCode().toUInt().toString(16) + ".png")
 
-        if (file.exists()) {
-            BitmapFactory.decodeFile(file.path)?.let { return it }
-        }
+        IconDisk.read(file)?.let { return it }
 
         val lang = Locale.getDefault().language.ifEmpty { "en" }
 
@@ -431,9 +429,7 @@ internal object WebIcons {
         val bmp = iconFrom(page) ?: return null
 
         try {
-            file.outputStream().use {
-                bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
-            }
+            IconDisk.write(file, bmp)
         } catch (e: Exception) {
             // sin caché en disco: sigue valiendo en memoria
         }

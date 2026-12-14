@@ -607,19 +607,12 @@ private fun HomeView.cachedFolderLabel(label: String, maxWidth: Float): FdLabel 
     return fdLabelCache.getOrPut(label) {
         val tw = folderLabelPaint.measureText(label)
 
+        // Mismo tamaño de letra para todos los nombres: si no caben se
+        // recortan con "…" en vez de encogerse
         if (tw <= maxWidth) {
             FdLabel(label, 1f)
         } else {
-            val s = (maxWidth / tw).coerceAtLeast(0.8f)
-            val saved = folderLabelPaint.textSize
-
-            folderLabelPaint.textSize = saved * s
-
-            val text = fitFolderLabel(label, maxWidth)
-
-            folderLabelPaint.textSize = saved
-
-            FdLabel(text, s)
+            FdLabel(fitFolderLabel(label, maxWidth), 1f)
         }
     }
 }

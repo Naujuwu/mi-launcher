@@ -1113,13 +1113,8 @@ class HomeView(internal val act: Activity) : View(act) {
         val tag = if (dark) "d" else "l"
         val file = File(dir, "$pkg@$stamp@$iconPx@$buildStamp@$tag.png")
 
-        if (stamp != 0L && file.exists()) {
-            try {
-                BitmapFactory.decodeFile(file.path)?.let { return it }
-            } catch (e: Throwable) {
-                // Archivo dañado: se vuelve a dibujar
-            }
-        }
+        // Un archivo a medias o dañado se descarta y el icono se vuelve a dibujar
+        if (stamp != 0L) IconDisk.read(file)?.let { return it }
 
         val bmp = IconRenderer.roundedIcon(ri.loadIcon(pm), iconPx, squircle, dark)
 
@@ -1135,9 +1130,8 @@ class HomeView(internal val act: Activity) : View(act) {
                     }
                 }
 
-                FileOutputStream(file).use {
-                    bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
-                }
+                // Escritura atómica: nadie lee un icono a medias
+                IconDisk.write(file, bmp)
             } catch (e: Throwable) {
                 // Sin espacio o sin permiso: se sigue sin caché
             }
