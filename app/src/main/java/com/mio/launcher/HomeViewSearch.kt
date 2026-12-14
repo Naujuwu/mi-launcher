@@ -115,6 +115,8 @@ internal const val SK_TOP_SPORT = 19
 internal const val SK_IMAGES = 20
 internal const val SK_SITE = 21
 internal const val SK_SECTION_MORE = 22
+internal const val SK_MORE_RESULTS = 23
+internal const val SK_RELATED = 24
 
 internal class SItem(
     val kind: Int,
@@ -250,6 +252,8 @@ internal class SearchState {
     var imgKey = ""
     var webRun: Runnable? = null
     var webMore = false
+    var related: List<String> = emptyList()
+    var relatedKey = ""
 
     // Carrusel de imágenes (se desplaza en horizontal)
     var imgScroll = 0f
@@ -1308,6 +1312,8 @@ private fun HomeView.searchPlayReset() {
     s.sites = emptyList()
     s.imgKey = ""
     s.images = emptyList()
+    s.related = emptyList()
+    s.relatedKey = ""
     s.webMore = false
     s.imgScroll = 0f
     s.imgFling?.cancel()
@@ -1991,6 +1997,13 @@ private fun HomeView.searchBuildItems(
         for (pl in search.places) out.add(SItem(SK_PLACE, null, pl.name, pl))
     }
 
+    val webOn = calc == null && action == null && wx == null && wkey.length >= 3
+
+    // Botón "Show More Results": sigue la búsqueda en el navegador
+    if (webOn && search.sitesKey == wkey && search.sites.isNotEmpty()) {
+        out.add(SItem(SK_MORE_RESULTS, null, q.trim()))
+    }
+
     // Search in Apps: el mismo texto, buscado dentro de otra app
     if (calc == null && q.isNotBlank()) {
         val inApps = searchInAppList()
@@ -2000,6 +2013,13 @@ private fun HomeView.searchBuildItems(
 
             for (pkg in inApps) out.add(SItem(SK_INAPP, pkg, ""))
         }
+    }
+
+    // Related Searches: sugerencias de búsqueda
+    if (webOn && search.relatedKey == wkey && search.related.isNotEmpty()) {
+        out.add(SItem(SK_HEADER, null, "Related Searches"))
+
+        for (r in search.related) out.add(SItem(SK_RELATED, null, r))
     }
 
     return out
@@ -2327,6 +2347,12 @@ private fun HomeView.searchAsync(raw: String) {
         val wkey = mq.lowercase()
         val sHit = WebData.sites(wkey)
         val iHit = WebData.images(wkey)
+        val rHit = WebData.related(wkey)
+
+        if (rHit != null) {
+            s.relatedKey = wkey
+            s.related = rHit
+        }
 
         if (sHit != null) {
             s.sitesKey = wkey
@@ -2338,7 +2364,7 @@ private fun HomeView.searchAsync(raw: String) {
             s.images = iHit
         }
 
-        if (sHit == null || iHit == null) {
+        if (sHit == null || iHit == null || rHit == null) {
             val wanted = { s.open && s.query.trim().lowercase() == wkey }
 
             val refresh = {
@@ -2347,6 +2373,11 @@ private fun HomeView.searchAsync(raw: String) {
                         WebData.sites(wkey)?.let {
                             s.sitesKey = wkey
                             s.sites = it
+                        }
+
+                        WebData.related(wkey)?.let {
+                            s.relatedKey = wkey
+                            s.related = it
                         }
 
                         WebData.images(wkey)?.let {
@@ -2370,6 +2401,7 @@ private fun HomeView.searchAsync(raw: String) {
             val run = Runnable {
                 if (sHit == null) WebData.requestSites(wkey, mq, wanted, refresh)
                 if (iHit == null) WebData.requestImages(wkey, mq, wanted, refresh)
+                if (rHit == null) WebData.requestRelated(wkey, mq, wanted, refresh)
             }
 
             s.webRun = run
@@ -3434,6 +3466,8 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
             SK_SECTION_MORE -> (if (i == 0) 0f else dp(16f)) + dp(36f)
             SK_IMAGES -> dp(110f) * 2f + dp(10f) + dp(20f)
             SK_SITE -> dp(104f)
+            SK_MORE_RESULTS -> dp(86f)
+            SK_RELATED -> dp(54f)
             SK_KNOW -> dp(100f)
             SK_PLACE -> dp(112f)
             SK_TOP_PLAY -> dp(118f)
@@ -4292,6 +4326,65 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 }
             }
 
+            SK_MORE_RESULTS -> {
+                val pill = RectF(side, top + dp(16f), w - side, top + dp(16f) + dp(56f))
+
+                s.rowRects.add(pill)
+
+                if (visible) {
+                    sFill.shader = null
+                    sFill.color = 0x38FFFFFF
+
+                    c.drawRoundRect(pill, pill.height() / 2f, pill.height() / 2f, sFill)
+
+                    sRowText.typeface = SfFont.bold()
+                    sRowText.textSize = dp(21f)
+                    sRowText.alpha = 255
+
+                    val label = "Show More Results"
+
+                    sText(
+                        c, label,
+                        pill.centerX() - sRowText.measureText(label) / 2f,
+                        pill.centerY(),
+                        sRowText
+                    )
+                }
+            }
+
+            SK_RELATED -> {
+                s.rowRects.add(row)
+
+                val cy = top + h / 2f
+                val textX = dp(58f)
+
+                if (visible) {
+                    SfSymbols.drawFit(
+                        c, "magnifyingglass", side + dp(13f), cy, dp(24f), Color.WHITE, 205
+                    )
+
+                    sRowText.typeface = SfFont.regular()
+                    sRowText.textSize = dp(20f)
+                    sRowText.alpha = 255
+
+                    sText(
+                        c,
+                        fitSearchText(item.text, sRowText, w - textX - dp(52f)),
+                        textX,
+                        cy,
+                        sRowText
+                    )
+
+                    SfSymbols.drawFit(
+                        c, "arrow.up.right", w - side - dp(10f), cy, dp(17f), Color.WHITE, 210
+                    )
+
+                    if (i + 1 < n && items[i + 1].kind != SK_HEADER) {
+                        c.drawRect(textX, top + h - dp(1f), w - side, top + h, sLine)
+                    }
+                }
+            }
+
             SK_SECTION_MORE -> {
                 val hgap = if (i == 0) 0f else dp(16f)
 
@@ -4390,8 +4483,8 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 s.rowRects.add(row)
 
                 val st = item.ref as? SSite
-                val tile = dp(60f)
-                val tileTop = top + dp(20f)
+                val tile = dp(64f)
+                val tileTop = top + dp(18f)
                 val textX = side + tile + dp(16f)
                 val maxW = w - textX - side
 
@@ -4405,8 +4498,26 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     c.drawRoundRect(sTmp, dp(14f), dp(14f), sFill)
 
                     val ic = WebData.iconFor(st)
+                    val th = st.thumb
 
-                    if (ic != null && !ic.isRecycled) {
+                    if (th != null && !th.isRecycled) {
+                        // Imagen de la página, recortada al cuadrado
+                        val sd0 = min(th.width, th.height)
+                        val sx = (th.width - sd0) / 2
+                        val sy = (th.height - sd0) / 2
+
+                        sImgSrc.set(sx, sy, sx + sd0, sy + sd0)
+                        sImgDst.set(side, tileTop, side + tile, tileTop + tile)
+
+                        sClip.reset()
+                        sClip.addRoundRect(sImgDst, dp(14f), dp(14f), Path.Direction.CW)
+
+                        val svT = c.save()
+
+                        c.clipPath(sClip)
+                        c.drawBitmap(th, sImgSrc, sImgDst, sBmpPaint)
+                        c.restoreToCount(svT)
+                    } else if (ic != null && !ic.isRecycled) {
                         val isz = dp(36f)
                         val cx = side + tile / 2f
                         val cy = tileTop + tile / 2f
@@ -5447,6 +5558,10 @@ private fun HomeView.searchTap(e: MotionEvent) {
                     SK_WEB -> searchWeb(s.query)
 
                     SK_SITE -> (item.ref as? SSite)?.let { searchOpenUrl(it.url) }
+
+                    SK_MORE_RESULTS -> searchWeb(s.query)
+
+                    SK_RELATED -> searchWeb(item.text)
 
                     SK_SECTION_MORE -> {
                         s.webMore = !s.webMore

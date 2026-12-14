@@ -5,7 +5,9 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.text.Html
 import android.util.LruCache
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -30,6 +32,9 @@ internal class SSite(
     val path: String
 ) {
     @Volatile var icon: Bitmap? = null
+
+    // Imagen de la página (og:image), como la miniatura de iOS
+    @Volatile var thumb: Bitmap? = null
 }
 
 internal class SImage(
@@ -102,6 +107,8 @@ internal object WebData {
     private val siteCache = LruCache<String, Pair<Long, List<SSite>>>(30)
     private val imgCache = LruCache<String, Pair<Long, List<SImage>>>(30)
     private val iconMem = ConcurrentHashMap<String, Bitmap>()
+    private val relCache = LruCache<String, Pair<Long, List<String>>>(30)
+    private val relTried = ConcurrentHashMap<String, Long>()
 
     private val siteTried = ConcurrentHashMap<String, Long>()
     private val imgTried = ConcurrentHashMap<String, Long>()
@@ -153,6 +160,23 @@ internal object WebData {
                 siteTried.remove(key)
                 onDone()
 
+                // Imagen de cada página (en paralelo)
+                for (s in got) {
+                    thumbPool.execute {
+                        try {
+                            if (wanted() && s.thumb == null) {
+                                val b = loadThumb(s.url)
+
+                                if (b != null) {
+                                    s.thumb = b
+                                    onDone()
+                                }
+                            }
+                        } catch (e: Throwable) {
+                        }
+                    }
+                }
+
                 for (s in got) {
                     if (!wanted()) break
 
@@ -174,6 +198,175 @@ internal object WebData {
     }
 
     fun iconFor(site: SSite): Bitmap? = site.icon ?: iconMem[site.host]
+
+    // ── Related Searches (sugerencias de búsqueda) ──
+
+    fun related(key: String): List<String>? = synchronized(relCache) {
+        relCache.get(key)
+            ?.takeIf { System.currentTimeMillis() - it.first < FRESH_MS }
+            ?.second
+    }
+
+    fun requestRelated(key: String, query: String, wanted: () -> Boolean, onDone: () -> Unit) {
+        val now = System.currentTimeMillis()
+        val last = relTried[key]
+
+        if (last != null && (last == Long.MAX_VALUE || now - last < RETRY_MS)) return
+
+        relTried[key] = Long.MAX_VALUE
+
+        imgPool.execute {
+            var list: List<String>? = null
+
+            try {
+                if (wanted()) list = loadRelated(query)
+            } catch (e: Throwable) {
+            }
+
+            val got = list
+
+            if (got != null && got.isNotEmpty()) {
+                synchronized(relCache) {
+                    relCache.put(key, Pair(System.currentTimeMillis(), got))
+                }
+
+                relTried.remove(key)
+                onDone()
+            } else {
+                relTried[key] = System.currentTimeMillis()
+            }
+        }
+    }
+
+    private fun loadRelated(q: String): List<String>? {
+        val urls = listOf(
+            "https://suggestqueries.google.com/complete/search?client=firefox&q=" + enc(q),
+            "https://duckduckgo.com/ac/?type=list&q=" + enc(q)
+        )
+
+        for (u in urls) {
+            try {
+                val body = webText(u) ?: continue
+                val arr = JSONArray(body).optJSONArray(1) ?: continue
+                val out = ArrayList<String>()
+
+                for (i in 0 until arr.length()) {
+                    val t = arr.optString(i).trim()
+
+                    if (t.isNotEmpty() && !t.equals(q, ignoreCase = true) && out.size < 6) {
+                        out.add(t)
+                    }
+                }
+
+                if (out.isNotEmpty()) return out
+            } catch (e: Throwable) {
+            }
+        }
+
+        return null
+    }
+
+    // ── Imagen de la página ──
+
+    private val META_TAG = Regex("<meta\\s[^>]*>", RegexOption.IGNORE_CASE)
+
+    private val META_NAME = Regex(
+        "(?:property|name)\\s*=\\s*[\"'](og:image|og:image:url|og:image:secure_url|" +
+            "twitter:image|twitter:image:src)[\"']",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val META_CONTENT = Regex(
+        "content\\s*=\\s*[\"']([^\"']+)[\"']",
+        RegexOption.IGNORE_CASE
+    )
+
+    // Solo se lee el principio de la página (la cabecera)
+    private fun pageHead(url: String): String? {
+        val c = URL(url).openConnection() as HttpURLConnection
+
+        c.connectTimeout = 5000
+        c.readTimeout = 6000
+        c.instanceFollowRedirects = true
+        c.setRequestProperty("User-Agent", WEB_UA)
+
+        return try {
+            if (c.responseCode != 200) {
+                null
+            } else {
+                val buf = ByteArrayOutputStream()
+                val tmp = ByteArray(8192)
+
+                c.inputStream.use {
+                    var total = 0
+
+                    while (total < 200_000) {
+                        val r = it.read(tmp)
+
+                        if (r < 0) break
+
+                        buf.write(tmp, 0, r)
+                        total += r
+
+                        if (String(tmp, 0, r, Charsets.ISO_8859_1).contains("</head>")) break
+                    }
+                }
+
+                buf.toByteArray().toString(Charsets.UTF_8)
+            }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun loadThumb(pageUrl: String): Bitmap? {
+        val html = pageHead(pageUrl) ?: return null
+
+        var og: String? = null
+        var tw: String? = null
+
+        for (m in META_TAG.findAll(html)) {
+            val tag = m.value
+            val name = META_NAME.find(tag)?.groupValues?.get(1)?.lowercase() ?: continue
+            val content = META_CONTENT.find(tag)?.groupValues?.get(1)
+                ?.replace("&amp;", "&") ?: continue
+
+            if (name.startsWith("og:")) {
+                if (og == null) og = content
+            } else if (tw == null) {
+                tw = content
+            }
+        }
+
+        val ref = og ?: tw ?: return null
+
+        val abs = try {
+            URL(URL(pageUrl), ref).toString()
+        } catch (e: Throwable) {
+            return null
+        }
+
+        if (!abs.startsWith("http")) return null
+
+        val bytes = webGet(abs, null, 3_000_000) ?: return null
+
+        val o = BitmapFactory.Options()
+
+        o.inJustDecodeBounds = true
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+
+        if (o.outWidth <= 0) return null
+
+        var sample = 1
+
+        while (o.outWidth / (sample * 2) >= 300 && o.outHeight / (sample * 2) >= 300) sample *= 2
+
+        val o2 = BitmapFactory.Options()
+
+        o2.inSampleSize = sample
+
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o2)
+    }
 
     fun requestImages(key: String, query: String, wanted: () -> Boolean, onDone: () -> Unit) {
         val now = System.currentTimeMillis()
