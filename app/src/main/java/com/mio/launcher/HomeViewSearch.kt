@@ -110,6 +110,7 @@ internal const val SK_PLACE = 15
 internal const val SK_TOP_PLAY = 16
 internal const val SK_TOP_ACTION = 17
 internal const val SK_KNOW = 18
+internal const val SK_TOP_SPORT = 19
 
 internal class SItem(
     val kind: Int,
@@ -237,6 +238,11 @@ internal class SearchState {
     var dict: SDict? = null
     var dictKey = ""
     var dictRun: Runnable? = null
+
+    // Deportes (ESPN)
+    var sport: SGame? = null
+    var sportKey = ""
+    var sportRun: Runnable? = null
 
     // Siri Knowledge (Gemini)
     var know: SKnow? = null
@@ -1033,6 +1039,73 @@ private fun HomeView.searchRunAction(a: SAction) {
     }
 }
 
+private fun HomeView.searchSportsKick(skey: String, delayMs: Long) {
+    val s = search
+
+    s.sportRun?.let { removeCallbacks(it) }
+
+    val run = Runnable {
+        SportsData.request(
+            skey,
+            context.cacheDir,
+            { s.open && SportsData.keyOf(s.query) == skey }
+        ) {
+            post {
+                if (s.open && SportsData.keyOf(s.query) == skey) {
+                    s.sportKey = skey
+                    s.sport = SportsData.fresh(skey)?.second
+                    s.items = searchBuildItems(s.query, s.results, s.contacts, s.events)
+
+                    invalidate()
+
+                    // En vivo: se actualiza cada 30 s mientras el Spotlight siga abierto
+                    if (s.sport?.state == "in") searchSportsKick(skey, 30_000L)
+                }
+            }
+        }
+    }
+
+    s.sportRun = run
+
+    postDelayed(run, delayMs)
+}
+
+private fun HomeView.searchOpenGame(g: SGame) {
+    if (g.link.isEmpty()) return
+
+    closeSearch(animated = false)
+
+    try {
+        act.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(g.link))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    } catch (e: Throwable) {
+    }
+}
+
+private val sLogo = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+private fun HomeView.drawSportLogo(c: Canvas, logos: List<String>, cx: Float, top: Float, size: Float) {
+    val bmp = SportsImg.get(logos) { post { invalidate() } }
+
+    if (bmp == null) {
+        sFill.color = 0x22FFFFFF
+
+        c.drawCircle(cx, top + size / 2f, size * 0.42f, sFill)
+
+        return
+    }
+
+    val sc = size / Math.max(bmp.width, bmp.height).toFloat()
+    val dw = bmp.width * sc
+    val dh = bmp.height * sc
+
+    sDst.set(cx - dw / 2f, top + (size - dh) / 2f, cx + dw / 2f, top + (size + dh) / 2f)
+
+    c.drawBitmap(bmp, null, sDst, sLogo)
+}
+
 private fun HomeView.searchOpenSetting(st: SSetting) {
     closeSearch(animated = false)
 
@@ -1696,6 +1769,10 @@ private fun HomeView.searchBuildItems(
     // y, si no hay nada de eso, la app que coincide a medias
     val action = if (calc == null) searchParseAction(q) else null
 
+    val game = if (calc == null && action == null &&
+        search.sportKey == SportsData.keyOf(q)
+    ) search.sport else null
+
     val wx = weatherCityOf(q)?.let { city ->
         search.weather?.takeIf { search.weatherKey == city.lowercase() }
     }
@@ -1706,6 +1783,8 @@ private fun HomeView.searchBuildItems(
         top = SItem(SK_CALC, null, calc.expr, calc)
     } else if (action != null) {
         top = SItem(SK_TOP_ACTION, null, action.title, action)
+    } else if (game != null) {
+        top = SItem(SK_TOP_SPORT, null, game.left.name + " vs " + game.right.name, game)
     } else if (
         topApp != null &&
         (strong || (
@@ -1995,6 +2074,25 @@ private fun HomeView.searchAsync(raw: String) {
             s.weatherRun = run
 
             postDelayed(run, 500)
+        }
+    }
+
+    // Deportes: solo si lo escrito coincide con un equipo (lista de ESPN)
+    val skey = SportsData.keyOf(raw)
+
+    s.sportRun?.let { removeCallbacks(it) }
+    s.sportRun = null
+
+    if (skey != null && searchCalc(raw) == null && searchParseAction(raw) == null) {
+        val hit = SportsData.fresh(skey)
+
+        if (hit != null) {
+            s.sportKey = skey
+            s.sport = hit.second
+
+            if (hit.second?.state == "in") searchSportsKick(skey, 30_000L)
+        } else {
+            searchSportsKick(skey, 600L)
         }
     }
 
@@ -2472,7 +2570,7 @@ private fun HomeView.searchSubmit() {
 
     val top = s.items.firstOrNull {
         it.kind == SK_TOP || it.kind == SK_TOP_CONTACT ||
-            it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING || it.kind == SK_TOP_ACTION ||
+            it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING || it.kind == SK_TOP_ACTION || it.kind == SK_TOP_SPORT ||
             it.kind == SK_WEATHER || it.kind == SK_TOP_PLAY
     }
 
@@ -2494,6 +2592,8 @@ private fun HomeView.searchSubmit() {
             (top.ref as? PlayHit)?.let { searchOpenPlay(it) }
         } else if (top.kind == SK_WEATHER) {
             searchWeb(s.query)
+        } else if (top.kind == SK_TOP_SPORT) {
+            (top.ref as? SGame)?.let { searchOpenGame(it) }
         } else if (top.kind == SK_TOP_ACTION) {
             (top.ref as? SAction)?.let { searchRunAction(it) }
         } else if (top.kind == SK_TOP_SETTING) {
@@ -3080,6 +3180,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
             }
 
             SK_TOP_CONTACT, SK_CALC, SK_TOP_EVENT, SK_TOP_SETTING, SK_TOP_ACTION -> dp(106f)
+            SK_TOP_SPORT -> dp(172f)
             SK_WEB -> dp(54f)
             SK_INAPP -> dp(54f)
             SK_WEATHER -> dp(112f)
@@ -3387,6 +3488,120 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     sSub.alpha = 175
 
                     sText(c, "Settings", textX, cy + dp(13f), sSub)
+                }
+            }
+
+            SK_TOP_SPORT -> {
+                val g = item.ref as? SGame
+                val card = RectF(side + dp(3f), top, w - side - dp(3f), top + h)
+
+                s.rowRects.add(card)
+
+                if (visible && g != null) {
+                    sGlass(c, card, dp(28f), 0x34)
+
+                    sTmp.set(card)
+                    sFill.color = 0x78000000
+
+                    c.drawRoundRect(sTmp, dp(28f), dp(28f), sFill)
+
+                    val lx = card.left + card.width() * 0.19f
+                    val rx = card.right - card.width() * 0.19f
+                    val mx = card.centerX()
+                    val colW = card.width() * 0.34f
+                    val logo = dp(60f)
+
+                    drawSportLogo(c, g.left.logos, lx, top + dp(14f), logo)
+                    drawSportLogo(c, g.right.logos, rx, top + dp(14f), logo)
+
+                    for (k in 0..1) {
+                        val sd = if (k == 0) g.left else g.right
+                        val x = if (k == 0) lx else rx
+
+                        sTile.typeface = SfFont.bold()
+                        sTile.textSize = dp(18f)
+                        sTile.color = Color.WHITE
+                        sTile.alpha = 255
+
+                        sText(c, fitSearchText(sd.name, sTile, colW), x, top + dp(92f), sTile)
+
+                        if (sd.record.isNotEmpty()) {
+                            sTile.typeface = SfFont.regular()
+                            sTile.textSize = dp(15f)
+                            sTile.alpha = 150
+
+                            sText(c, fitSearchText(sd.record, sTile, colW), x, top + dp(114f), sTile)
+                        }
+                    }
+
+                    if (g.state == "pre") {
+                        val fmtDay = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
+                        val dayNow = fmtDay.format(java.util.Date())
+                        val dayGame = fmtDay.format(java.util.Date(g.whenMs))
+
+                        val tomorrow = fmtDay.format(java.util.Date(System.currentTimeMillis() + 86400000L))
+
+                        val whenDay = when (dayGame) {
+                            dayNow -> "Today"
+                            tomorrow -> "Tomorrow"
+                            else -> java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault())
+                                .format(java.util.Date(g.whenMs))
+                        }
+
+                        sTile.typeface = SfFont.bold()
+                        sTile.textSize = dp(30f)
+                        sTile.color = Color.WHITE
+                        sTile.alpha = 255
+
+                        sText(
+                            c,
+                            java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+                                .format(java.util.Date(g.whenMs)),
+                            mx, top + dp(46f), sTile
+                        )
+
+                        sTile.typeface = SfFont.regular()
+                        sTile.textSize = dp(15f)
+                        sTile.alpha = 150
+
+                        sText(c, whenDay, mx, top + dp(92f), sTile)
+                    } else {
+                        sTile.typeface = SfFont.bold()
+                        sTile.textSize = dp(42f)
+                        sTile.color = Color.WHITE
+                        sTile.alpha = 255
+
+                        sText(c, g.left.score + " \u2013 " + g.right.score, mx, top + dp(46f), sTile)
+
+                        sTile.typeface = SfFont.regular()
+                        sTile.textSize = dp(15f)
+                        sTile.alpha = 150
+
+                        sText(c, fitSearchText(g.status, sTile, card.width() * 0.34f), mx, top + dp(92f), sTile)
+
+                        if (g.state == "in") {
+                            val pw = dp(52f)
+                            val ph = dp(22f)
+
+                            sTmp.set(mx - pw / 2f, top + dp(114f) - ph / 2f, mx + pw / 2f, top + dp(114f) + ph / 2f)
+                            sFill.color = 0x40FFFFFF
+
+                            c.drawRoundRect(sTmp, ph / 2f, ph / 2f, sFill)
+
+                            sTile.typeface = SfFont.bold()
+                            sTile.textSize = dp(12f)
+                            sTile.color = Color.WHITE
+                            sTile.alpha = 235
+
+                            sText(c, "LIVE", mx, top + dp(114f), sTile)
+                        }
+                    }
+
+                    sSub.typeface = SfFont.regular()
+                    sSub.textSize = dp(13f)
+                    sSub.alpha = 95
+
+                    sText(c, g.league, card.left + dp(18f), top + h - dp(20f), sSub)
                 }
             }
 
@@ -3747,7 +3962,8 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     sSub.textSize = dp(13f)
                     sSub.alpha = 140
 
-                    val src = if (k.kind.isNotEmpty()) k.kind + " \u00B7 Gemini" else "Gemini"
+                    val srcName = k.src.ifEmpty { "Gemini" }
+                    val src = if (k.kind.isNotEmpty()) k.kind + " \u00B7 " + srcName else srcName
 
                     sText(c, fitSearchText(src, sSub, maxW), textX, top + dp(84f), sSub)
 
@@ -4371,7 +4587,7 @@ private fun HomeView.drawSearchField(c: Canvas) {
         s.query.isNotBlank() &&
         s.items.any {
             it.kind == SK_TOP || it.kind == SK_TOP_CONTACT ||
-                it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING || it.kind == SK_TOP_ACTION ||
+                it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING || it.kind == SK_TOP_ACTION || it.kind == SK_TOP_SPORT ||
                 it.kind == SK_WEATHER || it.kind == SK_TOP_PLAY
         }
     ) {
@@ -4383,7 +4599,7 @@ private fun HomeView.drawSearchField(c: Canvas) {
 
         val topKind = s.items.firstOrNull {
             it.kind == SK_TOP || it.kind == SK_TOP_CONTACT ||
-                it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING || it.kind == SK_TOP_ACTION ||
+                it.kind == SK_TOP_EVENT || it.kind == SK_TOP_SETTING || it.kind == SK_TOP_ACTION || it.kind == SK_TOP_SPORT ||
                 it.kind == SK_WEATHER || it.kind == SK_TOP_PLAY
         }?.kind
 
@@ -4697,6 +4913,8 @@ private fun HomeView.searchTap(e: MotionEvent) {
                     SK_TOP_SETTING -> (item.ref as? SSetting)?.let { searchOpenSetting(it) }
 
                     SK_TOP_ACTION -> (item.ref as? SAction)?.let { searchRunAction(it) }
+
+                    SK_TOP_SPORT -> (item.ref as? SGame)?.let { searchOpenGame(it) }
 
                     SK_TOP_CONTACT, SK_CONTACT ->
                         (item.ref as? SContact)?.let { searchOpenContact(it) }

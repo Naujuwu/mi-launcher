@@ -22,19 +22,21 @@ import java.util.concurrent.Executors
 //     /sdcard/MiLauncher/gemini.txt
 //
 //   línea 1: tu clave de API
-//   línea 2 (opcional): el modelo; si falta se usa gemini-flash-latest
+//   línea 2 (opcional): el modelo; si falta se usa gemini-flash-lite-latest
+//   cualquier línea: "nosearch" desactiva la verificación con Google Search
 //
 // Sin ese archivo la sección simplemente no aparece y no se envía nada.
 internal class SKnow(
     val title: String,
     val kind: String,
-    val desc: String
+    val desc: String,
+    val src: String = ""
 )
 
 internal object KnowSearch {
     private const val TAG = "KnowSearch"
-    private const val DEFAULT_MODEL = "gemini-flash-latest"
-    private const val FALLBACK_MODEL = "gemini-2.5-flash"
+    private const val DEFAULT_MODEL = "gemini-flash-lite-latest"
+    private const val FALLBACK_MODEL = "gemini-flash-latest"
 
     private val cache = LruCache<String, Pair<Long, SKnow>>(60)
 
@@ -48,6 +50,7 @@ internal object KnowSearch {
 
     // Se relee el archivo como mucho cada 10 s
     @Volatile private var creds: Pair<String, String>? = null
+    @Volatile private var grounded = true
     @Volatile private var credsStamp = 0L
 
     private fun dir() = File(Environment.getExternalStorageDirectory(), "MiLauncher")
@@ -101,14 +104,19 @@ internal object KnowSearch {
 
                 val key = lines.getOrNull(0)
 
+                grounded = lines.drop(1).none { it.equals("nosearch", ignoreCase = true) }
+
+                val modelLine = lines.getOrNull(1)
+                    ?.takeUnless { it.equals("nosearch", ignoreCase = true) }
+
                 if (key.isNullOrEmpty()) {
                     log("El archivo " + f.name + " está vacío")
 
                     null
                 } else {
-                    log("Clave leída de " + f.name + " (modelo " + (lines.getOrNull(1) ?: DEFAULT_MODEL) + ")")
+                    log("Clave leída de " + f.name + " (modelo " + (modelLine ?: DEFAULT_MODEL) + ", Google Search: " + grounded + ")")
 
-                    Pair(key, lines.getOrNull(1) ?: DEFAULT_MODEL)
+                    Pair(key, modelLine ?: DEFAULT_MODEL)
                 }
             }
         } catch (e: Throwable) {
@@ -206,7 +214,9 @@ internal object KnowSearch {
             "Accept lowercase, typos, partial names and single common words. " +
             "Reply {\"none\": true} only if the query is a full sentence or question, " +
             "a command, a private or personal string, or gibberish. " +
-            "Never invent facts. Write kind and desc in " + lang + "."
+            "Never invent facts" + (if (grounded) ": verify the subject and the description with Google Search before answering. " else ". ") +
+            "Reply with the JSON object only, no other text. " +
+            "Write kind and desc in " + lang + "."
 
         val body = JSONObject()
             .put(
@@ -228,8 +238,19 @@ internal object KnowSearch {
                 JSONObject()
                     .put("temperature", 0.2)
                     .put("maxOutputTokens", 4096)
-                    .put("responseMimeType", "application/json")
+                    .also {
+                        // Con Google Search no se puede forzar el modo JSON
+                        if (!grounded) it.put("responseMimeType", "application/json")
+                    }
             )
+            .also {
+                if (grounded) {
+                    it.put(
+                        "tools",
+                        JSONArray().put(JSONObject().put("google_search", JSONObject()))
+                    )
+                }
+            }
 
         val c = URL(
             "https://generativelanguage.googleapis.com/v1beta/models/" +
@@ -237,7 +258,7 @@ internal object KnowSearch {
         ).openConnection() as HttpURLConnection
 
         c.connectTimeout = 6000
-        c.readTimeout = 15000
+        c.readTimeout = 25000
         c.requestMethod = "POST"
         c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json")
@@ -275,11 +296,28 @@ internal object KnowSearch {
     }
 
     private fun parse(resp: String): SKnow? {
-        val parts = JSONObject(resp)
+        val cand = JSONObject(resp)
             .optJSONArray("candidates")
-            ?.optJSONObject(0)
-            ?.optJSONObject("content")
-            ?.optJSONArray("parts") ?: return null
+            ?.optJSONObject(0) ?: return null
+
+        val parts = cand.optJSONObject("content")?.optJSONArray("parts") ?: return null
+
+        // Primera fuente web que usó Google Search (el título es el dominio)
+        var src = ""
+
+        val chunks = cand.optJSONObject("groundingMetadata")?.optJSONArray("groundingChunks")
+
+        if (chunks != null) {
+            for (i in 0 until chunks.length()) {
+                val t = chunks.optJSONObject(i)?.optJSONObject("web")?.optString("title", "")
+
+                if (!t.isNullOrBlank()) {
+                    src = t.trim().removePrefix("www.").take(30)
+
+                    break
+                }
+            }
+        }
 
         val sb = StringBuilder()
 
@@ -296,9 +334,12 @@ internal object KnowSearch {
             .replace("```", "")
             .trim()
 
-        if (txt.isEmpty()) return null
+        val i0 = txt.indexOf('{')
+        val i1 = txt.lastIndexOf('}')
 
-        val j = JSONObject(txt)
+        if (i0 < 0 || i1 <= i0) return null
+
+        val j = JSONObject(txt.substring(i0, i1 + 1))
 
         // Sin sujeto conocido: se guarda vacío para no volver a preguntar
         if (j.optBoolean("none", false)) return SKnow("", "", "")
@@ -311,7 +352,8 @@ internal object KnowSearch {
         return SKnow(
             title = title.take(60),
             kind = j.optString("kind", "").trim().take(30),
-            desc = if (desc.length > 160) desc.take(157) + "…" else desc
+            desc = if (desc.length > 160) desc.take(157) + "…" else desc,
+            src = src
         )
     }
 }
