@@ -111,6 +111,9 @@ internal const val SK_TOP_PLAY = 16
 internal const val SK_TOP_ACTION = 17
 internal const val SK_KNOW = 18
 internal const val SK_TOP_SPORT = 19
+internal const val SK_IMAGES = 20
+internal const val SK_SITE = 21
+internal const val SK_SECTION_MORE = 22
 
 internal class SItem(
     val kind: Int,
@@ -238,6 +241,22 @@ internal class SearchState {
     var dict: SDict? = null
     var dictKey = ""
     var dictRun: Runnable? = null
+
+    // Websites e Images (DuckDuckGo / Wikipedia / Commons)
+    var sites: List<SSite> = emptyList()
+    var sitesKey = ""
+    var images: List<SImage> = emptyList()
+    var imgKey = ""
+    var webRun: Runnable? = null
+    var webMore = false
+
+    // Carrusel de imágenes (se desplaza en horizontal)
+    var imgScroll = 0f
+    var imgMax = 0f
+    var imgH = false
+    var lastX = 0f
+    val imgRect = RectF()
+    var imgFling: ValueAnimator? = null
 
     // Deportes (ESPN)
     var sport: SGame? = null
@@ -394,6 +413,9 @@ private const val S_SATURATION = 1.35f
 // Cuánto baja el contenido de arriba (cabecera y panel), en dp
 private const val S_TOP_SHIFT_DP = 16f
 private val sClip = Path()
+
+private val sImgSrc = Rect()
+private val sImgDst = RectF()
 
 private val sMarks = Regex("\\p{M}+")
 private val sWords = Regex("[^\\p{L}\\p{N}]+")
@@ -1262,6 +1284,17 @@ private fun HomeView.searchPlayReset() {
     s.placeRun = null
     s.placeKey = ""
     s.places = emptyList()
+
+    s.webRun?.let { removeCallbacks(it) }
+
+    s.webRun = null
+    s.sitesKey = ""
+    s.sites = emptyList()
+    s.imgKey = ""
+    s.images = emptyList()
+    s.webMore = false
+    s.imgScroll = 0f
+    s.imgFling?.cancel()
 }
 
 private fun HomeView.searchOpenPlay(h: PlayHit) {
@@ -1910,6 +1943,29 @@ private fun HomeView.searchBuildItems(
         }
     }
 
+    // Images y Websites (como en iOS)
+    val wkey = q.trim().lowercase()
+
+    if (calc == null && action == null && wx == null && wkey.length >= 3) {
+        if (search.imgKey == wkey && search.images.isNotEmpty()) {
+            out.add(SItem(SK_HEADER, null, "Images"))
+            out.add(SItem(SK_IMAGES, null, "", search.images))
+        }
+
+        if (search.sitesKey == wkey && search.sites.isNotEmpty()) {
+            val all = search.sites
+            val shown = if (search.webMore) all.take(8) else all.take(3)
+
+            if (all.size > 3) {
+                out.add(SItem(SK_SECTION_MORE, null, "Websites", search.webMore))
+            } else {
+                out.add(SItem(SK_HEADER, null, "Websites"))
+            }
+
+            for (st in shown) out.add(SItem(SK_SITE, null, st.title, st))
+        }
+    }
+
     // Maps: lugares de OpenStreetMap
     if (calc == null && q.isNotBlank() && top?.kind != SK_TOP_PLAY &&
         search.placeKey == q.trim().lowercase() && search.places.isNotEmpty()
@@ -2245,6 +2301,67 @@ private fun HomeView.searchAsync(raw: String) {
         }
     }
 
+    // Websites e Images, tras una pausa al teclear; no si lo escrito es una app
+    s.webRun?.let { removeCallbacks(it) }
+    s.webRun = null
+
+    if (mq.length >= 3 && !strongApp && searchCalc(raw) == null &&
+        weatherCityOf(raw) == null && searchParseAction(raw) == null
+    ) {
+        val wkey = mq.lowercase()
+        val sHit = WebData.sites(wkey)
+        val iHit = WebData.images(wkey)
+
+        if (sHit != null) {
+            s.sitesKey = wkey
+            s.sites = sHit
+        }
+
+        if (iHit != null) {
+            s.imgKey = wkey
+            s.images = iHit
+        }
+
+        if (sHit == null || iHit == null) {
+            val wanted = { s.open && s.query.trim().lowercase() == wkey }
+
+            val refresh = {
+                post {
+                    if (wanted()) {
+                        WebData.sites(wkey)?.let {
+                            s.sitesKey = wkey
+                            s.sites = it
+                        }
+
+                        WebData.images(wkey)?.let {
+                            if (s.imgKey != wkey) s.imgScroll = 0f
+
+                            s.imgKey = wkey
+                            s.images = it
+                        }
+
+                        s.items = searchBuildItems(
+                            s.query, s.results, s.contacts, s.events
+                        )
+
+                        invalidate()
+                    }
+                }
+
+                Unit
+            }
+
+            val run = Runnable {
+                if (sHit == null) WebData.requestSites(wkey, mq, wanted, refresh)
+                if (iHit == null) WebData.requestImages(wkey, mq, wanted, refresh)
+            }
+
+            s.webRun = run
+
+            postDelayed(run, 800)
+        }
+    }
+
     sExec.execute {
         if (gen != s.asyncGen) return@execute
 
@@ -2568,6 +2685,17 @@ private fun HomeView.searchApplyQuery(q: String) {
     s.scroll = 0f
 
     invalidate()
+}
+
+private fun HomeView.searchOpenUrl(u: String) {
+    if (u.isBlank()) return
+
+    closeSearch(animated = false)
+
+    try {
+        act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)))
+    } catch (e: Throwable) {
+    }
 }
 
 private fun HomeView.searchWeb(q: String) {
@@ -3239,6 +3367,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
     s.shortRects.clear()
     s.placeBtns.clear()
     s.placeBtnCodes.clear()
+    s.imgRect.setEmpty()
 
     val items = s.items
     val n = items.size
@@ -3272,6 +3401,9 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
             SK_INAPP -> dp(54f)
             SK_WEATHER -> dp(112f)
             SK_DICT -> searchDictHeight(items[i].ref as? SDict, w - side * 2f)
+            SK_SECTION_MORE -> (if (i == 0) 0f else dp(16f)) + dp(36f)
+            SK_IMAGES -> dp(110f) * 2f + dp(10f) + dp(20f)
+            SK_SITE -> dp(104f)
             SK_KNOW -> dp(100f)
             SK_PLACE -> dp(112f)
             SK_TOP_PLAY -> dp(118f)
@@ -4130,6 +4262,181 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 }
             }
 
+            SK_SECTION_MORE -> {
+                val hgap = if (i == 0) 0f else dp(16f)
+
+                s.rowRects.add(
+                    RectF(w - side - dp(130f), top + hgap, w, top + hgap + dp(36f))
+                )
+
+                if (visible) {
+                    sTitle.typeface = SfFont.bold()
+                    sTitle.textSize = dp(17f)
+                    sTitle.alpha = 175
+                    sTitle.textAlign = Paint.Align.LEFT
+
+                    sText(c, item.text, side, top + hgap + dp(18f), sTitle)
+
+                    val ty = top + hgap + dp(18f)
+
+                    sAction.typeface = SfFont.bold()
+                    sAction.textSize = dp(17f)
+                    sAction.alpha = 235
+
+                    sText(
+                        c,
+                        if (item.ref == true) "Show Less" else "Show More",
+                        w - side,
+                        ty,
+                        sAction
+                    )
+
+                    val ly = top + hgap + dp(36f) - dp(1f)
+
+                    c.drawRect(side, ly, w - side, ly + dp(1f), sLine)
+                }
+            }
+
+            SK_IMAGES -> {
+                s.rowRects.add(RectF())
+
+                @Suppress("UNCHECKED_CAST")
+                val imgs = item.ref as? List<SImage> ?: emptyList()
+
+                val tile = dp(110f)
+                val gapI = dp(10f)
+                val cols = (imgs.size + 1) / 2
+                val contentW = cols * (tile + gapI) - gapI + side * 2f
+
+                s.imgMax = max(0f, contentW - w)
+                s.imgScroll = s.imgScroll.coerceIn(0f, s.imgMax)
+
+                s.imgRect.set(0f, top, w, top + h - dp(20f))
+
+                if (visible) {
+                    val rad = dp(18f)
+
+                    for (idx in imgs.indices) {
+                        val row2 = idx / cols
+                        val col = idx % cols
+
+                        val x0 = side + col * (tile + gapI) - s.imgScroll
+                        val y0 = top + dp(4f) + row2 * (tile + gapI)
+
+                        if (x0 + tile < 0f || x0 > w) continue
+
+                        sImgDst.set(x0, y0, x0 + tile, y0 + tile)
+
+                        sClip.reset()
+                        sClip.addRoundRect(sImgDst, rad, rad, Path.Direction.CW)
+
+                        val sv = c.save()
+
+                        c.clipPath(sClip)
+
+                        val bmp = imgs[idx].bmp
+
+                        if (bmp != null && !bmp.isRecycled) {
+                            // Recorte centrado y cuadrado
+                            val side0 = min(bmp.width, bmp.height)
+                            val sx = (bmp.width - side0) / 2
+                            val sy = (bmp.height - side0) / 2
+
+                            sImgSrc.set(sx, sy, sx + side0, sy + side0)
+
+                            c.drawBitmap(bmp, sImgSrc, sImgDst, sBmpPaint)
+                        } else {
+                            sFill.color = 0x26FFFFFF
+
+                            c.drawRect(sImgDst, sFill)
+                        }
+
+                        c.restoreToCount(sv)
+                    }
+                }
+            }
+
+            SK_SITE -> {
+                s.rowRects.add(row)
+
+                val st = item.ref as? SSite
+                val tile = dp(60f)
+                val tileTop = top + dp(20f)
+                val textX = side + tile + dp(16f)
+                val maxW = w - textX - side
+
+                iconRect.set(side, tileTop, side + tile, tileTop + tile)
+
+                if (visible && st != null) {
+                    // Placa clara con el icono del sitio
+                    sTmp.set(side, tileTop, side + tile, tileTop + tile)
+                    sFill.color = 0xFFF2F2F7.toInt()
+
+                    c.drawRoundRect(sTmp, dp(14f), dp(14f), sFill)
+
+                    val ic = WebData.iconFor(st)
+
+                    if (ic != null && !ic.isRecycled) {
+                        val isz = dp(36f)
+                        val cx = side + tile / 2f
+                        val cy = tileTop + tile / 2f
+
+                        sDst.set(cx - isz / 2f, cy - isz / 2f, cx + isz / 2f, cy + isz / 2f)
+
+                        c.drawBitmap(ic, null, sDst, sBmpPaint)
+                    } else {
+                        SfSymbols.drawFit(
+                            c, "globe", side + tile / 2f, tileTop + tile / 2f,
+                            dp(30f), 0xFF8E8E93.toInt(), 255
+                        )
+                    }
+
+                    // Insignia de Safari en la esquina
+                    drawSafariIcon(c, side + tile - dp(18f), tileTop + tile - dp(6f), dp(24f))
+
+                    // Título (hasta 2 líneas)
+                    sRowText.typeface = SfFont.bold()
+                    sRowText.textSize = dp(19f)
+                    sRowText.alpha = 255
+
+                    val tl = sWrap(st.title, sRowText, maxW)
+                    val titleLines = min(2, tl.size)
+
+                    for (ln in 0 until titleLines) {
+                        val txt = if (ln == 1 && tl.size > 2) {
+                            fitSearchText(tl.subList(1, tl.size).joinToString(" "), sRowText, maxW)
+                        } else {
+                            fitSearchText(tl[ln], sRowText, maxW)
+                        }
+
+                        sText(c, txt, textX, top + dp(26f) + ln * dp(23f), sRowText)
+                    }
+
+                    sSub.typeface = SfFont.regular()
+                    sSub.textSize = dp(16f)
+
+                    var y = top + dp(26f) + titleLines * dp(23f) + dp(2f)
+
+                    if (titleLines == 1 && st.snippet.isNotEmpty()) {
+                        sSub.alpha = 215
+
+                        sText(c, fitSearchText(st.snippet, sSub, maxW), textX, y, sSub)
+
+                        y += dp(23f)
+                    }
+
+                    sSub.alpha = 150
+
+                    sText(c, fitSearchText(st.host + st.path, sSub, maxW), textX, y, sSub)
+
+                    if (i + 1 < n && items[i + 1].kind != SK_HEADER &&
+                        items[i + 1].kind != SK_SECTION_MORE
+                    ) {
+                        c.drawRect(textX, top + h - dp(1f), w - side, top + h, sLine)
+                    }
+                }
+            }
+
             SK_WEATHER -> {
                 val wx = item.ref as? SWeather
                 val card = RectF(side + dp(3f), top, w - side - dp(3f), top + h)
@@ -4842,8 +5149,11 @@ internal fun HomeView.handleSearchTouch(e: MotionEvent): Boolean {
             s.dragged = false
             s.pressKind = 0
             s.pressIdx = -1
+            s.lastX = e.x
+            s.imgH = false
 
             s.fling?.cancel()
+            s.imgFling?.cancel()
 
             s.vt?.recycle()
             s.vt = VelocityTracker.obtain().also { it.addMovement(e) }
@@ -4865,6 +5175,9 @@ internal fun HomeView.handleSearchTouch(e: MotionEvent): Boolean {
                     s.pressKind = 9
                     s.pressIdx = searchShortHit(e.x, e.y)
                 }
+
+                s.query.isNotBlank() && s.imgRect.contains(e.x, e.y) ->
+                    s.pressKind = 11
 
                 s.query.isNotBlank() && searchPlaceHit(e.x, e.y) >= 0 -> {
                     s.pressKind = 10
@@ -4906,17 +5219,31 @@ internal fun HomeView.handleSearchTouch(e: MotionEvent): Boolean {
                 (abs(e.y - s.downY) > touchSlop || abs(e.x - s.downX) > touchSlop)
             ) {
                 s.dragged = true
+
+                // Sobre el carrusel de imágenes decide el eje del gesto
+                if (s.pressKind == 11) {
+                    s.imgH = abs(e.x - s.downX) > abs(e.y - s.downY)
+                }
             }
 
             if (s.dragged && s.query.isNotBlank()) {
-                val dy = e.y - s.lastY
+                if (s.pressKind == 11 && s.imgH) {
+                    val dx = e.x - s.lastX
 
-                s.scroll = (s.scroll - dy).coerceIn(0f, s.maxScroll)
+                    s.imgScroll = (s.imgScroll - dx).coerceIn(0f, s.imgMax)
 
-                invalidate()
+                    invalidate()
+                } else {
+                    val dy = e.y - s.lastY
+
+                    s.scroll = (s.scroll - dy).coerceIn(0f, s.maxScroll)
+
+                    invalidate()
+                }
             }
 
             s.lastY = e.y
+            s.lastX = e.x
 
             return true
         }
@@ -4928,6 +5255,8 @@ internal fun HomeView.handleSearchTouch(e: MotionEvent): Boolean {
 
             if (!dragged) {
                 searchTap(e)
+            } else if (s.query.isNotBlank() && s.pressKind == 11 && s.imgH) {
+                searchImgFling()
             } else if (s.query.isNotBlank()) {
                 searchFling()
             } else if (e.y - s.downY > dp(70f)) {
@@ -4979,6 +5308,8 @@ private fun HomeView.searchTap(e: MotionEvent) {
         9 -> s.shortcuts.getOrNull(s.pressIdx)?.let { searchLaunchShortcut(it) }
 
         10 -> searchPlaceBtn(s.pressIdx)
+
+        11 -> searchImageTap(e)
 
         4 -> {
             val i = s.pressIdx
@@ -5034,6 +5365,18 @@ private fun HomeView.searchTap(e: MotionEvent) {
                     SK_KNOW -> (item.ref as? SKnow)?.let { searchWeb(it.title) }
 
                     SK_WEB -> searchWeb(s.query)
+
+                    SK_SITE -> (item.ref as? SSite)?.let { searchOpenUrl(it.url) }
+
+                    SK_SECTION_MORE -> {
+                        s.webMore = !s.webMore
+
+                        s.items = searchBuildItems(
+                            s.query, s.results, s.contacts, s.events
+                        )
+
+                        invalidate()
+                    }
                 }
             }
         }
@@ -5048,6 +5391,60 @@ private fun HomeView.searchTap(e: MotionEvent) {
             }
         }
     }
+}
+
+// Imagen tocada del carrusel (misma geometría que el dibujo)
+private fun HomeView.searchImageTap(e: MotionEvent) {
+    val s = search
+    val item = s.items.firstOrNull { it.kind == SK_IMAGES } ?: return
+
+    @Suppress("UNCHECKED_CAST")
+    val imgs = item.ref as? List<SImage> ?: return
+
+    val side = dp(17f)
+    val tile = dp(110f)
+    val gapI = dp(10f)
+    val cols = (imgs.size + 1) / 2
+
+    for (idx in imgs.indices) {
+        val x0 = side + (idx % cols) * (tile + gapI) - s.imgScroll
+        val y0 = s.imgRect.top + dp(4f) + (idx / cols) * (tile + gapI)
+
+        if (e.x >= x0 && e.x <= x0 + tile && e.y >= y0 && e.y <= y0 + tile) {
+            val u = imgs[idx].pageUrl
+
+            if (u.isNotBlank()) searchOpenUrl(u)
+
+            return
+        }
+    }
+}
+
+private fun HomeView.searchImgFling() {
+    val s = search
+    val vt = s.vt ?: return
+
+    vt.computeCurrentVelocity(1000)
+
+    val vx = -vt.xVelocity
+
+    if (abs(vx) < dp(300f) || s.imgMax <= 0f) return
+
+    val a = ValueAnimator.ofFloat(
+        s.imgScroll,
+        (s.imgScroll + vx * 0.28f).coerceIn(0f, s.imgMax)
+    )
+
+    a.duration = 420
+    a.interpolator = android.view.animation.DecelerateInterpolator(2f)
+
+    a.addUpdateListener {
+        s.imgScroll = it.animatedValue as Float
+        invalidate()
+    }
+
+    s.imgFling = a
+    a.start()
 }
 
 private fun HomeView.searchFling() {
