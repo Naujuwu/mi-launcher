@@ -51,6 +51,7 @@ internal object KnowSearch {
     // Se relee el archivo como mucho cada 10 s
     @Volatile private var creds: Pair<String, String>? = null
     @Volatile private var grounded = true
+    @Volatile private var lastCredMsg = ""
     @Volatile private var credsStamp = 0L
 
     private fun dir() = File(Environment.getExternalStorageDirectory(), "MiLauncher")
@@ -62,8 +63,14 @@ internal object KnowSearch {
 
             if (!d.isDirectory) return
 
-            File(d, "gemini_log.txt").writeText(
-                SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) + "  " + msg + "\n"
+            // Se van añadiendo líneas (las últimas 40) para que un mensaje
+            // posterior no borre el resultado de la petición
+            val f = File(d, "gemini_log.txt")
+            val old = if (f.isFile) f.readLines().takeLast(39) else emptyList()
+
+            f.writeText(
+                (old + (SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) + "  " + msg))
+                    .joinToString("\n") + "\n"
             )
         } catch (e: Throwable) {
         }
@@ -114,7 +121,13 @@ internal object KnowSearch {
 
                     null
                 } else {
-                    log("Clave leída de " + f.name + " (modelo " + (modelLine ?: DEFAULT_MODEL) + ", Google Search: " + grounded + ")")
+                    val msg = "Clave leída de " + f.name + " (modelo " + (modelLine ?: DEFAULT_MODEL) + ", Google Search: " + grounded + ")"
+
+                    if (msg != lastCredMsg) {
+                        lastCredMsg = msg
+
+                        log(msg)
+                    }
 
                     Pair(key, modelLine ?: DEFAULT_MODEL)
                 }
@@ -156,40 +169,60 @@ internal object KnowSearch {
         tried[key] = Long.MAX_VALUE
 
         pool.execute {
-            var k: SKnow? = null
+            log("Consultando: \"" + query + "\"")
 
-            try {
-                if (wanted()) k = load(query)
+            var any = false
+
+            // 1) Respuesta rápida, sin Google Search
+            val fast = try {
+                if (wanted()) load(query, false) else null
             } catch (e: Throwable) {
-                Log.w(TAG, "Gemini: " + e.message)
                 log("Error de red o de lectura: " + e.message)
+
+                null
             }
 
-            val got = k
+            if (fast != null) {
+                synchronized(cache) { cache.put(key, Pair(System.currentTimeMillis(), fast)) }
 
-            if (got != null) {
-                synchronized(cache) {
-                    cache.put(key, Pair(System.currentTimeMillis(), got))
+                any = true
+
+                onDone()
+            }
+
+            // 2) Verificada con Google Search: confirma, corrige o quita la tarjeta
+            if (grounded && wanted()) {
+                val ver = try {
+                    load(query, true)
+                } catch (e: Throwable) {
+                    log("Error de red o de lectura (verificación): " + e.message)
+
+                    null
                 }
 
-                tried.remove(key)
-                onDone()
-            } else {
-                tried[key] = System.currentTimeMillis()
+                if (ver != null) {
+                    synchronized(cache) { cache.put(key, Pair(System.currentTimeMillis(), ver)) }
+
+                    any = true
+
+                    onDone()
+                }
             }
+
+            if (any) tried.remove(key) else tried[key] = System.currentTimeMillis()
         }
     }
 
-    private fun load(query: String): SKnow? {
+    private fun load(query: String, search: Boolean): SKnow? {
         val (apiKey, model) = credentials() ?: return null
 
-        val first = load(query, apiKey, model)
+        val first = load(query, apiKey, model, search)
 
         if (first != null || model == FALLBACK_MODEL) return first
 
         // Modelo que no existe o no admite la petición: se prueba uno seguro
         return if (lastCode == 400 || lastCode == 404) {
-            load(query, apiKey, FALLBACK_MODEL)
+            load(query, apiKey, FALLBACK_MODEL, search)
         } else {
             null
         }
@@ -197,8 +230,10 @@ internal object KnowSearch {
 
     @Volatile private var lastCode = 0
 
-    private fun load(query: String, apiKey: String, model: String): SKnow? {
+    private fun load(query: String, apiKey: String, model: String, search: Boolean): SKnow? {
         lastCode = 0
+
+        val t0 = System.currentTimeMillis()
 
         val lang = Locale.getDefault().getDisplayLanguage(Locale.ENGLISH)
             .ifBlank { "English" }
@@ -214,7 +249,7 @@ internal object KnowSearch {
             "Accept lowercase, typos, partial names and single common words. " +
             "Reply {\"none\": true} only if the query is a full sentence or question, " +
             "a command, a private or personal string, or gibberish. " +
-            "Never invent facts" + (if (grounded) ": verify the subject and the description with Google Search before answering. " else ". ") +
+            "Never invent facts" + (if (search) ": verify the subject and the description with Google Search before answering. " else ". ") +
             "Reply with the JSON object only, no other text. " +
             "Write kind and desc in " + lang + "."
 
@@ -237,14 +272,14 @@ internal object KnowSearch {
                 "generationConfig",
                 JSONObject()
                     .put("temperature", 0.2)
-                    .put("maxOutputTokens", 4096)
+                    .put("maxOutputTokens", if (search) 2048 else 512)
                     .also {
                         // Con Google Search no se puede forzar el modo JSON
-                        if (!grounded) it.put("responseMimeType", "application/json")
+                        if (!search) it.put("responseMimeType", "application/json")
                     }
             )
             .also {
-                if (grounded) {
+                if (search) {
                     it.put(
                         "tools",
                         JSONArray().put(JSONObject().put("google_search", JSONObject()))
@@ -258,7 +293,7 @@ internal object KnowSearch {
         ).openConnection() as HttpURLConnection
 
         c.connectTimeout = 6000
-        c.readTimeout = 25000
+        c.readTimeout = 15000
         c.requestMethod = "POST"
         c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json")
@@ -277,14 +312,15 @@ internal object KnowSearch {
                 }
 
                 Log.w(TAG, "HTTP " + c.responseCode + " " + err.take(300))
-                log("Gemini respondió HTTP " + c.responseCode + " (modelo " + model + "): " + err.take(400))
+                log("Gemini respondió HTTP " + c.responseCode + " (modelo " + model + ", " + (System.currentTimeMillis() - t0) + " ms): " + err.take(400))
 
                 null
             } else {
                 val r = parse(c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
 
                 log(
-                    "Gemini OK (modelo " + model + ") para \"" + query + "\": " +
+                    "Gemini OK (" + (if (search) "con Google Search" else "rápida") + ", modelo " + model + ", " +
+                        (System.currentTimeMillis() - t0) + " ms) para \"" + query + "\": " +
                         (if (r == null) "respuesta vacía o ilegible" else if (r.title.isEmpty()) "sin sujeto conocido" else r.title)
                 )
 

@@ -2133,7 +2133,7 @@ private fun HomeView.searchAsync(raw: String) {
 
             s.knowRun = run
 
-            postDelayed(run, 900)
+            postDelayed(run, 500)
         }
     }
 

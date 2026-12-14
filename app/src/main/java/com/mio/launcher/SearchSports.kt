@@ -351,8 +351,36 @@ internal object SportsData {
         val from = fmt.format(Date(now - 24 * 3600_000L))
         val to = fmt.format(Date(now + 7 * 24 * 3600_000L))
 
-        val body = get(BASE + lg.path + "/scoreboard?dates=" + from + "-" + to + "&limit=300")
-            ?: throw IllegalStateException("sin marcador " + lg.id + " (" + lastErr + ")")
+        // Varias formas de pedirlo, de la más completa a la más simple
+        val base = BASE + lg.path + "/scoreboard"
+
+        val urls = listOf(
+            base + "?dates=" + from + "-" + to,
+            base + "?dates=" + from + "-" + to + "&limit=300",
+            base
+        )
+
+        var body: String? = null
+
+        for (u in urls) {
+            body = try {
+                get(u)
+            } catch (e: Throwable) {
+                lastErr = e.toString()
+
+                null
+            }
+
+            if (body != null) {
+                d("Marcador " + lg.id + ": OK con " + u.removePrefix(BASE))
+
+                break
+            }
+
+            d("Marcador " + lg.id + ": falló " + u.removePrefix(BASE) + " -> " + lastErr)
+        }
+
+        if (body == null) throw IllegalStateException("sin marcador " + lg.id + " (" + lastErr + ")")
 
         val list = parseBoard(lg, body)
 
@@ -472,7 +500,13 @@ internal object SportsData {
             if (c.responseCode == 200) {
                 c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
             } else {
-                lastErr = "HTTP " + c.responseCode
+                val snip = try {
+                    c.errorStream?.use { it.readBytes().toString(Charsets.UTF_8) }?.take(200) ?: ""
+                } catch (e: Throwable) {
+                    ""
+                }
+
+                lastErr = "HTTP " + c.responseCode + " " + snip
 
                 null
             }
