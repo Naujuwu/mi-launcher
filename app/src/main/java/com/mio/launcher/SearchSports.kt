@@ -42,7 +42,7 @@ internal class SGame(
     val link: String
 )
 
-private class SEvent(val game: SGame, val homeId: String, val awayId: String)
+private class SBoardEvent(val game: SGame, val homeId: String, val awayId: String)
 
 private class STeam(
     val league: SLeague,
@@ -85,7 +85,7 @@ internal object SportsData {
     private val tried = ConcurrentHashMap<String, Long>()
 
     // liga -> (hora, partidos)
-    private val boards = HashMap<String, Pair<Long, List<SEvent>>>()
+    private val boards = HashMap<String, Pair<Long, List<SBoardEvent>>>()
 
     fun norm(s: String): String =
         Normalizer.normalize(s, Normalizer.Form.NFD)
@@ -282,7 +282,7 @@ internal object SportsData {
 
     // ── Marcadores ──
 
-    private fun board(lg: SLeague): List<SEvent> {
+    private fun board(lg: SLeague): List<SBoardEvent> {
         val now = System.currentTimeMillis()
 
         synchronized(boards) {
@@ -310,9 +310,9 @@ internal object SportsData {
         return list
     }
 
-    private fun parseBoard(lg: SLeague, body: String): List<SEvent> {
+    private fun parseBoard(lg: SLeague, body: String): List<SBoardEvent> {
         val evs = JSONObject(body).optJSONArray("events") ?: return emptyList()
-        val out = ArrayList<SEvent>()
+        val out = ArrayList<SBoardEvent>()
 
         for (i in 0 until evs.length()) {
             try {
@@ -350,7 +350,7 @@ internal object SportsData {
                 }
 
                 out.add(
-                    SEvent(
+                    SBoardEvent(
                         SGame(
                             lg.label, state, status, parseDate(e.optString("date", "")),
                             left, right, link
