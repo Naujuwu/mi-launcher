@@ -91,12 +91,8 @@ private const val WM_UNSTACK = 5
 // intercambian de lugar al soltar)
 private const val STACK_ARM_MS = 500L
 
-// Esquinas de un widget: la misma curva que los iconos de las apps
-// (superelipse n=5, que equivale a exponente 2/5) con el mismo tamaño de
-// esquina que un icono. Para esquinas más redondas: más exponente (0.5 =
-// n=4, 0.667 = n=3) o más WIDGET_RADIUS.
-internal const val WIDGET_RADIUS = 0.5f
-internal const val WIDGET_CORNER_EXP = 0.4
+// Tamaño de las esquinas de un widget: proporcional al icono, como en iOS
+internal const val WIDGET_RADIUS = 0.515f
 
 // Tirador: fracción de la curva de la esquina que se recorta por cada
 // extremo (0 = esquina entera, más alto = tirador más corto)
@@ -111,19 +107,19 @@ private const val HANDLE_LONG = 1.0
 private const val HANDLE_CURVE = 1f
 
 // Borde de cristal: grosor en dp
-private const val WIDGET_RIM_DP = 0.9f
+private const val WIDGET_RIM_DP = 1.2f
 
 // Sombra muy suave bajo los widgets: elevación en dp y opacidad
 private const val WIDGET_SHADOW_DP = 6f
 
-// Forma de un widget: rectángulo con esquinas "squircle" iguales a las de los
-// iconos (ver WIDGET_RADIUS y WIDGET_CORNER_EXP). Sirve igual para 2x2, 4x2 y 4x4, y el
+// Forma de un widget: rectángulo con esquinas "squircle" de iOS (superelipse
+// n=3: esquinas más redondas que las de los iconos, medidas sobre un iPhone real). Sirve igual para 2x2, 4x2 y 4x4, y el
 // tamaño de las esquinas no cambia con las proporciones. Es convexa, así que
 // se puede usar para recortar la vista del widget
 internal fun widgetShape(w: Float, h: Float, corner: Float): Path {
     val r = minOf(corner, w / 2f, h / 2f)
-    val e = WIDGET_CORNER_EXP
-    val steps = 64
+    val e = 2.0 / 3.0
+    val steps = 24
 
     // Centro de cada esquina y ángulo de inicio:
     // arriba-derecha, abajo-derecha, abajo-izquierda, arriba-izquierda
@@ -160,47 +156,107 @@ internal fun widgetShape(w: Float, h: Float, corner: Float): Path {
     return path
 }
 
-// Contorno sutil estilo iOS: una sola línea fina, sin bisel ni reflejos falsos.
-// La geometría squircle se comparte con el recorte del widget para evitar
-// diferencias entre el borde visible y la silueta real.
+// Borde de cristal de iOS 26: línea brillante arriba que se apaga abajo,
+// dibujada encima del widget (foreground) y recortada por su misma forma
 private class WidgetRimDrawable(
     private val corner: Float,
     private val strokeW: Float
 ) : Drawable() {
 
+    // Línea fina del borde: la luz entra por las esquinas superior izquierda
+    // e inferior derecha y se apaga a lo largo de los lados rectos
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = strokeW
-        strokeJoin = Paint.Join.ROUND
-        strokeCap = Paint.Cap.ROUND
-        color = 0x2AFFFFFF
+    }
+
+    // Bisel: banda de luz suave justo dentro del borde (grosor del cristal)
+    private val bevel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = strokeW * 7f
+    }
+
+    // Brillo de cristal en la mitad de arriba
+    private val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
     }
 
     private val rimPath = Path()
+    private val shapePath = Path()
 
     override fun onBoundsChange(b: Rect) {
-        rimPath.reset()
-
         val inset = strokeW / 2f
         val w = b.width() - strokeW
         val h = b.height() - strokeW
 
+        rimPath.reset()
+        shapePath.reset()
+
         if (w > 0f && h > 0f) {
-            rimPath.addPath(widgetShape(w, h, maxOf(0f, corner - inset)))
+            rimPath.addPath(widgetShape(w, h, corner - inset))
             rimPath.offset(b.left + inset, b.top + inset)
+
+            shapePath.addPath(
+                widgetShape(b.width().toFloat(), b.height().toFloat(), corner)
+            )
+            shapePath.offset(b.left.toFloat(), b.top.toFloat())
         }
+
+        val l = b.left.toFloat()
+        val t = b.top.toFloat()
+        val r = b.right.toFloat()
+        val bt = b.bottom.toFloat()
+
+        rim.shader = LinearGradient(
+            l, t, r, bt,
+            intArrayOf(
+                0xCCFFFFFF.toInt(),
+                0x2EFFFFFF,
+                0x1AFFFFFF,
+                0x2EFFFFFF,
+                0x99FFFFFF.toInt()
+            ),
+            floatArrayOf(0f, 0.22f, 0.5f, 0.78f, 1f),
+            Shader.TileMode.CLAMP
+        )
+
+        bevel.shader = LinearGradient(
+            l, t, r, bt,
+            intArrayOf(0x38FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x26FFFFFF),
+            floatArrayOf(0f, 0.3f, 0.7f, 1f),
+            Shader.TileMode.CLAMP
+        )
+
+        sheen.shader = LinearGradient(
+            l, t, l, t + b.height() * 0.5f,
+            0x1AFFFFFF, 0x00FFFFFF,
+            Shader.TileMode.CLAMP
+        )
     }
 
     override fun draw(canvas: Canvas) {
-        if (!rimPath.isEmpty) canvas.drawPath(rimPath, rim)
+        if (shapePath.isEmpty) return
+
+        // Brillo y bisel quedan dentro de la forma del widget
+        canvas.save()
+        canvas.clipPath(shapePath)
+        canvas.drawPath(shapePath, sheen)
+        canvas.drawPath(shapePath, bevel)
+        canvas.restore()
+
+        canvas.drawPath(rimPath, rim)
     }
 
     override fun setAlpha(alpha: Int) {
         rim.alpha = alpha
+        bevel.alpha = alpha
+        sheen.alpha = alpha
     }
 
     override fun setColorFilter(cf: ColorFilter?) {
         rim.colorFilter = cf
+        bevel.colorFilter = cf
+        sheen.colorFilter = cf
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
@@ -1486,8 +1542,8 @@ internal class WidgetLayer(
             val t = (Math.PI / 2) *
                 (HANDLE_TRIM + (1.0 - 2.0 * HANDLE_TRIM) * i / n)
 
-            px[i] = (cx + Math.pow(Math.cos(t), WIDGET_CORNER_EXP) * rho).toFloat()
-            py[i] = (cy + Math.pow(Math.sin(t), WIDGET_CORNER_EXP) * rho).toFloat()
+            px[i] = (cx + Math.pow(Math.cos(t), 2.0 / 3.0) * rho).toFloat()
+            py[i] = (cy + Math.pow(Math.sin(t), 2.0 / 3.0) * rho).toFloat()
         }
 
         // Normal hacia afuera en cada punto
@@ -1565,7 +1621,7 @@ internal class WidgetLayer(
         // la esquina del widget
         handleFill.shader = LinearGradient(
             l, t, r, b,
-            intArrayOf(0x40FFFFFF, 0x30F4F1EC, 0x26E2DCD4),
+            intArrayOf(0xA6FFFFFF.toInt(), 0x80F4F1EC.toInt(), 0x66E2DCD4.toInt()),
             floatArrayOf(0f, 0.5f, 1f),
             Shader.TileMode.CLAMP
         )
@@ -1591,7 +1647,7 @@ internal class WidgetLayer(
 
         handleShine.shader = LinearGradient(
             l, t, r, b,
-            intArrayOf(0x1FFFFFFF, 0x0DFFFFFF, 0x00FFFFFF),
+            intArrayOf(0x66FFFFFF, 0x26FFFFFF, 0x00FFFFFF),
             floatArrayOf(0f, 0.6f, 1f),
             Shader.TileMode.CLAMP
         )
