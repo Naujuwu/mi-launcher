@@ -3,7 +3,10 @@ package com.mio.launcher
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.util.JsonReader
@@ -53,6 +56,107 @@ internal object SfSymbols {
     private val overrides = mapOf(
         "magnifyingglass" to 60714
     )
+
+    // Grosor automático para los símbolos de contorno (sin ".fill"): la
+    // fuente trae el peso más fino, y iOS 26 usa ~semibold. Si se quiere
+    // más o menos grosor, se cambia solo este número (0 = como antes).
+    private const val AUTO_WEIGHT = 0.045f
+
+    // Símbolos dibujados como vector (la fuente los trae demasiado finos:
+    // las manecillas, la flecha y los radios son líneas casi invisibles).
+    private val custom = setOf("gear", "clock.fill", "arrow.down.circle.fill")
+
+    private val pathA = Path()
+    private val pathB = Path()
+    private val pathC = Path()
+    private val tmpMatrix = Matrix()
+    private val tmpRect = RectF()
+    private val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /** Convierte un trazo (línea con grosor) en un relleno, para poder recortarlo. */
+    private fun strokeToFill(src: Path, width: Float, out: Path) {
+        cutPaint.style = Paint.Style.STROKE
+        cutPaint.strokeWidth = width
+        cutPaint.strokeCap = Paint.Cap.ROUND
+        cutPaint.strokeJoin = Paint.Join.ROUND
+        out.reset()
+        cutPaint.getFillPath(src, out)
+    }
+
+    /**
+     * Dibuja un símbolo vectorial dentro de un cuadrado de lado [d]
+     * centrado en (cx, cy). Devuelve false si el nombre no es vectorial.
+     */
+    private fun drawCustom(
+        c: Canvas, name: String, cx: Float, cy: Float, d: Float,
+        color: Int, alpha: Int
+    ): Boolean {
+        if (name !in custom) return false
+
+        val r = d / 2f
+
+        paint.typeface = null
+        paint.style = Paint.Style.FILL
+        paint.clearShadowLayer()
+        paint.color = color
+        paint.alpha = alpha * Color.alpha(color) / 255
+
+        when (name) {
+            "clock.fill" -> {
+                pathA.reset()
+                pathA.addCircle(cx, cy, r, Path.Direction.CW)
+
+                // manecillas: minutero hacia arriba, horario hacia la izquierda
+                pathB.reset()
+                pathB.moveTo(cx + r * 0.04f, cy - r * 0.58f)
+                pathB.lineTo(cx + r * 0.04f, cy + r * 0.04f)
+                pathB.lineTo(cx - r * 0.46f, cy + r * 0.04f)
+                strokeToFill(pathB, d * 0.105f, pathC)
+
+                pathA.op(pathC, Path.Op.DIFFERENCE)
+                c.drawPath(pathA, paint)
+            }
+
+            "arrow.down.circle.fill" -> {
+                pathA.reset()
+                pathA.addCircle(cx, cy, r, Path.Direction.CW)
+
+                pathB.reset()
+                pathB.moveTo(cx, cy - r * 0.46f)
+                pathB.lineTo(cx, cy + r * 0.44f)
+                pathB.moveTo(cx - r * 0.40f, cy + r * 0.04f)
+                pathB.lineTo(cx, cy + r * 0.44f)
+                pathB.lineTo(cx + r * 0.40f, cy + r * 0.04f)
+                strokeToFill(pathB, d * 0.105f, pathC)
+
+                pathA.op(pathC, Path.Op.DIFFERENCE)
+                c.drawPath(pathA, paint)
+            }
+
+            "gear" -> {
+                // engranaje relleno con 8 dientes redondeados y agujero
+                pathA.reset()
+                pathA.addCircle(cx, cy, r * 0.76f, Path.Direction.CW)
+
+                for (i in 0 until 8) {
+                    pathB.reset()
+                    tmpRect.set(cx - r * 0.19f, cy - r, cx + r * 0.19f, cy - r * 0.55f)
+                    pathB.addRoundRect(tmpRect, r * 0.09f, r * 0.09f, Path.Direction.CW)
+                    tmpMatrix.setRotate(i * 45f, cx, cy)
+                    pathB.transform(tmpMatrix)
+                    pathA.op(pathB, Path.Op.UNION)
+                }
+
+                pathB.reset()
+                pathB.addCircle(cx, cy, r * 0.32f, Path.Direction.CW)
+                pathA.op(pathB, Path.Op.DIFFERENCE)
+
+                c.drawPath(pathA, paint)
+            }
+        }
+
+        return true
+    }
 
     @Volatile
     private var table: Map<String, Int> = builtin
@@ -209,6 +313,10 @@ internal object SfSymbols {
         alpha: Int = 255,
         weight: Float = 0f
     ): Boolean {
+        if (name in custom) {
+            return drawCustom(c, name, cx, cy, box, color, alpha)
+        }
+
         val tf = typeface ?: return false
         val code = code(name) ?: return false
 
@@ -246,6 +354,10 @@ internal object SfSymbols {
         shadowDy: Float = 0f,
         shadowColor: Int = 0
     ): Boolean {
+        if (name in custom) {
+            return drawCustom(c, name, cx, cy, size * 0.95f, color, alpha)
+        }
+
         val tf = typeface ?: return false
         val code = code(name) ?: return false
 
@@ -256,11 +368,15 @@ internal object SfSymbols {
         paint.color = color
         paint.alpha = alpha * Color.alpha(color) / 255
 
+        // Los símbolos de contorno se engrosan solos; los ".fill" no, porque
+        // el trazo extra tapa los detalles recortados (el "−" de minus.circle.fill)
+        val w = if (weight > 0f || name.endsWith(".fill")) weight else AUTO_WEIGHT
+
         // weight: grosor extra del trazo, como fracción del tamaño
         // (0 = peso normal; ~0.07 = semibold; ~0.11 = bold)
-        if (weight > 0f) {
+        if (w > 0f) {
             paint.style = Paint.Style.FILL_AND_STROKE
-            paint.strokeWidth = size * weight
+            paint.strokeWidth = size * w
             paint.strokeJoin = Paint.Join.ROUND
         } else {
             paint.style = Paint.Style.FILL
