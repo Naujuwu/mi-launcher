@@ -934,8 +934,9 @@ internal fun HomeView.closeWidgetSheet() {
 
 private class WidgetApp(
     val pkg: String,
-    val label: String,
-    val icon: Bitmap
+    val label: String,   // nombre que ve el usuario (personalizado si lo cambió)
+    val icon: Bitmap,
+    val orig: String = label   // nombre original de la app
 )
 
 private object WS {
@@ -1018,7 +1019,8 @@ private fun HomeView.wsLoadApps() {
         for (pkg in pkgs) {
             val a = apps[pkg] ?: continue
 
-            list.add(WidgetApp(pkg, a.label, a.icon))
+            // Respeta el nombre personalizado (modo edición)
+            list.add(WidgetApp(pkg, appName(pkg), a.icon, a.label))
         }
     } catch (e: Throwable) {
         // Sin acceso a los widgets: la lista queda vacía
@@ -1037,7 +1039,9 @@ private fun wsFilter() {
         WS.all
     } else {
         WS.all
-            .filter { it.label.lowercase().contains(q) }
+            .filter {
+                it.label.lowercase().contains(q) || it.orig.lowercase().contains(q)
+            }
             .sortedBy { if (it.label.lowercase().startsWith(q)) 0 else 1 }
     }
 }
@@ -1459,7 +1463,7 @@ private fun HomeView.drawWidgetList(c: Canvas, pl: Float) {
             c.drawBitmap(app.icon, null, wsIconRect, wsBmp)
 
             c.drawText(
-                app.label,
+                wsEllipsize(app.label, wsRowText, width - textX - dp(20f)),
                 textX,
                 rt + rowH / 2f - (fm.ascent + fm.descent) / 2f,
                 wsRowText
@@ -1762,11 +1766,14 @@ private fun HomeView.wsLoadInfos(app: WidgetApp): List<WInfo> {
             .getInstalledProvidersForPackage(app.pkg, null)
 
         for (info in providers) {
-            val label = try {
+            var label = try {
                 info.loadLabel(pm)?.toString() ?: app.label
             } catch (e: Throwable) {
                 app.label
             }
+
+            // Si el widget se llama igual que la app, usa el nombre personalizado
+            if (label.equals(app.orig, ignoreCase = true)) label = app.label
 
             var desc = ""
 
@@ -1894,6 +1901,18 @@ private fun HomeView.wsResetDetail() {
     WS.detailY = 1e9f
 }
 
+// Recorta con "…" si el texto no cabe en el ancho dado
+private fun wsEllipsize(text: String, paint: Paint, maxW: Float): String {
+    if (maxW <= 0f || paint.measureText(text) <= maxW) return text
+
+    val n = paint.breakText(text, true, maxW - paint.measureText("…"), null)
+
+    return text.substring(0, n.coerceAtLeast(0)).trimEnd() + "…"
+}
+
+// Separación entre widgets al deslizar: las tarjetas ya no se pegan
+private fun HomeView.wsPageW(): Float = width * 0.92f
+
 private fun wsWrap(text: String, paint: Paint, maxW: Float): List<String> {
     val lines = ArrayList<String>()
     var cur = ""
@@ -1930,7 +1949,7 @@ private fun HomeView.wsDrawPreview(
 
     val k = Math.min(
         1f,
-        Math.min(width * 0.84f / w, widgetSheetH() * 0.34f / h)
+        Math.min(width * 0.76f / w, widgetSheetH() * 0.34f / h)
     )
 
     w *= k * scale
@@ -2067,7 +2086,7 @@ internal fun HomeView.drawWidgetDetail(c: Canvas) {
     val nfm = wsName.fontMetrics
 
     c.drawText(
-        app.label,
+        wsEllipsize(app.label, wsName, width - (ix + isz + dp(9f)) - dp(70f)),
         ix + isz + dp(9f),
         iy + isz / 2f - (nfm.ascent + nfm.descent) / 2f,
         wsName
@@ -2087,7 +2106,7 @@ internal fun HomeView.drawWidgetDetail(c: Canvas) {
 
     // Widgets (se desliza de uno a otro), con su título y descripción
     val n = WS.infos.size
-    val pageW = width * 0.80f
+    val pageW = wsPageW()
     val cyP = top + hh * 0.515f
 
     wsTitle.textSize = dp(30f)
@@ -2108,7 +2127,7 @@ internal fun HomeView.drawWidgetDetail(c: Canvas) {
             width / 2f + d * pageW,
             cyP,
             1f - 0.1f * Math.min(1f, ad),
-            (1f - (ad - 1f).coerceAtLeast(0f) * 1.6f).coerceIn(0f, 1f)
+            (1f - ad * 0.9f).coerceIn(0f, 1f)
         )
 
         val ta = (1f - ad * 1.5f).coerceIn(0f, 1f)
@@ -2117,10 +2136,23 @@ internal fun HomeView.drawWidgetDetail(c: Canvas) {
             wsTitle.alpha = (255 * ta).toInt()
             wsDesc.alpha = (255 * ta).toInt()
 
+            // El título se reduce hasta caber; si aun así no cabe, termina en "…"
+            val maxTitleW = width - dp(48f)
+            var tSize = dp(30f)
+
+            wsTitle.textSize = tSize
+
+            while (tSize > dp(21f) && wsTitle.measureText(info.label) > maxTitleW) {
+                tSize -= dp(1f)
+                wsTitle.textSize = tSize
+            }
+
+            val titleText = wsEllipsize(info.label, wsTitle, maxTitleW)
+
             val tfm = wsTitle.fontMetrics
 
             c.drawText(
-                info.label,
+                titleText,
                 width / 2f,
                 top + dp(113f) - (tfm.ascent + tfm.descent) / 2f,
                 wsTitle
@@ -2226,7 +2258,7 @@ private fun HomeView.handleDetailTouch(e: MotionEvent): Boolean {
 
     val hh = widgetSheetH()
     val n = WS.infos.size
-    val pageW = width * 0.80f
+    val pageW = wsPageW()
 
     when (e.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
