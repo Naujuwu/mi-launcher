@@ -107,7 +107,7 @@ private const val HANDLE_LONG = 1.0
 private const val HANDLE_CURVE = 1f
 
 // Borde de cristal: grosor en dp
-private const val WIDGET_RIM_DP = 0.8f
+private const val WIDGET_RIM_DP = 1.2f
 
 // Sombra muy suave bajo los widgets: elevación en dp y opacidad
 private const val WIDGET_SHADOW_DP = 6f
@@ -163,28 +163,43 @@ private class WidgetRimDrawable(
     private val strokeW: Float
 ) : Drawable() {
 
-    private val paintA = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    // Línea fina del borde: la luz entra por las esquinas superior izquierda
+    // e inferior derecha y se apaga a lo largo de los lados rectos
+    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = strokeW
     }
 
-    private val paintB = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    // Bisel: banda de luz suave justo dentro del borde (grosor del cristal)
+    private val bevel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = strokeW
+        strokeWidth = strokeW * 7f
     }
 
-    private val path = Path()
+    // Brillo de cristal en la mitad de arriba
+    private val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+
+    private val rimPath = Path()
+    private val shapePath = Path()
 
     override fun onBoundsChange(b: Rect) {
         val inset = strokeW / 2f
         val w = b.width() - strokeW
         val h = b.height() - strokeW
 
-        path.reset()
+        rimPath.reset()
+        shapePath.reset()
 
         if (w > 0f && h > 0f) {
-            path.addPath(widgetShape(w, h, corner - inset))
-            path.offset(b.left + inset, b.top + inset)
+            rimPath.addPath(widgetShape(w, h, corner - inset))
+            rimPath.offset(b.left + inset, b.top + inset)
+
+            shapePath.addPath(
+                widgetShape(b.width().toFloat(), b.height().toFloat(), corner)
+            )
+            shapePath.offset(b.left.toFloat(), b.top.toFloat())
         }
 
         val l = b.left.toFloat()
@@ -192,38 +207,56 @@ private class WidgetRimDrawable(
         val r = b.right.toFloat()
         val bt = b.bottom.toFloat()
 
-        // La luz solo entra por las esquinas: la línea es visible cerca de
-        // ellas y desaparece a lo largo de los lados rectos.
-        paintA.shader = LinearGradient(
+        rim.shader = LinearGradient(
             l, t, r, bt,
-            intArrayOf(0x4AFFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x30FFFFFF),
-            floatArrayOf(0f, 0.28f, 0.72f, 1f),
+            intArrayOf(
+                0xCCFFFFFF.toInt(),
+                0x2EFFFFFF,
+                0x1AFFFFFF,
+                0x2EFFFFFF,
+                0x99FFFFFF.toInt()
+            ),
+            floatArrayOf(0f, 0.22f, 0.5f, 0.78f, 1f),
             Shader.TileMode.CLAMP
         )
 
-        paintB.shader = LinearGradient(
-            r, t, l, bt,
-            intArrayOf(0x00FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x00FFFFFF),
-            floatArrayOf(0f, 0.28f, 0.72f, 1f),
+        bevel.shader = LinearGradient(
+            l, t, r, bt,
+            intArrayOf(0x38FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x26FFFFFF),
+            floatArrayOf(0f, 0.3f, 0.7f, 1f),
+            Shader.TileMode.CLAMP
+        )
+
+        sheen.shader = LinearGradient(
+            l, t, l, t + b.height() * 0.5f,
+            0x1AFFFFFF, 0x00FFFFFF,
             Shader.TileMode.CLAMP
         )
     }
 
     override fun draw(canvas: Canvas) {
-        if (path.isEmpty) return
+        if (shapePath.isEmpty) return
 
-        canvas.drawPath(path, paintA)
-        canvas.drawPath(path, paintB)
+        // Brillo y bisel quedan dentro de la forma del widget
+        canvas.save()
+        canvas.clipPath(shapePath)
+        canvas.drawPath(shapePath, sheen)
+        canvas.drawPath(shapePath, bevel)
+        canvas.restore()
+
+        canvas.drawPath(rimPath, rim)
     }
 
     override fun setAlpha(alpha: Int) {
-        paintA.alpha = alpha
-        paintB.alpha = alpha
+        rim.alpha = alpha
+        bevel.alpha = alpha
+        sheen.alpha = alpha
     }
 
     override fun setColorFilter(cf: ColorFilter?) {
-        paintA.colorFilter = cf
-        paintB.colorFilter = cf
+        rim.colorFilter = cf
+        bevel.colorFilter = cf
+        sheen.colorFilter = cf
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
@@ -342,6 +375,13 @@ internal class HomeRoot(
         }
 
         override fun dispatchDraw(canvas: Canvas) {
+            // Al grabar la escena del cristal solo van las vistas de widgets
+            // (sin etiquetas ni menú, que son lo que se dibuja encima)
+            if (w.sceneCapture) {
+                super.dispatchDraw(canvas)
+                return
+            }
+
             // Paso 1: lo de los demás widgets (etiquetas, puntos, botones)
             w.layer.drawOverlayDecorations(canvas, false)
 
@@ -1699,8 +1739,18 @@ internal class WidgetLayer(
         c.save()
         c.scale(sc, sc, w.mPivotX, w.mPivotY)
 
-        c.drawRoundRect(p, rad, rad, w.mGlass)
-        c.drawRoundRect(p, rad, rad, home.menu.panelBorder)
+        // Cristal líquido sobre el inicio y los widgets de debajo; sin escena,
+        // el panel plano de siempre
+        if (home.drawSceneGlassSurface(c, p, rad)) {
+            val oldAlpha = w.mGlass.alpha
+
+            w.mGlass.alpha = GLASS_VEIL_ALPHA
+            c.drawRoundRect(p, rad, rad, w.mGlass)
+            w.mGlass.alpha = oldAlpha
+        } else {
+            c.drawRoundRect(p, rad, rad, w.mGlass)
+            c.drawRoundRect(p, rad, rad, home.menu.panelBorder)
+        }
 
         // Fila de tamaños (con la app primero, si el widget tiene app)
         val selKind = when {
@@ -1917,6 +1967,30 @@ internal class HomeWidgets(
     // El orden importa: la raíz necesita que la capa ya exista
     internal val layer = WidgetLayer(act, this)
     internal val root = HomeRoot(act, this)
+
+    // true mientras el cristal graba lo que hay debajo (ver captureScene)
+    internal var sceneCapture = false
+
+    /**
+     * Dibuja las vistas de los widgets (la capa de detrás del inicio y el
+     * widget sujeto, que pasa a la capa superior) en el canvas de una escena
+     * de cristal. Devuelve false si algo falla: el cristal no se dibuja.
+     */
+    internal fun captureScene(c: Canvas): Boolean {
+        if (sceneCapture) return false
+
+        sceneCapture = true
+
+        return try {
+            layer.draw(c)
+            root.dragOverlay.draw(c)
+            true
+        } catch (e: Throwable) {
+            false
+        } finally {
+            sceneCapture = false
+        }
+    }
 
     private var metaLoaded = false
     private var listening = false

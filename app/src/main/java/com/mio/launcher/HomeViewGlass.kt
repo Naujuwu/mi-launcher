@@ -80,6 +80,9 @@ private object GlassDraw {
 
     val clipShape = Path()
 
+    // true: si no hay escena, no se dibuja cristal (quien llama usa otro)
+    var sceneOnly = false
+
     fun node(slot: Long): RenderNode {
         if (nodes.size > 64 && !nodes.containsKey(slot)) nodes.clear()
 
@@ -154,6 +157,36 @@ internal fun HomeView.drawGlassSurface(
         -1, GLASS_FULL,
         System.identityHashCode(rect).toLong() shl 32
     )
+}
+
+/**
+ * Cristal para menús que se dibujan en OTRA vista (por ejemplo el menú de un
+ * widget, en la capa superior): solo se dibuja si hay escena válida este
+ * fotograma. Si devuelve false, quien llama dibuja su panel plano de siempre
+ * (así nunca se tapa lo que hay debajo con un cristal sin escena).
+ */
+internal fun HomeView.drawSceneGlassSurface(
+    c: Canvas,
+    rect: RectF,
+    radius: Float
+): Boolean {
+    if (!glassUsable(c)) return false
+
+    if (!sceneUsable(-1, GLASS_FULL)) return false
+
+    GlassDraw.sceneOnly = true
+
+    try {
+        return paintGlass(
+            c,
+            rect.left, rect.top, rect.right, rect.bottom,
+            radius, null, 0, 0f, 0f, false,
+            -1, GLASS_FULL,
+            System.identityHashCode(rect).toLong() shl 32
+        )
+    } finally {
+        GlassDraw.sceneOnly = false
+    }
 }
 
 // Dock con cristal real. false → se dibuja el dock plano.
@@ -244,6 +277,9 @@ private fun HomeView.paintGlass(
             return true
         }
     }
+
+    // Pedido "solo con escena": sin ella, quien llama dibuja su versión plana
+    if (GlassDraw.sceneOnly) return false
 
     // Sin tinte propio, lo que hay debajo del cristal es el fondo con el velo
     // de "Dim wallpaper" (que se dibuja en la vista del fondo)
@@ -344,9 +380,15 @@ private fun HomeView.paintScene(
 
     // Las páginas, desplazadas para que caigan donde de verdad están
     rc.translate(-(nl + ox), -(nt + oy))
+
+    // Los widgets viven en una capa DETRÁS del inicio: van primero
+    val widgetsOk = HomeWidgetsRegistry.get(this)?.captureScene(rc) ?: true
+
     rc.drawRenderNode(scene)
 
     node.endRecording()
+
+    if (!widgetsOk) return false
 
     shader.setFloatUniform("inset", left - nl, top - nt)
     shader.setFloatUniform("size", right - left, bottom - top)
