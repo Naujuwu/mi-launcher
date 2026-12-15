@@ -1644,6 +1644,76 @@ private val wsStrip = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = 0xFFD9D9DB.toInt()
 }
 
+// Color de marca de cada app (se calcula una vez desde su icono y se guarda)
+private val wsBrandCache = HashMap<String, Int>()
+
+private const val WS_DEFAULT_BRAND = 0xFF007AFF.toInt()
+
+private fun wsBrandColor(pkg: String, icon: Bitmap): Int {
+    wsBrandCache[pkg]?.let { return it }
+
+    var color = WS_DEFAULT_BRAND
+
+    try {
+        val sz = 24
+        val small = Bitmap.createScaledBitmap(icon, sz, sz, true)
+        val px = IntArray(sz * sz)
+
+        small.getPixels(px, 0, sz, 0, 0, sz, sz)
+
+        if (small !== icon) small.recycle()
+
+        val hsv = FloatArray(3)
+
+        var sr = 0.0
+        var sg = 0.0
+        var sb = 0.0
+        var sw = 0.0
+
+        for (p in px) {
+            if (Color.alpha(p) < 200) continue
+
+            Color.colorToHSV(p, hsv)
+
+            // Se ignoran blancos, grises y negros: solo cuenta lo colorido
+            if (hsv[1] < 0.35f || hsv[2] < 0.30f) continue
+
+            val w = (hsv[1] * hsv[1] * hsv[2]).toDouble()
+
+            sr += Color.red(p) * w
+            sg += Color.green(p) * w
+            sb += Color.blue(p) * w
+            sw += w
+        }
+
+        if (sw > 0.5) {
+            color = Color.rgb(
+                (sr / sw).toInt().coerceIn(0, 255),
+                (sg / sw).toInt().coerceIn(0, 255),
+                (sb / sw).toInt().coerceIn(0, 255)
+            )
+
+            // Se afina para que el botón se vea vivo y no apagado
+            Color.colorToHSV(color, hsv)
+            hsv[1] = hsv[1].coerceIn(0.55f, 1f)
+            hsv[2] = hsv[2].coerceIn(0.62f, 1f)
+            color = Color.HSVToColor(hsv)
+        }
+    } catch (_: Throwable) {
+        color = WS_DEFAULT_BRAND
+    }
+
+    wsBrandCache[pkg] = color
+
+    return color
+}
+
+// Colores claros (amarillo, verde limón...) llevan texto negro, como Notes en iOS
+private fun wsBrandIsLight(color: Int): Boolean {
+    val l = 0.299 * Color.red(color) + 0.587 * Color.green(color) + 0.114 * Color.blue(color)
+    return l > 165.0
+}
+
 private val wsGreen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = 0xFF34C759.toInt()
 }
@@ -2090,13 +2160,22 @@ internal fun HomeView.drawWidgetDetail(c: Canvas) {
         }
     }
 
-    // Botón verde "Add Widget"
+    // Botón "Add Widget" con el color de la app
     val bl = width * 0.06f
     val br = width - bl
     val bcy = height - dp(85f) + dy
     val bh = dp(50f)
 
     WS.addRect.set(bl, bcy - bh / 2f, br, bcy + bh / 2f)
+
+    val brand = wsBrandColor(app.pkg, app.icon)
+    val light = wsBrandIsLight(brand)
+    val onBrand = if (light) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+
+    wsGreen.color = brand
+    wsAddText.color = onBrand
+    wsWhite.color = onBrand
+    wsPlus.color = brand
 
     c.drawRoundRect(WS.addRect, bh / 2f, bh / 2f, wsGreen)
 
