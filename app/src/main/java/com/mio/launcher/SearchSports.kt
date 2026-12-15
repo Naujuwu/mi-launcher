@@ -613,13 +613,24 @@ internal object SportsImg {
         return null
     }
 
-    private fun fetch(url: String): Bitmap? {
+    // Android bloquea http:// sin cifrar y ESPN a veces lo entrega así (o con "//")
+    private fun fixUrl(u: String): String = when {
+        u.startsWith("//") -> "https:$u"
+        u.startsWith("http://") -> "https://" + u.removePrefix("http://")
+        else -> u
+    }
+
+    private fun fetch(url0: String): Bitmap? {
+        val url = fixUrl(url0.trim())
+
         return try {
             val c = URL(url).openConnection() as HttpURLConnection
 
             c.connectTimeout = 6000
             c.readTimeout = 10000
+            c.instanceFollowRedirects = true
             c.setRequestProperty("User-Agent", "Mozilla/5.0")
+            c.setRequestProperty("Accept", "image/*")
 
             try {
                 if (c.responseCode != 200) return null

@@ -172,6 +172,25 @@ internal object PlayerSearch {
             images.add("https://a.espncdn.com/i/headshots/" + hs + "/players/full/" + c.id + ".png")
         }
 
+        // Solo se queda con una foto que de verdad responde; si ninguna, usa Wikipedia
+        val cleaned = images.map { fixUrl(it) }.distinct()
+        val good = cleaned.firstOrNull { reachable(it) }
+
+        images.clear()
+
+        if (good != null) {
+            images.add(good)
+        } else {
+            val wiki = try { wikiThumb(name, c.sport) } catch (e: Throwable) { null }
+
+            if (wiki != null) {
+                log("Foto de respaldo (Wikipedia): " + wiki)
+                images.add(wiki)
+            } else {
+                images.addAll(cleaned)
+            }
+        }
+
         val url = if (c.link.startsWith("http")) {
             c.link
         } else {
@@ -181,6 +200,72 @@ internal object PlayerSearch {
         log("Tarjeta: " + name + " #" + jersey + " · " + position + " · " + team)
 
         return SPlayer(c.id, name, jersey, position, team, images, url)
+    }
+
+    private fun fixUrl(u: String): String = when {
+        u.startsWith("//") -> "https:$u"
+        u.startsWith("http://") -> "https://" + u.removePrefix("http://")
+        else -> u
+    }
+
+    // ¿La foto responde 200 y es una imagen?
+    private fun reachable(u: String): Boolean {
+        return try {
+            val c = URL(u).openConnection() as HttpURLConnection
+
+            c.connectTimeout = 5000
+            c.readTimeout = 6000
+            c.setRequestProperty("User-Agent", UA)
+            c.setRequestProperty("Accept", "image/*")
+
+            try {
+                val ok = c.responseCode == 200 && (c.contentType ?: "").startsWith("image")
+
+                if (!ok) log("Foto no disponible (" + c.responseCode + "): " + u)
+
+                ok
+            } finally {
+                c.disconnect()
+            }
+        } catch (e: Throwable) {
+            log("Foto con error: " + u + " " + e)
+
+            false
+        }
+    }
+
+    // Respaldo: miniatura de Wikipedia del jugador
+    private fun wikiThumb(name: String, sport: String): String? {
+        val q = URLEncoder.encode(
+            name + if (sport == "soccer") " footballer" else " athlete",
+            "UTF-8"
+        )
+
+        val body = get(
+            "https://en.wikipedia.org/w/api.php?action=query&format=json&redirects=1" +
+                "&generator=search&gsrsearch=" + q + "&gsrlimit=3" +
+                "&prop=pageimages&piprop=thumbnail&pithumbsize=400"
+        ) ?: return null
+
+        val pages = JSONObject(body).optJSONObject("query")?.optJSONObject("pages") ?: return null
+        val tokens = norm(name).split(" ").filter { it.isNotEmpty() }
+
+        var best: Pair<Int, String>? = null
+
+        for (k in pages.keys()) {
+            val pg = pages.optJSONObject(k) ?: continue
+            val title = norm(pg.optString("title", ""))
+            val src = pg.optJSONObject("thumbnail")?.optString("source", "") ?: ""
+
+            if (!src.startsWith("http")) continue
+            if (!tokens.all { title.contains(it) }) continue
+
+            val idx = pg.optInt("index", 99)
+
+            if (best == null || idx < best.first) best = Pair(idx, src)
+        }
+
+        return best?.second
     }
 
     // Buscador de ESPN (dos formatos de respuesta posibles)

@@ -3531,7 +3531,7 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
 
             SK_TOP_CONTACT, SK_CALC, SK_TOP_EVENT, SK_TOP_SETTING, SK_TOP_ACTION -> dp(106f)
             SK_TOP_SPORT -> dp(172f)
-            SK_TOP_PLAYER -> dp(122f)
+            SK_TOP_PLAYER -> dp(112f)
             SK_WEB -> dp(54f)
             SK_INAPP -> dp(54f)
             SK_WEATHER -> dp(112f)
@@ -4066,15 +4066,37 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 s.rowRects.add(card)
 
                 if (visible && pl != null) {
-                    sGlass(c, card, dp(28f), 0x34)
+                    val rad = dp(34f)
+
+                    // Tarjeta oscura casi opaca, como en iOS
+                    sTmp.set(card)
+                    sFill.color = 0xF01C1C1E.toInt()
+
+                    c.drawRoundRect(sTmp, rad, rad, sFill)
+
+                    // Borde claro y grueso de la tarjeta
+                    val rim = dp(2.2f)
 
                     sTmp.set(card)
-                    sFill.color = 0x78000000
+                    sTmp.inset(rim / 2f, rim / 2f)
 
-                    c.drawRoundRect(sTmp, dp(28f), dp(28f), sFill)
+                    glassPaint.style = Paint.Style.STROKE
+                    glassPaint.strokeWidth = rim
 
-                    val d = dp(84f)
-                    val acx = card.left + dp(18f) + d / 2f
+                    glassPaint.shader = LinearGradient(
+                        card.left, card.top, card.right, card.bottom,
+                        intArrayOf(0xD0E6E2DA.toInt(), 0x88C9C5BC.toInt(), 0xB8DAD6CE.toInt()),
+                        floatArrayOf(0f, 0.55f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+
+                    c.drawRoundRect(sTmp, rad - rim / 2f, rad - rim / 2f, glassPaint)
+
+                    glassPaint.shader = null
+                    glassPaint.style = Paint.Style.FILL
+
+                    val d = dp(70f)
+                    val acx = card.left + dp(20f) + d / 2f
                     val cy = card.centerY()
 
                     // Foto redonda (fondo gris mientras carga)
@@ -4102,8 +4124,8 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                         c.restoreToCount(svP)
                     }
 
-                    val textX = acx + d / 2f + dp(18f)
-                    val maxW = card.right - dp(18f) - textX
+                    val textX = acx + d / 2f + dp(16f)
+                    val maxW = card.right - dp(20f) - textX
 
                     val parts = ArrayList<String>()
 
@@ -4114,12 +4136,12 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                     val sub = parts.joinToString(" \u00B7 ")
 
                     sRowText.typeface = SfFont.bold()
-                    sRowText.textSize = dp(19f)
+                    sRowText.textSize = dp(20f)
                     sRowText.alpha = 255
 
                     sSub.typeface = SfFont.regular()
-                    sSub.textSize = dp(16f)
-                    sSub.alpha = 175
+                    sSub.textSize = dp(17f)
+                    sSub.alpha = 160
 
                     // Subtítulo en hasta 2 líneas
                     val lines = ArrayList<String>()
@@ -4150,14 +4172,14 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                         )
                     }
 
-                    val lh = dp(21f)
-                    val blockH = dp(26f) + shown.size * lh
+                    val lh = dp(22f)
+                    val blockH = dp(27f) + shown.size * lh
                     val y0 = cy - blockH / 2f
 
                     sText(c, fitSearchText(pl.name, sRowText, maxW), textX, y0 + dp(13f), sRowText)
 
                     for (i in shown.indices) {
-                        sText(c, shown[i], textX, y0 + dp(26f) + lh * i + lh / 2f, sSub)
+                        sText(c, shown[i], textX, y0 + dp(27f) + lh * i + lh / 2f, sSub)
                     }
                 }
             }
