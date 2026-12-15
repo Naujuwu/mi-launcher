@@ -29,6 +29,11 @@ internal const val GLASS_WALLPAPER = 1
 // más el contenido de debajo; más alto = más oscuro y legible.
 internal const val GLASS_VEIL_ALPHA = 120
 
+// false: todo el cristal usa solo el fondo de pantalla (mismo efecto y
+// refracción que las carpetas cerradas), sin desenfocar el inicio ni el dock.
+// true: el cristal también refracta y desenfoca lo que hay debajo.
+internal const val GLASS_SCENE_ENABLED = false
+
 // Claves estables por tipo de superficie.
 internal const val GLASS_KEY_STACK_PLATE = 1
 internal const val GLASS_KEY_WIDGET_HANDLE = 2
@@ -175,6 +180,16 @@ internal fun HomeView.drawSceneGlassSurface(
 ): Boolean {
     if (!glassUsable(c)) return false
 
+    if (!GLASS_SCENE_ENABLED) {
+        return paintGlass(
+            c,
+            rect.left, rect.top, rect.right, rect.bottom,
+            radius, null, 0, 0f, 0f, false,
+            -1, GLASS_FULL,
+            System.identityHashCode(rect).toLong() shl 32
+        )
+    }
+
     if (!sceneUsable(-1, GLASS_FULL)) return false
 
     GlassDraw.sceneOnly = true
@@ -263,13 +278,8 @@ private fun HomeView.paintGlass(
         // Paneles grandes (carpeta abierta, Customize, menús): el borde de
         // lente es más fino y casi no desplaza el fondo, para que no se
         // vea estirado ni doblado en las esquinas
-        if (minDim > dp(120f)) {
-            bevel = min(baseBevel, dp(10f))
-            strength = min(baseStrength, dp(3.5f))
-        } else {
-            bevel = baseBevel
-            strength = baseStrength
-        }
+        bevel = baseBevel
+        strength = baseStrength
 
         blur = dp(cfg.surfaceBlurRadiusDp * cfg.blurRadiusScale)
     }
@@ -340,6 +350,8 @@ private fun HomeView.paintGlass(
 
 // ¿Se puede usar el inicio (las páginas) como lo que hay debajo del cristal?
 private fun HomeView.sceneUsable(key: Int, mode: Int): Boolean {
+    if (!GLASS_SCENE_ENABLED) return false
+
     // Las superficies que se dibujan DENTRO de las páginas no pueden leerlas
     if (LiquidGlass.recording) return false
 
@@ -367,6 +379,7 @@ private fun HomeView.sceneUsable(key: Int, mode: Int): Boolean {
 // Carpeta abierta: el inicio de detrás ya está grabado y desenfocado en
 // bgNode (HomeView.kt); el panel lo usa como escena
 private fun HomeView.folderSceneUsable(): Boolean {
+    if (!GLASS_SCENE_ENABLED) return false
     if (LiquidGlass.recording) return false
     if (openFolderId == null) return false
     if (LiquidGlass.pagesNode == null) return false
