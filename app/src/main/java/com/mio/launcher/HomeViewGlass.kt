@@ -43,6 +43,9 @@ internal const val GLASS_KEY_LIB_X = 10
 internal const val GLASS_KEY_LIB_CARD = 11
 internal const val GLASS_KEY_WS_X = 12
 internal const val GLASS_KEY_WS_BAR = 13
+internal const val GLASS_KEY_CUSTOMIZE = 14
+internal const val GLASS_KEY_CUSTOMIZE_CLEAR = 15
+internal const val GLASS_KEY_CUSTOMIZE_TINT = 16
 
 /**
  * Estado y recursos de dibujo del cristal.
@@ -275,15 +278,25 @@ private fun HomeView.paintGlass(
     // de pantalla
     getLocationOnScreen(GlassDraw.loc)
 
+    // Panel de la carpeta abierta: lo que hay debajo es el inicio ya
+    // desenfocado (con el dock) y oscurecido
+    val folderScene = !dock && tint == 0 &&
+        key == GLASS_KEY_FOLDER_PANEL && folderSceneUsable()
+
     // Con escena: el cristal refracta también el inicio que tiene debajo
-    if (!dock && tint == 0 && sceneUsable(key, mode)) {
-        val sceneBlur = (minDim * 0.18f).coerceIn(dp(4f), dp(14f)) *
-            cfg.blurRadiusScale
+    if (!dock && tint == 0 && (folderScene || sceneUsable(key, mode))) {
+        val sceneBlur = if (folderScene) {
+            dp(FOLDER_FROST_DP) * cfg.blurRadiusScale
+        } else {
+            (minDim * 0.18f).coerceIn(dp(4f), dp(14f)) *
+                cfg.blurRadiusScale
+        }
 
         if (
             paintScene(
                 c, left, top, right, bottom, r, path, ox, oy,
-                min(bevel, minDim / 2f), strength, blur, sceneBlur, slot
+                min(bevel, minDim / 2f), strength, blur, sceneBlur, slot,
+                folderScene
             )
         ) {
             return true
@@ -341,10 +354,46 @@ private fun HomeView.sceneUsable(key: Int, mode: Int): Boolean {
     if (openFolderId != null || StackEditState.blur > 0.01f) return false
 
     if (mode == GLASS_WALLPAPER) {
-        return key == GLASS_KEY_LIB_BAR || key == GLASS_KEY_LIB_X
+        return key == GLASS_KEY_LIB_BAR ||
+            key == GLASS_KEY_LIB_X ||
+            key == GLASS_KEY_CUSTOMIZE ||
+            key == GLASS_KEY_CUSTOMIZE_CLEAR ||
+            key == GLASS_KEY_CUSTOMIZE_TINT
     }
 
     return true
+}
+
+// Carpeta abierta: el inicio de detrás ya está grabado y desenfocado en
+// bgNode (HomeView.kt); el panel lo usa como escena
+private fun HomeView.folderSceneUsable(): Boolean {
+    if (LiquidGlass.recording) return false
+    if (openFolderId == null) return false
+    if (LiquidGlass.pagesNode == null) return false
+    if (LiquidGlass.sceneShader == null) return false
+    if (bgNode == null || !frostReady) return false
+
+    return true
+}
+
+// Fondo de pantalla dentro de la escena: así se desenfoca junto con los
+// iconos y el dock (el shader solo lo desenfoca un poco). Se dibuja en
+// coordenadas del inicio: pantalla = inicio + posición de la vista.
+private val sceneWallPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+private fun HomeView.drawSceneWallpaper(rc: Canvas) {
+    val bmp = LiquidGlass.wallpaper ?: return
+
+    if (bmp.isRecycled) return
+
+    rc.save()
+    rc.translate(
+        -LiquidGlass.wallX - GlassDraw.loc[0],
+        -LiquidGlass.wallY - GlassDraw.loc[1]
+    )
+    rc.scale(LiquidGlass.bgScale, LiquidGlass.bgScale)
+    rc.drawBitmap(bmp, 0f, 0f, sceneWallPaint)
+    rc.restore()
 }
 
 /**
@@ -367,7 +416,8 @@ private fun HomeView.paintScene(
     strength: Float,
     blur: Float,
     sceneBlur: Float,
-    slot: Long
+    slot: Long,
+    folder: Boolean = false
 ): Boolean {
     val scene = LiquidGlass.pagesNode ?: return false
     val shader = LiquidGlass.sceneShader ?: return false
@@ -385,18 +435,30 @@ private fun HomeView.paintScene(
 
     val rc = node.beginRecording(nr - nl, nb - nt)
 
-    // Debajo del inicio: el velo del fondo ("Dim wallpaper")
+    // Las páginas, desplazadas para que caigan donde de verdad están
+    rc.translate(-(nl + ox), -(nt + oy))
+
+    // Debajo de todo: el fondo de pantalla y su velo ("Dim wallpaper")
+    drawSceneWallpaper(rc)
+
     val under = dimBackground.color
 
     if (Color.alpha(under) != 0) rc.drawColor(under)
 
-    // Las páginas, desplazadas para que caigan donde de verdad están
-    rc.translate(-(nl + ox), -(nt + oy))
-
     // Los widgets viven en una capa DETRÁS del inicio: van primero
     val widgetsOk = HomeWidgetsRegistry.get(this)?.captureScene(rc) ?: true
 
-    rc.drawRenderNode(scene)
+    if (folder) {
+        // Inicio ya desenfocado (con el dock) y el oscurecido de la carpeta
+        bgNode?.let { rc.drawRenderNode(it) }
+
+        rc.drawRect(0f, 0f, width.toFloat(), height.toFloat(), folderOverlayPaint)
+    } else {
+        rc.drawRenderNode(scene)
+
+        // El dock y la pill no están en las páginas: se añaden
+        drawDockPillScene(rc, nl + ox, nt + oy, nr + ox, nb + oy)
+    }
 
     node.endRecording()
 

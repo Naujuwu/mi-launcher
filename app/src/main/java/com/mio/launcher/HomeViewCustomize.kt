@@ -303,7 +303,7 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
     // Cristal líquido; si no hay, el inicio desenfocado de siempre
     val glassPanel = drawGlass(
         c, left, top, left + pw, top + ph, radius,
-        14, GLASS_WALLPAPER, 0, cuPath
+        GLASS_KEY_CUSTOMIZE, GLASS_WALLPAPER, 0, cuPath
     )
 
     val blurred = !glassPanel && drawCustomizeBlur(c)
@@ -632,6 +632,9 @@ private fun cuProcess(src: Bitmap, style: Int): Bitmap {
         og = og.coerceIn(0f, 1f)
         ob = ob.coerceIn(0f, 1f)
 
+        // Tinted: el fondo azul deja ver el cristal de debajo; el dibujo no
+        if (style == 3) oa = a * (0.74f + 0.26f * w)
+
         px[i] = Color.argb(
             (oa.coerceIn(0f, 1f) * 255f).toInt(),
             (or * 255f).toInt(),
@@ -656,14 +659,24 @@ private fun HomeView.drawStyleIcon(
     top: Float,
     size: Float
 ) {
-    // Clear: cuadro de cristal translúcido con borde
+    // Clear: cuadro de cristal que desenfoca y refracta lo que hay debajo
     if (style == 2) {
+        val iconGlass = drawGlass(
+            c, left, top, left + size, top + size, size * 0.24f,
+            GLASS_KEY_CUSTOMIZE_CLEAR, GLASS_WALLPAPER, 0,
+            squirclePath(left, top, size)
+        )
+
         cuFill.shader = LinearGradient(
             0f,
             top,
             0f,
             top + size,
-            intArrayOf(0x59FFFFFF, 0x33FFFFFF),
+            if (iconGlass) {
+                intArrayOf(0x26FFFFFF, 0x14FFFFFF)
+            } else {
+                intArrayOf(0x59FFFFFF, 0x33FFFFFF)
+            },
             null,
             Shader.TileMode.CLAMP
         )
@@ -673,9 +686,18 @@ private fun HomeView.drawStyleIcon(
         cuFill.shader = null
 
         cuStroke.strokeWidth = dp(1f)
-        cuStroke.color = 0x8CFFFFFF.toInt()
+        cuStroke.color = if (iconGlass) 0x59FFFFFF else 0x8CFFFFFF.toInt()
         c.drawPath(squirclePath(left, top, size), cuStroke)
         cuStroke.color = Color.WHITE
+    }
+
+    // Tinted: cristal debajo del fondo azul (que queda algo translúcido)
+    if (style == 3) {
+        drawGlass(
+            c, left, top, left + size, top + size, size * 0.24f,
+            GLASS_KEY_CUSTOMIZE_TINT, GLASS_WALLPAPER, 0,
+            squirclePath(left, top, size)
+        )
     }
 
     val bmp = if (sample == null) {

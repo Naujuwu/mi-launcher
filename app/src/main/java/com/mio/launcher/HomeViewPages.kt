@@ -161,6 +161,58 @@ internal fun HomeView.drawPage(
     slotMotion = false
 }
 
+// Dock y pill de Search tal como están en pantalla, para que el cristal que
+// se dibuja encima (menús, Customize...) los vea, los desenfoque y los
+// refracte. l/t/r/b = zona de la escena que se graba (coordenadas del inicio).
+internal fun HomeView.drawDockPillScene(
+    rc: Canvas,
+    l: Float,
+    t: Float,
+    r: Float,
+    b: Float
+) {
+    val shift = dockShift()
+
+    if (shift <= -width || shift >= width) return
+
+    val dockHit = dockRect.right + shift > l &&
+        dockRect.left + shift < r &&
+        dockRect.bottom > t &&
+        dockRect.top < b
+
+    val pillHit = pillRect.right + shift > l &&
+        pillRect.left + shift < r &&
+        pillRect.bottom > t &&
+        pillRect.top < b
+
+    if (!dockHit && !pillHit) return
+
+    // Dentro de la escena no se dibuja cristal con escena (evita bucles)
+    val wasRecording = LiquidGlass.recording
+
+    LiquidGlass.recording = true
+
+    val saved = rc.save()
+
+    rc.translate(shift, 0f)
+
+    try {
+        if (pillHit) drawPill(rc)
+
+        if (dockHit) {
+            slotMotion = true
+
+            if (!drawLiquidDock(rc, shift)) drawDock(rc)
+
+            slotMotion = false
+        }
+    } finally {
+        slotMotion = false
+        rc.restoreToCount(saved)
+        LiquidGlass.recording = wasRecording
+    }
+}
+
 // true mientras se dibujan las páginas del inicio y el dock (no menús,
 // biblioteca ni miniaturas de Editar páginas)
 private var slotMotion = false
