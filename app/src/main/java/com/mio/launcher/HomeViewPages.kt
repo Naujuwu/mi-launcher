@@ -33,13 +33,29 @@ internal fun HomeView.drawHome(canvas: Canvas) {
 
         node.setPosition(0, 0, width, height)
 
+        // Mientras se graba, las superficies de cristal que se dibujan dentro
+        // de las páginas no pueden leer la propia escena
+        LiquidGlass.recording = true
+
         val rc = node.beginRecording()
-        drawPagesLayer(rc, libIndex)
-        node.endRecording()
+
+        try {
+            drawPagesLayer(rc, libIndex)
+        } finally {
+            LiquidGlass.recording = false
+            node.endRecording()
+        }
 
         canvas.drawRenderNode(node)
+
+        // Escena válida en este fotograma: el cristal de encima la refracta
+        LiquidGlass.sceneStamp = drawingTime
+
+        // La barra de la biblioteca va fuera del nodo para ver las tarjetas
+        drawLibraryBar(canvas)
     } else {
         drawPagesLayer(canvas, libIndex)
+        drawLibraryBar(canvas)
     }
 
     // El dock y la pill se mueven junto con la última página y salen con ella
@@ -82,8 +98,8 @@ internal fun HomeView.drawPagesLayer(canvas: Canvas, libIndex: Int) {
         }
     }
 
-    // Barra de búsqueda fija encima de las categorías
-    drawLibraryBar(canvas)
+    // La barra de búsqueda de la biblioteca se dibuja en drawHome, encima
+    // de las páginas (así su cristal puede ver las tarjetas)
 }
 
 internal fun HomeView.fit(label: String, maxW: Float): String {

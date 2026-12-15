@@ -547,7 +547,7 @@ internal fun HomeView.drawEditMenu(c: Canvas) {
 
     // Con cristal, un velo permite leer el texto del menú
     emGlass.alpha = (
-        (if (gl) 170 else 255) * kotlin.math.min(1f, p * 2.5f)
+        (if (gl) GLASS_VEIL_ALPHA else 255) * kotlin.math.min(1f, p * 2.5f)
         ).toInt()
     c.drawRoundRect(emBox, rad, rad, emGlass)
 

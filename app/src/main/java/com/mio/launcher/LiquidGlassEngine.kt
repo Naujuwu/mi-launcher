@@ -23,6 +23,10 @@ internal object LiquidGlass {
         private set
 
     var shader: RuntimeShader? = null
+
+    // Mismo shader pero SIN "content" fijo: lo recibe como entrada de un
+    // RenderEffect (la escena grabada). Se usa en las superficies con escena.
+    var sceneShader: RuntimeShader? = null
     var pagesNode: RenderNode? = null
     var glassNode: RenderNode? = null
     var wallpaper: Bitmap? = null
@@ -135,6 +139,26 @@ internal object LiquidGlass {
         runtimeShader.setFloatUniform("origin", 0f, 0f)
         applyOpticalConfig(runtimeShader)
 
+        val sceneRs = RuntimeShader(GLASS_AGSL)
+
+        sceneRs.setInputShader("bg", backgroundShader)
+        sceneRs.setFloatUniform("wall", wallX, wallY)
+        sceneRs.setFloatUniform("scale", scale)
+        sceneRs.setFloatUniform("radius", home.dp(c.cornerRadiusDp))
+        sceneRs.setFloatUniform("bevel", home.dp(c.bevelDp))
+        sceneRs.setFloatUniform(
+            "strength", home.dp(c.refractionDp * c.refractionScale)
+        )
+        sceneRs.setFloatUniform(
+            "blurR", home.dp(c.surfaceBlurRadiusDp * c.blurRadiusScale)
+        )
+        sceneRs.setFloatUniform("hairW", home.dp(c.edgeWidthDp))
+        sceneRs.setFloatUniform("size", 1f, 1f)
+        sceneRs.setFloatUniform("inset", 0f, 0f)
+        sceneRs.setFloatUniform("origin", 0f, 0f)
+        applyOpticalConfig(sceneRs)
+
+        sceneShader = sceneRs
         shader = runtimeShader
         bgShader = backgroundShader
         this.wallX = wallX
@@ -148,6 +172,7 @@ internal object LiquidGlass {
 
     fun clear() {
         shader = null
+        sceneShader = null
         pagesNode = null
         glassNode = null
         bgShader = null

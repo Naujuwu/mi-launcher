@@ -1180,7 +1180,7 @@ internal fun HomeView.drawAppMenu(c: Canvas) {
     if (glassOk) {
         // Velo encima del cristal para leer el texto
         val oldAlpha = menu.panelGlass.alpha
-        menu.panelGlass.alpha = 170
+        menu.panelGlass.alpha = GLASS_VEIL_ALPHA
         c.drawRoundRect(menu.panel, rad, rad, menu.panelGlass)
         menu.panelGlass.alpha = oldAlpha
     } else {

@@ -1,20 +1,33 @@
 package com.mio.launcher
 
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RenderEffect
+import android.graphics.RenderNode
 import android.graphics.RectF
 import android.graphics.RuntimeShader
 import android.graphics.Shader
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.min
 import kotlin.math.sqrt
 
-// Modos de muestreo del cristal. Por ahora ambos refractan el fondo de
-// pantalla (lo que hay debajo de estas superficies es el wallpaper); si se
-// pasa `tint` distinto de 0, lo que hay debajo es ese color (hoja blanca).
+// Modos de muestreo del cristal.
+//  GLASS_FULL: refracta el fondo de pantalla Y el inicio que hay debajo
+//    (iconos, widgets, tarjetas de la biblioteca), desenfocado.
+//  GLASS_WALLPAPER: solo el fondo de pantalla (superficies que se dibujan
+//    dentro de las propias páginas o sobre un inicio ya desenfocado).
+// Si se pasa `tint` distinto de 0, lo que hay debajo es ese color.
 internal const val GLASS_FULL = 0
 internal const val GLASS_WALLPAPER = 1
+
+// Opacidad (0-255) del velo oscuro que va encima del cristal del menú
+// contextual y del menú Edit para poder leer el texto. Más bajo = se ve
+// más el contenido de debajo; más alto = más oscuro y legible.
+internal const val GLASS_VEIL_ALPHA = 120
 
 // Claves estables por tipo de superficie.
 internal const val GLASS_KEY_STACK_PLATE = 1
@@ -60,6 +73,18 @@ private object GlassDraw {
 
     fun beadShader(): RuntimeShader =
         bead ?: RuntimeShader(GLASS_BEAD_AGSL).also { bead = it }
+
+    // Un nodo por superficie de cristal con escena. Cada nodo guarda lo que
+    // hay debajo de su superficie y lleva el shader como RenderEffect.
+    private val nodes = HashMap<Long, RenderNode>()
+
+    val clipShape = Path()
+
+    fun node(slot: Long): RenderNode {
+        if (nodes.size > 64 && !nodes.containsKey(slot)) nodes.clear()
+
+        return nodes.getOrPut(slot) { RenderNode("glassScene") }
+    }
 }
 
 // Claves del cristal: cada llamada usa la suya (no hay caché por clave)
@@ -102,8 +127,13 @@ internal fun HomeView.drawGlass(
         return drawGlassBead(c, left, top, right, bottom)
     }
 
+    val slot = ((1_000_000L + key) shl 32) or
+        ((left.toInt().toLong() and 0xFFFFL) shl 16) or
+        (top.toInt().toLong() and 0xFFFFL)
+
     return paintGlass(
-        c, left, top, right, bottom, radius, path, tint, ox, oy, false
+        c, left, top, right, bottom, radius, path, tint, ox, oy, false,
+        key, mode, slot
     )
 }
 
@@ -120,7 +150,9 @@ internal fun HomeView.drawGlassSurface(
     return paintGlass(
         c,
         rect.left, rect.top, rect.right, rect.bottom,
-        radius, null, 0, dx, 0f, false
+        radius, null, 0, dx, 0f, false,
+        -1, GLASS_FULL,
+        System.identityHashCode(rect).toLong() shl 32
     )
 }
 
@@ -136,7 +168,8 @@ internal fun HomeView.drawLiquidDock(
     val ok = paintGlass(
         c,
         dockRect.left, dockRect.top, dockRect.right, dockRect.bottom,
-        radius, null, 0, shift, 0f, true
+        radius, null, 0, shift, 0f, true,
+        -1, GLASS_FULL, 0L
     )
 
     if (!ok) return false
@@ -157,7 +190,10 @@ private fun HomeView.paintGlass(
     tint: Int,
     ox: Float,
     oy: Float,
-    dock: Boolean
+    dock: Boolean,
+    key: Int,
+    mode: Int,
+    slot: Long
 ): Boolean {
     val shader = LiquidGlass.shader ?: return false
     val cfg = LiquidGlass.config
@@ -194,6 +230,21 @@ private fun HomeView.paintGlass(
     // de pantalla
     getLocationOnScreen(GlassDraw.loc)
 
+    // Con escena: el cristal refracta también el inicio que tiene debajo
+    if (!dock && tint == 0 && sceneUsable(key, mode)) {
+        val sceneBlur = (minDim * 0.18f).coerceIn(dp(4f), dp(14f)) *
+            cfg.blurRadiusScale
+
+        if (
+            paintScene(
+                c, left, top, right, bottom, r, path, ox, oy,
+                min(bevel, minDim / 2f), strength, blur, sceneBlur, slot
+            )
+        ) {
+            return true
+        }
+    }
+
     // Sin tinte propio, lo que hay debajo del cristal es el fondo con el velo
     // de "Dim wallpaper" (que se dibuja en la vista del fondo)
     val under = if (tint != 0) tint else dimBackground.color
@@ -222,6 +273,117 @@ private fun HomeView.paintGlass(
     }
 
     paint.shader = null
+
+    return true
+}
+
+// ¿Se puede usar el inicio (las páginas) como lo que hay debajo del cristal?
+private fun HomeView.sceneUsable(key: Int, mode: Int): Boolean {
+    // Las superficies que se dibujan DENTRO de las páginas no pueden leerlas
+    if (LiquidGlass.recording) return false
+
+    // Solo vale la escena grabada en este mismo fotograma (en la pantalla
+    // Search, por ejemplo, queda una escena vieja)
+    if (LiquidGlass.pagesNode == null) return false
+    if (LiquidGlass.sceneShader == null) return false
+    if (LiquidGlass.sceneStamp != drawingTime) return false
+
+    // Con carpeta abierta o Edit Stack el inicio de detrás va desenfocado
+    // aparte: la escena sin desenfocar no coincidiría con lo que se ve
+    if (openFolderId != null || StackEditState.blur > 0.01f) return false
+
+    if (mode == GLASS_WALLPAPER) {
+        return key == GLASS_KEY_LIB_BAR || key == GLASS_KEY_LIB_X
+    }
+
+    return true
+}
+
+/**
+ * Cristal con escena: se graba en un nodo pequeño lo que hay detrás de la
+ * superficie (velo de "Dim wallpaper" + las páginas), se desenfoca y el
+ * shader de cristal lo lee como `content`. El nodo se recorta a la forma
+ * de la superficie.
+ */
+private fun HomeView.paintScene(
+    c: Canvas,
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+    r: Float,
+    path: Path?,
+    ox: Float,
+    oy: Float,
+    bevel: Float,
+    strength: Float,
+    blur: Float,
+    sceneBlur: Float,
+    slot: Long
+): Boolean {
+    val scene = LiquidGlass.pagesNode ?: return false
+    val shader = LiquidGlass.sceneShader ?: return false
+
+    val m = ceil(sceneBlur * 2f + strength + dp(6f)).toInt()
+
+    val nl = floor(left).toInt() - m
+    val nt = floor(top).toInt() - m
+    val nr = ceil(right).toInt() + m
+    val nb = ceil(bottom).toInt() + m
+
+    val node = GlassDraw.node(slot)
+
+    node.setPosition(nl, nt, nr, nb)
+
+    val rc = node.beginRecording(nr - nl, nb - nt)
+
+    // Debajo del inicio: el velo del fondo ("Dim wallpaper")
+    val under = dimBackground.color
+
+    if (Color.alpha(under) != 0) rc.drawColor(under)
+
+    // Las páginas, desplazadas para que caigan donde de verdad están
+    rc.translate(-(nl + ox), -(nt + oy))
+    rc.drawRenderNode(scene)
+
+    node.endRecording()
+
+    shader.setFloatUniform("inset", left - nl, top - nt)
+    shader.setFloatUniform("size", right - left, bottom - top)
+    shader.setFloatUniform(
+        "origin",
+        ox + GlassDraw.loc[0] + nl,
+        oy + GlassDraw.loc[1] + nt
+    )
+    shader.setFloatUniform("radius", r)
+    shader.setFloatUniform("bevel", bevel)
+    shader.setFloatUniform("strength", strength)
+    shader.setFloatUniform("blurR", blur)
+
+    val glassFx = RenderEffect.createRuntimeShaderEffect(shader, "content")
+
+    node.setRenderEffect(
+        RenderEffect.createChainEffect(
+            glassFx,
+            RenderEffect.createBlurEffect(
+                sceneBlur, sceneBlur, Shader.TileMode.CLAMP
+            )
+        )
+    )
+
+    val clip = GlassDraw.clipShape
+
+    if (path != null) {
+        clip.set(path)
+    } else {
+        clip.reset()
+        clip.addRoundRect(left, top, right, bottom, r, r, Path.Direction.CW)
+    }
+
+    c.save()
+    c.clipPath(clip)
+    c.drawRenderNode(node)
+    c.restore()
 
     return true
 }
