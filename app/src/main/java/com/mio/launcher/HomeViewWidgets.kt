@@ -91,8 +91,12 @@ private const val WM_UNSTACK = 5
 // intercambian de lugar al soltar)
 private const val STACK_ARM_MS = 500L
 
-// Tamaño de las esquinas de un widget: proporcional al icono, como en iOS
-internal const val WIDGET_RADIUS = 0.515f
+// Esquinas de un widget: la misma curva que los iconos de las apps
+// (superelipse n=5, que equivale a exponente 2/5) con el mismo tamaño de
+// esquina que un icono. Para esquinas más redondas: más exponente (0.5 =
+// n=4, 0.667 = n=3) o más WIDGET_RADIUS.
+internal const val WIDGET_RADIUS = 0.5f
+internal const val WIDGET_CORNER_EXP = 0.4
 
 // Tirador: fracción de la curva de la esquina que se recorta por cada
 // extremo (0 = esquina entera, más alto = tirador más corto)
@@ -112,13 +116,13 @@ private const val WIDGET_RIM_DP = 1.2f
 // Sombra muy suave bajo los widgets: elevación en dp y opacidad
 private const val WIDGET_SHADOW_DP = 6f
 
-// Forma de un widget: rectángulo con esquinas "squircle" de iOS (superelipse
-// n=3: esquinas más redondas que las de los iconos, medidas sobre un iPhone real). Sirve igual para 2x2, 4x2 y 4x4, y el
+// Forma de un widget: rectángulo con esquinas "squircle" iguales a las de los
+// iconos (ver WIDGET_RADIUS y WIDGET_CORNER_EXP). Sirve igual para 2x2, 4x2 y 4x4, y el
 // tamaño de las esquinas no cambia con las proporciones. Es convexa, así que
 // se puede usar para recortar la vista del widget
 internal fun widgetShape(w: Float, h: Float, corner: Float): Path {
     val r = minOf(corner, w / 2f, h / 2f)
-    val e = 2.0 / 3.0
+    val e = WIDGET_CORNER_EXP
     val steps = 24
 
     // Centro de cada esquina y ángulo de inicio:
@@ -1537,8 +1541,8 @@ internal class WidgetLayer(
             val t = (Math.PI / 2) *
                 (HANDLE_TRIM + (1.0 - 2.0 * HANDLE_TRIM) * i / n)
 
-            px[i] = (cx + Math.pow(Math.cos(t), 2.0 / 3.0) * rho).toFloat()
-            py[i] = (cy + Math.pow(Math.sin(t), 2.0 / 3.0) * rho).toFloat()
+            px[i] = (cx + Math.pow(Math.cos(t), WIDGET_CORNER_EXP) * rho).toFloat()
+            py[i] = (cy + Math.pow(Math.sin(t), WIDGET_CORNER_EXP) * rho).toFloat()
         }
 
         // Normal hacia afuera en cada punto

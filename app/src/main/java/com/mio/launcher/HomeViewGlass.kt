@@ -333,6 +333,12 @@ private fun HomeView.paintGlass(
     shader.setFloatUniform("strength", strength)
     shader.setFloatUniform("blurR", blur)
 
+    // El panel de la carpeta abierta no lleva luz direccional: sin las
+    // esquinas claras (el borde fino lo pone el contorno del panel)
+    val unlit = key == GLASS_KEY_FOLDER_PANEL
+
+    if (unlit) shader.setFloatUniform("lightIntensity", 0f)
+
     val paint = GlassDraw.paint
 
     paint.shader = shader
@@ -344,6 +350,8 @@ private fun HomeView.paintGlass(
     }
 
     paint.shader = null
+
+    if (unlit) shader.setFloatUniform("lightIntensity", cfg.lightIntensity)
 
     return true
 }
