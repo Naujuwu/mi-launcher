@@ -248,14 +248,26 @@ private fun HomeView.paintGlass(
         strength = dp(cfg.refractionDp * cfg.refractionScale)
         blur = dp(cfg.dockBlurRadiusDp * cfg.blurRadiusScale)
     } else {
-        bevel = (minDim * cfg.surfaceBevelScale).coerceIn(
+        val baseBevel = (minDim * cfg.surfaceBevelScale).coerceIn(
             dp(cfg.surfaceBevelMinDp),
             dp(cfg.surfaceBevelMaxDp)
         )
-        strength = (minDim * cfg.surfaceRefractionScale).coerceIn(
+        val baseStrength = (minDim * cfg.surfaceRefractionScale).coerceIn(
             dp(cfg.surfaceRefractionMinDp),
             dp(cfg.surfaceRefractionMaxDp)
         ) * cfg.refractionScale
+
+        // Paneles grandes (carpeta abierta, Customize, menús): el borde de
+        // lente es más fino y casi no desplaza el fondo, para que no se
+        // vea estirado ni doblado en las esquinas
+        if (minDim > dp(120f)) {
+            bevel = min(baseBevel, dp(10f))
+            strength = min(baseStrength, dp(3.5f))
+        } else {
+            bevel = baseBevel
+            strength = baseStrength
+        }
+
         blur = dp(cfg.surfaceBlurRadiusDp * cfg.blurRadiusScale)
     }
 

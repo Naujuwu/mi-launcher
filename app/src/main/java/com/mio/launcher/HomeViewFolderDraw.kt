@@ -204,11 +204,11 @@ private var fdLabelWidth = -1f
 private val FD_PANEL_COLORS = intArrayOf(0x3DFFFFFF, 0x2BFFFFFF, 0x33FFFFFF)
 
 private val FD_BORDER_COLORS = intArrayOf(
-    0xE6FFFFFF.toInt(),
-    0x55FFFFFF,
-    0x33FFFFFF,
-    0x55FFFFFF,
-    0xCCFFFFFF.toInt()
+    0xB8FFFFFF.toInt(),
+    0x40FFFFFF,
+    0x2BFFFFFF,
+    0x40FFFFFF,
+    0x99FFFFFF.toInt()
 )
 
 private val FD_BORDER_STOPS = floatArrayOf(0f, 0.08f, 0.5f, 0.92f, 1f)

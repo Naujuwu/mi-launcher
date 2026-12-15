@@ -554,7 +554,22 @@ private fun cuProcess(src: Bitmap, style: Int): Bitmap {
         val db = b - bb
 
         val dist = sqrt(dr * dr + dg * dg + db * db)
-        val w = cuSmooth((dist - 0.16f) / 0.34f)
+        var w = cuSmooth((dist - 0.16f) / 0.34f)
+
+        // Clear y Tinted: el aro claro del borde del icono original no es
+        // "dibujo", se descarta (si no, queda un contorno blanco)
+        if (style == 2 || style == 3) {
+            val u = ((i % n) + 0.5f) / n * 2f - 1f
+            val v = ((i / n) + 0.5f) / n * 2f - 1f
+
+            val d = Math.pow(
+                Math.pow(abs(u).toDouble(), 5.0) +
+                    Math.pow(abs(v).toDouble(), 5.0),
+                0.2
+            ).toFloat()
+
+            w *= 1f - cuSmooth((d - 0.86f) / 0.09f)
+        }
 
         val l = 0.299f * r + 0.587f * g + 0.114f * b
 
@@ -648,7 +663,7 @@ private fun HomeView.drawStyleIcon(
             top,
             0f,
             top + size,
-            intArrayOf(0x73FFFFFF, 0x40FFFFFF),
+            intArrayOf(0x59FFFFFF, 0x33FFFFFF),
             null,
             Shader.TileMode.CLAMP
         )
@@ -658,7 +673,7 @@ private fun HomeView.drawStyleIcon(
         cuFill.shader = null
 
         cuStroke.strokeWidth = dp(1f)
-        cuStroke.color = 0xA6FFFFFF.toInt()
+        cuStroke.color = 0x8CFFFFFF.toInt()
         c.drawPath(squirclePath(left, top, size), cuStroke)
         cuStroke.color = Color.WHITE
     }
