@@ -238,12 +238,7 @@ private class WidgetRimDrawable(
         if (shapePath.isEmpty) return
 
         // Brillo y bisel quedan dentro de la forma del widget
-        canvas.save()
-        canvas.clipPath(shapePath)
-        canvas.drawPath(shapePath, sheen)
-        canvas.drawPath(shapePath, bevel)
-        canvas.restore()
-
+        // (sin brillo ni bisel por dentro: solo la línea fina del borde)
         canvas.drawPath(rimPath, rim)
     }
 
@@ -1621,7 +1616,7 @@ internal class WidgetLayer(
         // la esquina del widget
         handleFill.shader = LinearGradient(
             l, t, r, b,
-            intArrayOf(0xA6FFFFFF.toInt(), 0x80F4F1EC.toInt(), 0x66E2DCD4.toInt()),
+            intArrayOf(0x40FFFFFF, 0x30F4F1EC, 0x26E2DCD4),
             floatArrayOf(0f, 0.5f, 1f),
             Shader.TileMode.CLAMP
         )
@@ -1647,7 +1642,7 @@ internal class WidgetLayer(
 
         handleShine.shader = LinearGradient(
             l, t, r, b,
-            intArrayOf(0x66FFFFFF, 0x26FFFFFF, 0x00FFFFFF),
+            intArrayOf(0x1FFFFFFF, 0x0DFFFFFF, 0x00FFFFFF),
             floatArrayOf(0f, 0.6f, 1f),
             Shader.TileMode.CLAMP
         )

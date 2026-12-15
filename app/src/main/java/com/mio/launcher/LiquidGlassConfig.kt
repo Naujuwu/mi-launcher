@@ -11,22 +11,22 @@ internal enum class GlassQualityProfile {
 internal data class LiquidGlassConfig(
     val cornerRadiusDp: Float = 38f,
     val bevelDp: Float = 26f,
-    val refractionDp: Float = 14f,
+    val refractionDp: Float = 9f,
     val dockBlurRadiusDp: Float = 4f,
     val surfaceBlurRadiusDp: Float = 3f,
     val edgeWidthDp: Float = 1.4f,
     val saturation: Float = 1.2f,
     val whiteTint: Float = 0.07f,
     val brightBackgroundDarkening: Float = 0.14f,
-    val specularStrength: Float = 0.30f,
-    val edgeBaseHighlight: Float = 0.08f,
-    val edgeDirectionalHighlight: Float = 0.45f,
-    val surfaceBevelScale: Float = 0.68f,
+    val specularStrength: Float = 0.16f,
+    val edgeBaseHighlight: Float = 0.06f,
+    val edgeDirectionalHighlight: Float = 0.30f,
+    val surfaceBevelScale: Float = 0.42f,
     val surfaceBevelMinDp: Float = 5f,
-    val surfaceBevelMaxDp: Float = 26f,
-    val surfaceRefractionScale: Float = 0.37f,
+    val surfaceBevelMaxDp: Float = 18f,
+    val surfaceRefractionScale: Float = 0.20f,
     val surfaceRefractionMinDp: Float = 3f,
-    val surfaceRefractionMaxDp: Float = 14f,
+    val surfaceRefractionMaxDp: Float = 7f,
     val blurSamples: Float = 8f,
     val blurRadiusScale: Float = 0.90f,
     val refractionScale: Float = 0.90f,
@@ -35,11 +35,11 @@ internal data class LiquidGlassConfig(
     // Stage 5: restrained optical dispersion and directional edge lighting.
     // Dispersion is expressed in shader pixels to avoid density-dependent
     // overstatement on high-density displays.
-    val chromaticDispersionPx: Float = 0.55f,
-    val fresnelStrength: Float = 0.16f,
+    val chromaticDispersionPx: Float = 0.35f,
+    val fresnelStrength: Float = 0.09f,
     val lightDirectionX: Float = -0.6f,
     val lightDirectionY: Float = -0.8f,
-    val lightIntensity: Float = 0.75f
+    val lightIntensity: Float = 0.62f
 ) {
     companion object {
         val DEFAULT = LiquidGlassConfig()
@@ -51,9 +51,9 @@ internal data class LiquidGlassConfig(
                     blurRadiusScale = 0.72f,
                     refractionScale = 0.82f,
                     maxCachedSurfaces = 48,
-                    chromaticDispersionPx = 0.30f,
-                    fresnelStrength = 0.11f,
-                    lightIntensity = 0.62f
+                    chromaticDispersionPx = 0.20f,
+                    fresnelStrength = 0.07f,
+                    lightIntensity = 0.55f
                 )
                 GlassQualityProfile.BALANCED -> DEFAULT.copy(
                     blurSamples = 8f,
@@ -68,9 +68,9 @@ internal data class LiquidGlassConfig(
                     blurRadiusScale = 1f,
                     refractionScale = 1f,
                     maxCachedSurfaces = 160,
-                    chromaticDispersionPx = 0.72f,
-                    fresnelStrength = 0.19f,
-                    lightIntensity = 0.82f
+                    chromaticDispersionPx = 0.45f,
+                    fresnelStrength = 0.11f,
+                    lightIntensity = 0.68f
                 )
             }
 

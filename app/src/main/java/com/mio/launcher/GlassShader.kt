@@ -70,7 +70,9 @@ half4 main(float2 p) {
 
     float t = clamp(1.0 - depth / max(bevel, 1.0), 0.0, 1.0);
     float k = t * t * (3.0 - 2.0 * t);
-    float2 shifted = p + n * k * strength;
+    // El borde muestra contenido de DENTRO de la forma (comprimido hacia el
+    // borde), nunca de fuera: así no se cuelan iconos de lo que hay debajo
+    float2 shifted = p - n * k * strength;
     float4 col = blurDisc(shifted);
 
     // Chromatic dispersion is limited to the bevel band. It uses two
