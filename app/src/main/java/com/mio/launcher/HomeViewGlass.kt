@@ -29,10 +29,13 @@ internal const val GLASS_WALLPAPER = 1
 // más el contenido de debajo; más alto = más oscuro y legible.
 internal const val GLASS_VEIL_ALPHA = 120
 
-// false: todo el cristal usa solo el fondo de pantalla (mismo efecto y
-// refracción que las carpetas cerradas), sin desenfocar el inicio ni el dock.
-// true: el cristal también refracta y desenfoca lo que hay debajo.
-internal const val GLASS_SCENE_ENABLED = false
+// true: el cristal muestra y refracta lo que hay debajo (iconos, widgets y
+// dock), sin desenfoque extra: solo el pequeño del propio cristal, el mismo
+// de las carpetas cerradas. false: solo ve el fondo de pantalla.
+internal const val GLASS_SCENE_ENABLED = true
+
+// Panel de la carpeta abierta: false = solo el fondo de pantalla
+internal const val GLASS_FOLDER_SCENE_ENABLED = false
 
 // Claves estables por tipo de superficie.
 internal const val GLASS_KEY_STACK_PLATE = 1
@@ -295,12 +298,8 @@ private fun HomeView.paintGlass(
 
     // Con escena: el cristal refracta también el inicio que tiene debajo
     if (!dock && tint == 0 && (folderScene || sceneUsable(key, mode))) {
-        val sceneBlur = if (folderScene) {
-            dp(FOLDER_FROST_DP) * cfg.blurRadiusScale
-        } else {
-            (minDim * 0.18f).coerceIn(dp(4f), dp(14f)) *
-                cfg.blurRadiusScale
-        }
+        // Sin desenfoque extra de la escena
+        val sceneBlur = 0f
 
         if (
             paintScene(
@@ -387,7 +386,7 @@ private fun HomeView.sceneUsable(key: Int, mode: Int): Boolean {
 // Carpeta abierta: el inicio de detrás ya está grabado y desenfocado en
 // bgNode (HomeView.kt); el panel lo usa como escena
 private fun HomeView.folderSceneUsable(): Boolean {
-    if (!GLASS_SCENE_ENABLED) return false
+    if (!GLASS_SCENE_ENABLED || !GLASS_FOLDER_SCENE_ENABLED) return false
     if (LiquidGlass.recording) return false
     if (openFolderId == null) return false
     if (LiquidGlass.pagesNode == null) return false
@@ -500,12 +499,16 @@ private fun HomeView.paintScene(
     val glassFx = RenderEffect.createRuntimeShaderEffect(shader, "content")
 
     node.setRenderEffect(
-        RenderEffect.createChainEffect(
-            glassFx,
-            RenderEffect.createBlurEffect(
-                sceneBlur, sceneBlur, Shader.TileMode.CLAMP
+        if (sceneBlur > 0.5f) {
+            RenderEffect.createChainEffect(
+                glassFx,
+                RenderEffect.createBlurEffect(
+                    sceneBlur, sceneBlur, Shader.TileMode.CLAMP
+                )
             )
-        )
+        } else {
+            glassFx
+        }
     )
 
     val clip = GlassDraw.clipShape
