@@ -111,7 +111,7 @@ private const val HANDLE_LONG = 1.0
 private const val HANDLE_CURVE = 1f
 
 // Borde de cristal: grosor en dp
-private const val WIDGET_RIM_DP = 1.2f
+private const val WIDGET_RIM_DP = 0.9f
 
 // Sombra muy suave bajo los widgets: elevación en dp y opacidad
 private const val WIDGET_SHADOW_DP = 6f
@@ -123,7 +123,7 @@ private const val WIDGET_SHADOW_DP = 6f
 internal fun widgetShape(w: Float, h: Float, corner: Float): Path {
     val r = minOf(corner, w / 2f, h / 2f)
     val e = WIDGET_CORNER_EXP
-    val steps = 24
+    val steps = 64
 
     // Centro de cada esquina y ángulo de inicio:
     // arriba-derecha, abajo-derecha, abajo-izquierda, arriba-izquierda
@@ -160,9 +160,9 @@ internal fun widgetShape(w: Float, h: Float, corner: Float): Path {
     return path
 }
 
-// Borde exterior limpio estilo iOS: fino, uniforme y discretamente visible.
-// No añade bisel ni reflejos diagonales, para conservar el aspecto sobrio
-// del contenedor original y no alterar el contenido/Liquid Glass del widget.
+// Contorno sutil estilo iOS: una sola línea fina, sin bisel ni reflejos falsos.
+// La geometría squircle se comparte con el recorte del widget para evitar
+// diferencias entre el borde visible y la silueta real.
 private class WidgetRimDrawable(
     private val corner: Float,
     private val strokeW: Float
@@ -173,7 +173,7 @@ private class WidgetRimDrawable(
         strokeWidth = strokeW
         strokeJoin = Paint.Join.ROUND
         strokeCap = Paint.Cap.ROUND
-        color = 0x66FFFFFF
+        color = 0x2AFFFFFF
     }
 
     private val rimPath = Path()
