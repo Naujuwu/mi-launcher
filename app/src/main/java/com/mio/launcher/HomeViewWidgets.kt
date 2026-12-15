@@ -160,102 +160,47 @@ internal fun widgetShape(w: Float, h: Float, corner: Float): Path {
     return path
 }
 
-// Borde de cristal de iOS 26: línea brillante arriba que se apaga abajo,
-// dibujada encima del widget (foreground) y recortada por su misma forma
+// Borde exterior limpio estilo iOS: fino, uniforme y discretamente visible.
+// No añade bisel ni reflejos diagonales, para conservar el aspecto sobrio
+// del contenedor original y no alterar el contenido/Liquid Glass del widget.
 private class WidgetRimDrawable(
     private val corner: Float,
     private val strokeW: Float
 ) : Drawable() {
 
-    // Línea fina del borde: la luz entra por las esquinas superior izquierda
-    // e inferior derecha y se apaga a lo largo de los lados rectos
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = strokeW
-    }
-
-    // Bisel: banda de luz suave justo dentro del borde (grosor del cristal)
-    private val bevel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = strokeW * 7f
-    }
-
-    // Brillo de cristal en la mitad de arriba
-    private val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+        color = 0x66FFFFFF
     }
 
     private val rimPath = Path()
-    private val shapePath = Path()
 
     override fun onBoundsChange(b: Rect) {
+        rimPath.reset()
+
         val inset = strokeW / 2f
         val w = b.width() - strokeW
         val h = b.height() - strokeW
 
-        rimPath.reset()
-        shapePath.reset()
-
         if (w > 0f && h > 0f) {
-            rimPath.addPath(widgetShape(w, h, corner - inset))
+            rimPath.addPath(widgetShape(w, h, maxOf(0f, corner - inset)))
             rimPath.offset(b.left + inset, b.top + inset)
-
-            shapePath.addPath(
-                widgetShape(b.width().toFloat(), b.height().toFloat(), corner)
-            )
-            shapePath.offset(b.left.toFloat(), b.top.toFloat())
         }
-
-        val l = b.left.toFloat()
-        val t = b.top.toFloat()
-        val r = b.right.toFloat()
-        val bt = b.bottom.toFloat()
-
-        rim.shader = LinearGradient(
-            l, t, r, bt,
-            intArrayOf(
-                0xCCFFFFFF.toInt(),
-                0x2EFFFFFF,
-                0x1AFFFFFF,
-                0x2EFFFFFF,
-                0x99FFFFFF.toInt()
-            ),
-            floatArrayOf(0f, 0.22f, 0.5f, 0.78f, 1f),
-            Shader.TileMode.CLAMP
-        )
-
-        bevel.shader = LinearGradient(
-            l, t, r, bt,
-            intArrayOf(0x38FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x26FFFFFF),
-            floatArrayOf(0f, 0.3f, 0.7f, 1f),
-            Shader.TileMode.CLAMP
-        )
-
-        sheen.shader = LinearGradient(
-            l, t, l, t + b.height() * 0.5f,
-            0x1AFFFFFF, 0x00FFFFFF,
-            Shader.TileMode.CLAMP
-        )
     }
 
     override fun draw(canvas: Canvas) {
-        if (shapePath.isEmpty) return
-
-        // Brillo y bisel quedan dentro de la forma del widget
-        // (sin brillo ni bisel por dentro: solo la línea fina del borde)
-        canvas.drawPath(rimPath, rim)
+        if (!rimPath.isEmpty) canvas.drawPath(rimPath, rim)
     }
 
     override fun setAlpha(alpha: Int) {
         rim.alpha = alpha
-        bevel.alpha = alpha
-        sheen.alpha = alpha
     }
 
     override fun setColorFilter(cf: ColorFilter?) {
         rim.colorFilter = cf
-        bevel.colorFilter = cf
-        sheen.colorFilter = cf
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
