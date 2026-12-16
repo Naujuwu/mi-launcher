@@ -3227,8 +3227,13 @@ internal fun HomeView.drawSearch(c: Canvas, t: Float) {
     // Fondo desenfocado propio; si no se puede, el de la ventana
     var own = false
 
+    // Mismo desenfoque que App Library: se aplica a la vista del wallpaper
+    val backdrop = LiquidGlass.wallpaperView as? WallpaperBackdropView
+
+    backdrop?.setBlur(if (currentPage == store.pages.size) 1f else t)
+
     if (s.ownBlur) {
-        own = drawSearchBackdrop(c, t)
+        own = backdrop != null && LiquidGlass.ready()
 
         if (!own) {
             s.ownBlur = false
