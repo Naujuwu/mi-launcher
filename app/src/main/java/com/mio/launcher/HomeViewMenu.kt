@@ -900,7 +900,13 @@ internal fun HomeView.openConfirmAlert(
 
     menu.alertLines = menuWrap(message, menu.alertBodyText, panelW - textPad * 2f)
 
-    val lastBase = 194f * s + (menu.alertLines.size - 1) * 60f * s
+    // Un título largo (nombre de widget) pasa a varias líneas en vez de
+    // salirse del panel; el texto de abajo baja lo mismo
+    menu.alertTitleLines = menuWrap(title, menu.alertTitleText, panelW - textPad * 2f)
+
+    val titleExtra = (menu.alertTitleLines.size - 1).coerceAtLeast(0) * 60f * s
+
+    val lastBase = 194f * s + titleExtra + (menu.alertLines.size - 1) * 60f * s
     val btnTop = lastBase + 132f * s
     val panelH = btnTop + btnH + 48f * s
 
@@ -1026,18 +1032,22 @@ private fun HomeView.drawWideAlert(c: Canvas) {
     c.drawRoundRect(p, rad, rad, menu.alertGlass)
     c.drawRoundRect(p, rad, rad, menu.alertRim)
 
-    c.drawText(
-        menu.alertTitle,
-        p.left + 92f * s,
-        p.top + 115f * s,
-        menu.alertTitleText
-    )
+    for (i in menu.alertTitleLines.indices) {
+        c.drawText(
+            menu.alertTitleLines[i],
+            p.left + 92f * s,
+            p.top + 115f * s + i * 60f * s,
+            menu.alertTitleText
+        )
+    }
+
+    val titleExtra = (menu.alertTitleLines.size - 1).coerceAtLeast(0) * 60f * s
 
     for (i in menu.alertLines.indices) {
         c.drawText(
             menu.alertLines[i],
             p.left + 92f * s,
-            p.top + 194f * s + i * 60f * s,
+            p.top + 194f * s + titleExtra + i * 60f * s,
             menu.alertBodyText
         )
     }
