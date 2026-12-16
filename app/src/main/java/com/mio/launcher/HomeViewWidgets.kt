@@ -156,28 +156,35 @@ internal fun widgetShape(w: Float, h: Float, corner: Float): Path {
     return path
 }
 
-// Borde de cristal de iOS 26: filo nítido de luz + volumen interior (sombra
-// abajo/derecha, brillo arriba/izquierda), dibujado encima del widget
-// (foreground) y recortado por su misma forma
+// Borde de cristal de iOS 26 SOLO con luz (sin sombras interiores): un filo
+// nítido que rodea todo el widget, un resplandor interior suave que entra por
+// arriba-izquierda y abajo-derecha, y un reflejo diagonal sobre la superficie.
+// Se dibuja encima del widget (foreground) recortado por su misma forma.
 private class WidgetRimDrawable(
     private val corner: Float,
     private val strokeW: Float
 ) : Drawable() {
 
-    // Filo: línea fina y nítida; la luz entra por las esquinas superior
-    // izquierda e inferior derecha y se apaga a lo largo de los lados rectos
+    // Filo: visible en todo el contorno y más fuerte en las esquinas
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = strokeW
     }
 
-    // Brillo suave de cristal en la parte de arriba
+    // Resplandor interior en tres capas apiladas (ancha → fina) para que se
+    // difumine hacia dentro en vez de cortarse en seco
+    private val glowLayers = Array(3) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    }
+
+    private val glowAlpha = intArrayOf(90, 150, 255)
+    private val glowWidth = floatArrayOf(0.10f, 0.05f, 0.02f)
+
+    // Reflejo diagonal: aclara la superficie, así un fondo oscuro y plano
+    // deja de verse como un bloque de color
     private val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
-
-    // Espesor de cristal (misma receta que los iconos)
-    private val volume = GlassVolume(false, 1f)
 
     private val rimPath = Path()
     private val shapePath = Path()
@@ -204,30 +211,44 @@ private class WidgetRimDrawable(
         val t = b.top.toFloat()
         val r = b.right.toFloat()
         val bt = b.bottom.toFloat()
+        val m = minOf(b.width(), b.height()).toFloat()
 
         rim.shader = LinearGradient(
             l, t, r, bt,
             intArrayOf(
-                0x70FFFFFF,
-                0x2EFFFFFF,
-                0x20FFFFFF,
-                0x2EFFFFFF,
-                0x59FFFFFF
+                0xA6FFFFFF.toInt(),
+                0x4DFFFFFF,
+                0x33FFFFFF,
+                0x4DFFFFFF,
+                0x80FFFFFF.toInt()
             ),
-            floatArrayOf(0f, 0.14f, 0.5f, 0.86f, 1f),
+            floatArrayOf(0f, 0.12f, 0.5f, 0.88f, 1f),
             Shader.TileMode.CLAMP
         )
+
+        val glowShader = LinearGradient(
+            l, t, r, bt,
+            intArrayOf(
+                0x3DFFFFFF,
+                0x00FFFFFF,
+                0x00FFFFFF,
+                0x26FFFFFF
+            ),
+            floatArrayOf(0f, 0.32f, 0.68f, 1f),
+            Shader.TileMode.CLAMP
+        )
+
+        for (i in glowLayers.indices) {
+            glowLayers[i].shader = glowShader
+            // El trazo se recorta por dentro de la forma: se dobla el ancho
+            glowLayers[i].strokeWidth = m * glowWidth[i] * 2f
+            glowLayers[i].alpha = glowAlpha[i]
+        }
 
         sheen.shader = LinearGradient(
-            l, t, l, t + b.height() * 0.45f,
-            0x10FFFFFF, 0x00FFFFFF,
+            l, t, l + b.width() * 0.85f, t + b.height() * 0.85f,
+            0x1CFFFFFF, 0x00FFFFFF,
             Shader.TileMode.CLAMP
-        )
-
-        volume.layout(
-            l, t,
-            b.width().toFloat(), b.height().toFloat(),
-            minOf(b.width(), b.height()).toFloat()
         )
     }
 
@@ -236,11 +257,12 @@ private class WidgetRimDrawable(
 
         canvas.save()
         canvas.clipPath(shapePath)
-        canvas.drawPath(shapePath, sheen)
-        canvas.restore()
 
-        // Volumen interior (se recorta solo por la forma del widget)
-        volume.draw(canvas, shapePath)
+        canvas.drawPath(shapePath, sheen)
+
+        for (p in glowLayers) canvas.drawPath(shapePath, p)
+
+        canvas.restore()
 
         // Filo nítido encima de todo
         canvas.drawPath(rimPath, rim)
@@ -254,6 +276,7 @@ private class WidgetRimDrawable(
     override fun setColorFilter(cf: ColorFilter?) {
         rim.colorFilter = cf
         sheen.colorFilter = cf
+        for (p in glowLayers) p.colorFilter = cf
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
