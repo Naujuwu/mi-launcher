@@ -303,7 +303,7 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
     // Cristal líquido; si no hay, el inicio desenfocado de siempre
     val glassPanel = drawGlass(
         c, left, top, left + pw, top + ph, radius,
-        GLASS_KEY_CUSTOMIZE, GLASS_WALLPAPER, 0, cuPath
+        GLASS_KEY_CUSTOMIZE, GLASS_FULL, 0, cuPath
     )
 
     val blurred = !glassPanel && drawCustomizeBlur(c)

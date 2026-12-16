@@ -274,7 +274,7 @@ private fun HomeView.paintGlass(
         if (
             paintScene(
                 c, left, top, right, bottom, r, path, ox, oy,
-                min(bevel, minDim / 2f), strength, blur, sceneBlur, slot
+                min(bevel, minDim / 2f), strength, blur, sceneBlur, slot, key
             )
         ) {
             return true
@@ -358,7 +358,8 @@ private fun HomeView.paintScene(
     strength: Float,
     blur: Float,
     sceneBlur: Float,
-    slot: Long
+    slot: Long,
+    key: Int
 ): Boolean {
     val scene = LiquidGlass.pagesNode ?: return false
     val shader = LiquidGlass.sceneShader ?: return false
@@ -388,6 +389,15 @@ private fun HomeView.paintScene(
     val widgetsOk = HomeWidgetsRegistry.get(this)?.captureScene(rc) ?: true
 
     rc.drawRenderNode(scene)
+
+    // Customize tapa el dock y la barra Search: también se refractan
+    if (key == GLASS_KEY_CUSTOMIZE) {
+        drawDockPillScene(
+            rc,
+            nl + ox, nt + oy,
+            nr + ox, nb + oy
+        )
+    }
 
     node.endRecording()
 

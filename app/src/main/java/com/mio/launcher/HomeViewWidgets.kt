@@ -1,5 +1,6 @@
 package com.mio.launcher
 
+import com.mio.launcher.ui.IconRenderer
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
@@ -107,7 +108,6 @@ private const val HANDLE_LONG = 1.0
 private const val HANDLE_CURVE = 1f
 
 // Borde de cristal: grosor en dp
-private const val WIDGET_RIM_DP = 1.0f
 
 // Sombra muy suave bajo los widgets: elevación en dp y opacidad
 private const val WIDGET_SHADOW_DP = 6f
@@ -156,128 +156,50 @@ internal fun widgetShape(w: Float, h: Float, corner: Float): Path {
     return path
 }
 
-// Borde de cristal de iOS 26 SOLO con luz (sin sombras interiores): un filo
-// nítido que rodea todo el widget, un resplandor interior suave que entra por
-// arriba-izquierda y abajo-derecha, y un reflejo diagonal sobre la superficie.
-// Se dibuja encima del widget (foreground) recortado por su misma forma.
+// Filo de los widgets: exactamente el mismo de los iconos (cornerLight), con
+// el grosor de un icono y no el del widget, para que quede fino
 private class WidgetRimDrawable(
     private val corner: Float,
-    private val strokeW: Float
+    private val iconSide: () -> Float
 ) : Drawable() {
 
-    // Filo: visible en todo el contorno y más fuerte en las esquinas
-    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = strokeW
-    }
-
-    // Resplandor interior en tres capas apiladas (ancha → fina) para que se
-    // difumine hacia dentro en vez de cortarse en seco
-    private val glowLayers = Array(3) {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    }
-
-    private val glowAlpha = intArrayOf(90, 150, 255)
-    private val glowWidth = floatArrayOf(0.10f, 0.05f, 0.02f)
-
-    // Reflejo diagonal: aclara la superficie, así un fondo oscuro y plano
-    // deja de verse como un bloque de color
-    private val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-
-    private val rimPath = Path()
     private val shapePath = Path()
+    private var strength = 1f
 
     override fun onBoundsChange(b: Rect) {
-        val inset = strokeW / 2f
-        val w = b.width() - strokeW
-        val h = b.height() - strokeW
-
-        rimPath.reset()
         shapePath.reset()
 
-        if (w > 0f && h > 0f) {
-            rimPath.addPath(widgetShape(w, h, corner - inset))
-            rimPath.offset(b.left + inset, b.top + inset)
-
+        if (b.width() > 0 && b.height() > 0) {
             shapePath.addPath(
                 widgetShape(b.width().toFloat(), b.height().toFloat(), corner)
             )
             shapePath.offset(b.left.toFloat(), b.top.toFloat())
         }
-
-        val l = b.left.toFloat()
-        val t = b.top.toFloat()
-        val r = b.right.toFloat()
-        val bt = b.bottom.toFloat()
-        val m = minOf(b.width(), b.height()).toFloat()
-
-        rim.shader = LinearGradient(
-            l, t, r, bt,
-            intArrayOf(
-                0xA6FFFFFF.toInt(),
-                0x4DFFFFFF,
-                0x33FFFFFF,
-                0x4DFFFFFF,
-                0x80FFFFFF.toInt()
-            ),
-            floatArrayOf(0f, 0.12f, 0.5f, 0.88f, 1f),
-            Shader.TileMode.CLAMP
-        )
-
-        val glowShader = LinearGradient(
-            l, t, r, bt,
-            intArrayOf(
-                0x3DFFFFFF,
-                0x00FFFFFF,
-                0x00FFFFFF,
-                0x26FFFFFF
-            ),
-            floatArrayOf(0f, 0.32f, 0.68f, 1f),
-            Shader.TileMode.CLAMP
-        )
-
-        for (i in glowLayers.indices) {
-            glowLayers[i].shader = glowShader
-            // El trazo se recorta por dentro de la forma: se dobla el ancho
-            glowLayers[i].strokeWidth = m * glowWidth[i] * 2f
-            glowLayers[i].alpha = glowAlpha[i]
-        }
-
-        sheen.shader = LinearGradient(
-            l, t, l + b.width() * 0.85f, t + b.height() * 0.85f,
-            0x1CFFFFFF, 0x00FFFFFF,
-            Shader.TileMode.CLAMP
-        )
     }
 
     override fun draw(canvas: Canvas) {
         if (shapePath.isEmpty) return
 
-        canvas.save()
-        canvas.clipPath(shapePath)
+        val b = bounds
 
-        canvas.drawPath(shapePath, sheen)
-
-        for (p in glowLayers) canvas.drawPath(shapePath, p)
-
-        canvas.restore()
-
-        // Filo nítido encima de todo
-        canvas.drawPath(rimPath, rim)
+        IconRenderer.cornerLight(
+            canvas,
+            shapePath,
+            b.left.toFloat(),
+            b.top.toFloat(),
+            iconSide(),
+            strength = strength,
+            width = b.width().toFloat(),
+            height = b.height().toFloat()
+        )
     }
 
     override fun setAlpha(alpha: Int) {
-        rim.alpha = alpha
-        sheen.alpha = alpha
+        strength = alpha / 255f
+        invalidateSelf()
     }
 
-    override fun setColorFilter(cf: ColorFilter?) {
-        rim.colorFilter = cf
-        sheen.colorFilter = cf
-        for (p in glowLayers) p.colorFilter = cf
-    }
+    override fun setColorFilter(cf: ColorFilter?) {}
 
     @Suppress("OVERRIDE_DEPRECATION")
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
@@ -4195,10 +4117,7 @@ internal class HomeWidgets(
 
         view.clipToOutline = true
 
-        view.foreground = WidgetRimDrawable(
-            radius,
-            home.dp(WIDGET_RIM_DP)
-        )
+        view.foreground = WidgetRimDrawable(radius) { home.iconSize }
 
         // Sombra muy suave para dar algo de profundidad por fuera
         view.elevation = home.dp(WIDGET_SHADOW_DP)
