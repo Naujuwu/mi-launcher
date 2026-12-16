@@ -107,7 +107,7 @@ private const val HANDLE_LONG = 1.0
 private const val HANDLE_CURVE = 1f
 
 // Borde de cristal: grosor en dp
-private const val WIDGET_RIM_DP = 1.2f
+private const val WIDGET_RIM_DP = 1.0f
 
 // Sombra muy suave bajo los widgets: elevación en dp y opacidad
 private const val WIDGET_SHADOW_DP = 6f
@@ -173,7 +173,7 @@ private class WidgetRimDrawable(
     // Bisel: banda de luz suave justo dentro del borde (grosor del cristal)
     private val bevel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = strokeW * 7f
+        strokeWidth = strokeW * 4f
     }
 
     // Brillo de cristal en la mitad de arriba
@@ -210,26 +210,26 @@ private class WidgetRimDrawable(
         rim.shader = LinearGradient(
             l, t, r, bt,
             intArrayOf(
-                0xCCFFFFFF.toInt(),
-                0x2EFFFFFF,
-                0x1AFFFFFF,
-                0x2EFFFFFF,
-                0x99FFFFFF.toInt()
+                0x59FFFFFF,
+                0x1FFFFFFF,
+                0x12FFFFFF,
+                0x1FFFFFFF,
+                0x45FFFFFF
             ),
-            floatArrayOf(0f, 0.22f, 0.5f, 0.78f, 1f),
+            floatArrayOf(0f, 0.12f, 0.5f, 0.88f, 1f),
             Shader.TileMode.CLAMP
         )
 
         bevel.shader = LinearGradient(
             l, t, r, bt,
-            intArrayOf(0x38FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x26FFFFFF),
-            floatArrayOf(0f, 0.3f, 0.7f, 1f),
+            intArrayOf(0x14FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x0FFFFFFF),
+            floatArrayOf(0f, 0.2f, 0.8f, 1f),
             Shader.TileMode.CLAMP
         )
 
         sheen.shader = LinearGradient(
             l, t, l, t + b.height() * 0.5f,
-            0x1AFFFFFF, 0x00FFFFFF,
+            0x0AFFFFFF, 0x00FFFFFF,
             Shader.TileMode.CLAMP
         )
     }
