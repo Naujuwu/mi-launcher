@@ -1917,31 +1917,6 @@ internal class WidgetLayer(
     }
 }
 
-// AppWidgetHostView suele añadir insets propios alrededor del RemoteViews.
-// Este host los mantiene en cero también después de que el proveedor actualice
-// su contenido, para que el widget aproveche todo el rectángulo asignado.
-private class EdgeToEdgeAppWidgetHostView(context: Context) : AppWidgetHostView(context) {
-    init {
-        setPadding(0, 0, 0, 0)
-        clipToPadding = false
-    }
-
-    override fun onLayout(
-        changed: Boolean,
-        left: Int,
-        top: Int,
-        right: Int,
-        bottom: Int
-    ) {
-        super.onLayout(changed, left, top, right, bottom)
-
-        // Algunos RemoteViews vuelven a aplicar padding al actualizarse.
-        if (paddingLeft != 0 || paddingTop != 0 || paddingRight != 0 || paddingBottom != 0) {
-            setPadding(0, 0, 0, 0)
-        }
-    }
-}
-
 // ───────────── Controlador ─────────────
 
 internal class HomeWidgets(
@@ -1955,7 +1930,7 @@ internal class HomeWidgets(
             appWidgetId: Int,
             appWidget: AppWidgetProviderInfo
         ): AppWidgetHostView {
-            return EdgeToEdgeAppWidgetHostView(context)
+            return FitAppWidgetHostView(context)
         }
     }
 
@@ -4667,7 +4642,12 @@ internal class HomeWidgets(
 
                 // Min y max iguales: el proveedor recibe el tamaño real
                 // del hueco, sin un rango ambiguo que provoque otro layout.
-                v.updateAppWidgetSize(Bundle(), wd, hd, wd, hd)
+                if (v is FitAppWidgetHostView) {
+                    // Suma lo que el modo "forzar layout" agranda por fuera
+                    v.notifySize(wPx, hPx)
+                } else {
+                    v.updateAppWidgetSize(Bundle(), wd, hd, wd, hd)
+                }
             }
 
             val shift = pageShift(item)
