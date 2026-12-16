@@ -156,8 +156,9 @@ internal fun widgetShape(w: Float, h: Float, corner: Float): Path {
     return path
 }
 
-// Filo de los widgets: exactamente el mismo de los iconos (cornerLight), con
-// el grosor de un icono y no el del widget, para que quede fino
+// Filo de los widgets como en iOS: una línea finísima que solo se insinúa
+// en la esquina de arriba-izquierda y en la de abajo-derecha. Sin marco en
+// los lados, sin bisel y sin sombra interior.
 private class WidgetRimDrawable(
     private val corner: Float,
     private val iconSide: () -> Float
@@ -166,57 +167,42 @@ private class WidgetRimDrawable(
     private val shapePath = Path()
     private var strength = 1f
 
-    // Bisel 3D: una capa ancha y suave más un filo fino
-    private val bevel = GlassVolume(dark = true, power = 0.9f)
-    private val edge = GlassVolume(dark = true, power = 1.7f)
-    private var bevelSide = -1f
+    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
 
     override fun onBoundsChange(b: Rect) {
         shapePath.reset()
-        bevelSide = -1f
 
         if (b.width() > 0 && b.height() > 0) {
             shapePath.addPath(
                 widgetShape(b.width().toFloat(), b.height().toFloat(), corner)
             )
             shapePath.offset(b.left.toFloat(), b.top.toFloat())
+
+            rim.shader = LinearGradient(
+                b.left.toFloat(),
+                b.top.toFloat(),
+                b.right.toFloat(),
+                b.bottom.toFloat(),
+                intArrayOf(0x30FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x1CFFFFFF),
+                floatArrayOf(0f, 0.30f, 0.72f, 1f),
+                Shader.TileMode.CLAMP
+            )
         }
     }
 
     override fun draw(canvas: Canvas) {
         if (shapePath.isEmpty) return
 
-        val b = bounds
-        val side = iconSide()
+        // El recorte deja ver solo la mitad interior del trazo
+        rim.strokeWidth = iconSide() * 0.018f
+        rim.alpha = (strength * 255f).toInt().coerceIn(0, 255)
 
-        if (side != bevelSide) {
-            bevelSide = side
-
-            val l = b.left.toFloat()
-            val t = b.top.toFloat()
-            val w = b.width().toFloat()
-            val h = b.height().toFloat()
-
-            bevel.layout(l, t, w, h, side * 3.2f)
-            edge.layout(l, t, w, h, side)
-        }
-
-        if (strength > 0.5f) {
-            bevel.draw(canvas, shapePath)
-            edge.draw(canvas, shapePath)
-        }
-
-        IconRenderer.cornerLight(
-            canvas,
-            shapePath,
-            b.left.toFloat(),
-            b.top.toFloat(),
-            side,
-            // Filo blanco más tenue
-            strength = strength * 0.6f,
-            width = b.width().toFloat(),
-            height = b.height().toFloat()
-        )
+        canvas.save()
+        canvas.clipPath(shapePath)
+        canvas.drawPath(shapePath, rim)
+        canvas.restore()
     }
 
     override fun setAlpha(alpha: Int) {
