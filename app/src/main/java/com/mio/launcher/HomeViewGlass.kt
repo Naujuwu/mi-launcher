@@ -43,6 +43,9 @@ internal const val GLASS_KEY_LIB_X = 10
 internal const val GLASS_KEY_LIB_CARD = 11
 internal const val GLASS_KEY_WS_X = 12
 internal const val GLASS_KEY_WS_BAR = 13
+internal const val GLASS_KEY_CUSTOMIZE = 14
+internal const val GLASS_KEY_CUSTOMIZE_CLEAR = 15
+internal const val GLASS_KEY_CUSTOMIZE_TINT = 16
 
 /**
  * Estado y recursos de dibujo del cristal.
