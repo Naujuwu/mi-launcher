@@ -88,7 +88,7 @@ internal object IosDepth {
         // Sombra ancha y suave
         cv.save()
         cv.translate(pad.toFloat(), pad + size * 0.035f)
-        p.color = 0x3A000000
+        p.color = 0x26000000
         p.maskFilter = BlurMaskFilter(size * 0.065f, BlurMaskFilter.Blur.NORMAL)
         cv.drawPath(shape, p)
         cv.restore()
@@ -96,7 +96,7 @@ internal object IosDepth {
         // Sombra de contacto, más pegada y más oscura
         cv.save()
         cv.translate(pad.toFloat(), pad + size * 0.010f)
-        p.color = 0x30000000
+        p.color = 0x1C000000
         p.maskFilter = BlurMaskFilter(size * 0.016f, BlurMaskFilter.Blur.NORMAL)
         cv.drawPath(shape, p)
         cv.restore()
@@ -128,23 +128,17 @@ internal class GlassVolume(
     private val dark: Boolean = false,
     private val power: Float = 1f
 ) {
+    // Todo es muy sutil a propósito: en iOS el espesor del cristal se nota
+    // por un filo fino de luz y un leve oscurecimiento abajo, no por marcos.
     private val bottom = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
 
-    private val shadeWide = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val shade = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
     }
 
-    private val shadeNarrow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-    }
-
-    private val glowWide = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-    }
-
-    private val glowNarrow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
     }
 
@@ -161,54 +155,38 @@ internal class GlassVolume(
 
         val r = l + w
         val bt = t + h
-        val k = if (dark) 1.25f else 1f
+        val k = if (dark) 1.2f else 1f
 
-        // 2. Oscurecimiento suave en la mitad de abajo
+        // Oscurecimiento muy leve en la parte de abajo
         bottom.shader = LinearGradient(
-            0f, t + h * 0.45f, 0f, bt,
+            0f, t + h * 0.55f, 0f, bt,
             0x00000000,
-            a(0x1E000000, k),
+            a(0x0E000000, k),
             Shader.TileMode.CLAMP
         )
 
-        // 3. Sombra interior: solo en los bordes de abajo (más fuerte hacia
-        // la derecha). El recorte deja ver la mitad interior del trazo.
-        val shadeShader = LinearGradient(
-            l, t + h * 0.40f, r * 0.5f + l * 0.5f, bt,
+        // Sombra interior: una línea fina solo en el borde de abajo
+        shade.shader = LinearGradient(
+            0f, t + h * 0.55f, 0f, bt,
             0x00000000,
-            a(0x42000000, k),
+            a(0x24000000, k),
             Shader.TileMode.CLAMP
         )
+        shade.strokeWidth = minSide * 0.016f * 2f
 
-        shadeWide.shader = shadeShader
-        shadeWide.strokeWidth = minSide * 0.075f * 2f
-        shadeWide.alpha = 80
-
-        shadeNarrow.shader = shadeShader
-        shadeNarrow.strokeWidth = minSide * 0.026f * 2f
-        shadeNarrow.alpha = 255
-
-        // 4. Brillo interior: entra por arriba-izquierda y, más suave, por
-        // abajo-derecha; se apaga a lo largo de los lados
-        val glowShader = LinearGradient(
+        // Brillo interior: línea fina, más fuerte arriba-izquierda
+        glow.shader = LinearGradient(
             l, t, r, bt,
             intArrayOf(
-                a(0x4DFFFFFF, if (dark) 0.6f else 1f),
+                a(0x38FFFFFF, if (dark) 0.6f else 1f),
                 0x00FFFFFF,
                 0x00FFFFFF,
-                a(0x2EFFFFFF, if (dark) 0.6f else 1f)
+                a(0x20FFFFFF, if (dark) 0.6f else 1f)
             ),
-            floatArrayOf(0f, 0.34f, 0.66f, 1f),
+            floatArrayOf(0f, 0.30f, 0.70f, 1f),
             Shader.TileMode.CLAMP
         )
-
-        glowWide.shader = glowShader
-        glowWide.strokeWidth = minSide * 0.085f * 2f
-        glowWide.alpha = 90
-
-        glowNarrow.shader = glowShader
-        glowNarrow.strokeWidth = minSide * 0.030f * 2f
-        glowNarrow.alpha = 255
+        glow.strokeWidth = minSide * 0.014f * 2f
 
         ready = true
     }
@@ -221,12 +199,8 @@ internal class GlassVolume(
         c.clipPath(shape)
 
         c.drawPath(shape, bottom)
-
-        c.drawPath(shape, shadeWide)
-        c.drawPath(shape, shadeNarrow)
-
-        c.drawPath(shape, glowWide)
-        c.drawPath(shape, glowNarrow)
+        c.drawPath(shape, shade)
+        c.drawPath(shape, glow)
 
         c.restore()
     }

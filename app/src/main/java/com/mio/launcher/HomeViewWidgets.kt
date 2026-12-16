@@ -110,7 +110,7 @@ private const val HANDLE_CURVE = 1f
 private const val WIDGET_RIM_DP = 1.0f
 
 // Sombra muy suave bajo los widgets: elevación en dp y opacidad
-private const val WIDGET_SHADOW_DP = 8f
+private const val WIDGET_SHADOW_DP = 6f
 
 // Forma de un widget: rectángulo con esquinas "squircle" de iOS (superelipse
 // n=3: esquinas más redondas que las de los iconos, medidas sobre un iPhone real). Sirve igual para 2x2, 4x2 y 4x4, y el
@@ -4181,8 +4181,8 @@ internal class HomeWidgets(
         view.elevation = home.dp(WIDGET_SHADOW_DP)
 
         if (Build.VERSION.SDK_INT >= 28) {
-            view.outlineAmbientShadowColor = 0x2A000000
-            view.outlineSpotShadowColor = 0x47000000
+            view.outlineAmbientShadowColor = 0x1F000000
+            view.outlineSpotShadowColor = 0x38000000
         }
 
         item.view = view
