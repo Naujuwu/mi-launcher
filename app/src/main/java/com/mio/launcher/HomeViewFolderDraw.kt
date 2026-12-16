@@ -123,19 +123,19 @@ internal fun HomeView.drawFolderIcon(
 
 // Alto del panel respecto a su ancho
 // Ancho del panel de la carpeta abierta (fracción del ancho de pantalla)
-private const val FOLDER_WIDTH = 0.84f
+private const val FOLDER_WIDTH = 0.76f
 private const val FOLDER_ASPECT = 1.14f
 
 // Tamaño del título (respecto al ancho de pantalla) y margen izquierdo
 // del título y de los iconos (respecto al ancho del panel)
-internal const val FOLDER_TITLE_SIZE = 0.09f
-internal const val FOLDER_INSET = 0.09f
+internal const val FOLDER_TITLE_SIZE = 0.082f
+internal const val FOLDER_INSET = 0.072f
 
 // Línea base del título, centrado y bastante por encima del panel
 // (en la referencia hay ~0,31 del ancho del panel entre título y panel)
 internal fun HomeView.folderTitleBaseline(): Float =
     max(
-        folderPanel.top - folderPanel.width() * 0.25f,
+        folderPanel.top - folderPanel.width() * 0.107f,
         width * FOLDER_TITLE_SIZE * 1.3f
     )
 
@@ -145,7 +145,7 @@ private fun HomeView.folderPanelPath(): Path = squirclePath(
     folderPanel.left,
     folderPanel.top,
     folderPanel.width(),
-    9.0,
+    8.0,
     FOLDER_ASPECT
 )
 
@@ -162,7 +162,7 @@ internal fun HomeView.folderCellH(): Float = folderPanel.width() * 0.331f
 // Margen superior de la cuadrícula: en la referencia es igual al lateral
 // (~0,086 del ancho del panel); debajo queda sitio para etiquetas y puntos
 internal fun HomeView.folderGridTop(): Float =
-    folderPanel.top + folderPanel.width() * 0.086f
+    folderPanel.top + folderPanel.width() * 0.099f
 
 internal fun HomeView.folderGridBottom(): Float =
     folderGridTop() + folderRows() * folderCellH()
@@ -204,17 +204,22 @@ private class FdLabel(val text: String, val scale: Float)
 private val fdLabelCache = HashMap<String, FdLabel>()
 private var fdLabelWidth = -1f
 
-private val FD_PANEL_COLORS = intArrayOf(0x3DFFFFFF, 0x2BFFFFFF, 0x33FFFFFF)
+private val FD_PANEL_COLORS = intArrayOf(0x30FFFFFF, 0x1CFFFFFF, 0x24FFFFFF)
 
+// Filo en diagonal: brilla arriba-izquierda y abajo-derecha, casi se
+// apaga en los lados (así el panel parece tener espesor)
 private val FD_BORDER_COLORS = intArrayOf(
-    0xB8FFFFFF.toInt(),
-    0x40FFFFFF,
-    0x2BFFFFFF,
-    0x40FFFFFF,
-    0x99FFFFFF.toInt()
+    0x99FFFFFF.toInt(),
+    0x33FFFFFF,
+    0x14FFFFFF,
+    0x24FFFFFF,
+    0x66FFFFFF
 )
 
-private val FD_BORDER_STOPS = floatArrayOf(0f, 0.08f, 0.5f, 0.92f, 1f)
+private val FD_BORDER_STOPS = floatArrayOf(0f, 0.22f, 0.5f, 0.78f, 1f)
+
+// Volumen de cristal por dentro del panel
+private val fdVolume = GlassVolume(dark = true, power = 1.3f)
 
 private fun HomeView.syncFolderShaders() {
     val r = folderPanel
@@ -241,11 +246,12 @@ private fun HomeView.syncFolderShaders() {
         Shader.TileMode.CLAMP
     )
 
-    // Borde fino y brillante, más fuerte arriba y abajo (como en iOS 27)
+    fdVolume.layout(r.left, r.top, r.width(), r.height(), r.width() * 0.30f)
+
     fdBorderShader = LinearGradient(
-        0f,
+        r.left,
         r.top,
-        0f,
+        r.right,
         r.bottom,
         FD_BORDER_COLORS,
         FD_BORDER_STOPS,
@@ -429,7 +435,8 @@ private fun HomeView.drawOpenFolderBody(c: Canvas, glass: Boolean) {
         folderPanelPaint.shader = null
     }
 
-    // Borde fino y brillante, más fuerte arriba y abajo (como en iOS 27)
+    fdVolume.draw(c, folderPanelPath())
+
     folderPanelBorderPaint.shader = fdBorderShader
 
     c.drawPath(
@@ -442,15 +449,15 @@ private fun HomeView.drawOpenFolderBody(c: Canvas, glass: Boolean) {
     val pageCount = max(1, (folder.apps.size + 8) / 9)
 
     if (renameEdit == null) {
-        // Título centrado sobre el panel
-        folderTitlePaint.textAlign = Paint.Align.CENTER
+        // Título a la izquierda, justo encima del panel
+        folderTitlePaint.textAlign = Paint.Align.LEFT
 
         c.drawText(
             fitFolderTitle(
                 folder.name,
                 folderPanel.width() * (1f - FOLDER_INSET * 2f)
             ),
-            folderPanel.centerX(),
+            folderPanel.left + folderPanel.width() * FOLDER_INSET,
             folderTitleBaseline(),
             folderTitlePaint
         )

@@ -166,8 +166,14 @@ private class WidgetRimDrawable(
     private val shapePath = Path()
     private var strength = 1f
 
+    // Bisel 3D: una capa ancha y suave más un filo fino
+    private val bevel = GlassVolume(dark = true, power = 0.9f)
+    private val edge = GlassVolume(dark = true, power = 1.7f)
+    private var bevelSide = -1f
+
     override fun onBoundsChange(b: Rect) {
         shapePath.reset()
+        bevelSide = -1f
 
         if (b.width() > 0 && b.height() > 0) {
             shapePath.addPath(
@@ -181,14 +187,33 @@ private class WidgetRimDrawable(
         if (shapePath.isEmpty) return
 
         val b = bounds
+        val side = iconSide()
+
+        if (side != bevelSide) {
+            bevelSide = side
+
+            val l = b.left.toFloat()
+            val t = b.top.toFloat()
+            val w = b.width().toFloat()
+            val h = b.height().toFloat()
+
+            bevel.layout(l, t, w, h, side * 3.2f)
+            edge.layout(l, t, w, h, side)
+        }
+
+        if (strength > 0.5f) {
+            bevel.draw(canvas, shapePath)
+            edge.draw(canvas, shapePath)
+        }
 
         IconRenderer.cornerLight(
             canvas,
             shapePath,
             b.left.toFloat(),
             b.top.toFloat(),
-            iconSide(),
-            strength = strength,
+            side,
+            // Filo blanco más tenue
+            strength = strength * 0.6f,
             width = b.width().toFloat(),
             height = b.height().toFloat()
         )

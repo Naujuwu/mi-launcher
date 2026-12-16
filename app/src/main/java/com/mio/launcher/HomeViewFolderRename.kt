@@ -38,7 +38,7 @@ internal fun HomeView.startRename(folderId: String) {
 
     val textPx = width * FOLDER_TITLE_SIZE
     val boxH = (textPx * 1.6f).toInt()
-    val boxW = folderPanel.width().toInt()
+    val boxW = (folderPanel.width() * 0.94f).toInt()
 
     val baseline = folderTitleBaseline()
     val centerY = baseline - textPx * 0.35f
@@ -62,17 +62,17 @@ internal fun HomeView.startRename(folderId: String) {
             folderTitleTextSize(folder.name)
         )
         setTextColor(Color.WHITE)
-        // Texto centrado, igual que el título de la carpeta
-        gravity = Gravity.CENTER
+        // Texto a la izquierda, igual que el título de la carpeta
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
         background = null
         setSingleLine(true)
         inputType = InputType.TYPE_CLASS_TEXT or
             InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         imeOptions = EditorInfo.IME_ACTION_DONE
         includeFontPadding = false
-        // Mismo margen a ambos lados para que el texto quede centrado
+        // A la derecha queda sitio para el botón de borrar
         setPadding(
-            (boxH * 0.9f).toInt(),
+            (boxH * 0.25f).toInt(),
             0,
             (boxH * 0.9f).toInt(),
             0
@@ -143,7 +143,8 @@ internal fun HomeView.startRename(folderId: String) {
         box,
         FrameLayout.LayoutParams(boxW, boxH).apply {
             gravity = Gravity.TOP or Gravity.START
-            leftMargin = (x + folderPanel.left).toInt()
+            leftMargin = (x + folderPanel.left +
+                folderPanel.width() * FOLDER_INSET - boxH * 0.25f).toInt()
             topMargin = (y + centerY - boxH / 2f).toInt()
         }
     )
