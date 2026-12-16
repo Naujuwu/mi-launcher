@@ -25,7 +25,7 @@ import kotlin.math.roundToInt
  * archivos, Android < 13...) no dibuja nada y se ve el fondo del sistema.
  */
 // Desenfoque del wallpaper en Search y App Library (súbelo o bájalo aquí)
-private const val WALL_BLUR_DP = 24f
+private const val BACKDROP_BLUR_DP = 24f
 
 internal class WallpaperBackdropView(ctx: Context) : View(ctx) {
 
@@ -45,7 +45,7 @@ internal class WallpaperBackdropView(ctx: Context) : View(ctx) {
     fun setBlur(amount: Float) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
 
-        val px = (WALL_BLUR_DP * resources.displayMetrics.density *
+        val px = (BACKDROP_BLUR_DP * resources.displayMetrics.density *
             amount.coerceIn(0f, 1f)).roundToInt()
 
         if (px == blurPx) return
