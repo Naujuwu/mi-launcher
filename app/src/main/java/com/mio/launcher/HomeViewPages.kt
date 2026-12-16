@@ -294,6 +294,9 @@ private fun HomeView.drawSlotContent(
 
     val app = apps[slot] ?: return
 
+    // Sombra de apoyo: el icono flota sobre el fondo, como en iOS
+    IosDepth.drawIconShadow(c, left, top, size, iconPaint.alpha / 255f)
+
     c.drawBitmap(
         app.icon,
         null,

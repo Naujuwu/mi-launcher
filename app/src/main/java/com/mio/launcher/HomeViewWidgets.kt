@@ -110,7 +110,7 @@ private const val HANDLE_CURVE = 1f
 private const val WIDGET_RIM_DP = 1.0f
 
 // Sombra muy suave bajo los widgets: elevación en dp y opacidad
-private const val WIDGET_SHADOW_DP = 6f
+private const val WIDGET_SHADOW_DP = 8f
 
 // Forma de un widget: rectángulo con esquinas "squircle" de iOS (superelipse
 // n=3: esquinas más redondas que las de los iconos, medidas sobre un iPhone real). Sirve igual para 2x2, 4x2 y 4x4, y el
@@ -156,30 +156,28 @@ internal fun widgetShape(w: Float, h: Float, corner: Float): Path {
     return path
 }
 
-// Borde de cristal de iOS 26: línea brillante arriba que se apaga abajo,
-// dibujada encima del widget (foreground) y recortada por su misma forma
+// Borde de cristal de iOS 26: filo nítido de luz + volumen interior (sombra
+// abajo/derecha, brillo arriba/izquierda), dibujado encima del widget
+// (foreground) y recortado por su misma forma
 private class WidgetRimDrawable(
     private val corner: Float,
     private val strokeW: Float
 ) : Drawable() {
 
-    // Línea fina del borde: la luz entra por las esquinas superior izquierda
-    // e inferior derecha y se apaga a lo largo de los lados rectos
+    // Filo: línea fina y nítida; la luz entra por las esquinas superior
+    // izquierda e inferior derecha y se apaga a lo largo de los lados rectos
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = strokeW
     }
 
-    // Bisel: banda de luz suave justo dentro del borde (grosor del cristal)
-    private val bevel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = strokeW * 4f
-    }
-
-    // Brillo de cristal en la mitad de arriba
+    // Brillo suave de cristal en la parte de arriba
     private val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
+
+    // Espesor de cristal (misma receta que los iconos)
+    private val volume = GlassVolume(false, 1f)
 
     private val rimPath = Path()
     private val shapePath = Path()
@@ -210,52 +208,51 @@ private class WidgetRimDrawable(
         rim.shader = LinearGradient(
             l, t, r, bt,
             intArrayOf(
-                0x59FFFFFF,
-                0x1FFFFFFF,
-                0x12FFFFFF,
-                0x1FFFFFFF,
-                0x45FFFFFF
+                0x70FFFFFF,
+                0x2EFFFFFF,
+                0x20FFFFFF,
+                0x2EFFFFFF,
+                0x59FFFFFF
             ),
-            floatArrayOf(0f, 0.12f, 0.5f, 0.88f, 1f),
-            Shader.TileMode.CLAMP
-        )
-
-        bevel.shader = LinearGradient(
-            l, t, r, bt,
-            intArrayOf(0x14FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x0FFFFFFF),
-            floatArrayOf(0f, 0.2f, 0.8f, 1f),
+            floatArrayOf(0f, 0.14f, 0.5f, 0.86f, 1f),
             Shader.TileMode.CLAMP
         )
 
         sheen.shader = LinearGradient(
-            l, t, l, t + b.height() * 0.5f,
-            0x0AFFFFFF, 0x00FFFFFF,
+            l, t, l, t + b.height() * 0.45f,
+            0x10FFFFFF, 0x00FFFFFF,
             Shader.TileMode.CLAMP
+        )
+
+        volume.layout(
+            l, t,
+            b.width().toFloat(), b.height().toFloat(),
+            minOf(b.width(), b.height()).toFloat()
         )
     }
 
     override fun draw(canvas: Canvas) {
         if (shapePath.isEmpty) return
 
-        // Brillo y bisel quedan dentro de la forma del widget
         canvas.save()
         canvas.clipPath(shapePath)
         canvas.drawPath(shapePath, sheen)
-        canvas.drawPath(shapePath, bevel)
         canvas.restore()
 
+        // Volumen interior (se recorta solo por la forma del widget)
+        volume.draw(canvas, shapePath)
+
+        // Filo nítido encima de todo
         canvas.drawPath(rimPath, rim)
     }
 
     override fun setAlpha(alpha: Int) {
         rim.alpha = alpha
-        bevel.alpha = alpha
         sheen.alpha = alpha
     }
 
     override fun setColorFilter(cf: ColorFilter?) {
         rim.colorFilter = cf
-        bevel.colorFilter = cf
         sheen.colorFilter = cf
     }
 
@@ -4184,8 +4181,8 @@ internal class HomeWidgets(
         view.elevation = home.dp(WIDGET_SHADOW_DP)
 
         if (Build.VERSION.SDK_INT >= 28) {
-            view.outlineAmbientShadowColor = 0x1F000000
-            view.outlineSpotShadowColor = 0x33000000
+            view.outlineAmbientShadowColor = 0x2A000000
+            view.outlineSpotShadowColor = 0x47000000
         }
 
         item.view = view

@@ -23,6 +23,9 @@ internal fun HomeView.drawFolderIcon(
 ) {
     val folder = store.getFolderFromSlot(slot) ?: return
     val rect = RectF(left, top, left + size, top + size)
+
+    // Sombra de apoyo (vacía por dentro: no se ve a través del cristal)
+    IosDepth.drawIconShadow(c, left, top, size)
     val radius = size * 0.25f
 
     // Cristal líquido (se dibuja dentro de las páginas: solo ve el fondo).
