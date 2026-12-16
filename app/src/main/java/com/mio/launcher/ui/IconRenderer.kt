@@ -1439,6 +1439,13 @@ object IconRenderer {
         // Volumen 3D de la base
         depthShading(oc, sq, s.toFloat())
 
+        // Espesor de cristal: sombra interior abajo/derecha y brillo interior
+        // arriba/izquierda (queda por debajo de la luz nítida del borde)
+        val volume = com.mio.launcher.GlassVolume(dark)
+
+        volume.layout(0f, 0f, s.toFloat(), s.toFloat(), s.toFloat())
+        volume.draw(oc, sq)
+
         // Luz en las esquinas, como en iOS 26 (queda por encima del volumen)
         if (dark) {
             // Superficie oscura limpia: filo suave, del color del propio icono
