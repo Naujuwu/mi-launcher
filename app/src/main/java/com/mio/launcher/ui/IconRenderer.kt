@@ -411,11 +411,19 @@ object IconRenderer {
         top: Float,
         size: Float,
         tint: Int = 0xFFFFFFFF.toInt(),
-        strength: Float = 1f
+        strength: Float = 1f,
+        width: Float = size,
+        height: Float = size
     ) {
         val rgb = tint and 0x00FFFFFF
-        val cx = left + size / 2f
-        val cy = top + size / 2f
+        val cx = left + width / 2f
+        val cy = top + height / 2f
+
+        // En formas rectangulares (widgets) la luz se estira con la forma,
+        // para que las esquinas brillen igual que en un icono
+        val stretch = Matrix().apply {
+            setScale(width / height, 1f, cx, cy)
+        }
 
         // Pincel propio: los iconos también se dibujan desde otro hilo
         val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -435,7 +443,9 @@ object IconRenderer {
             }
 
             rimPaint.strokeWidth = size * rimBandDepth[k] * 2f
-            rimPaint.shader = SweepGradient(cx, cy, cols, null)
+            rimPaint.shader = SweepGradient(cx, cy, cols, null).apply {
+                setLocalMatrix(stretch)
+            }
 
             c.drawPath(path, rimPaint)
         }
