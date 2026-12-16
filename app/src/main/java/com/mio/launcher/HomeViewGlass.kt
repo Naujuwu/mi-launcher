@@ -81,6 +81,8 @@ private object GlassDraw {
     // hay debajo de su superficie y lleva el shader como RenderEffect.
     private val nodes = HashMap<Long, RenderNode>()
 
+    val clipShape = Path()
+
     // true: si no hay escena, no se dibuja cristal (quien llama usa otro)
     var sceneOnly = false
 
@@ -401,14 +403,10 @@ private fun HomeView.paintScene(
     shader.setFloatUniform("radius", r)
     shader.setFloatUniform("bevel", bevel)
 
-    // Con escena el borde refracta hacia DENTRO (strength negativo): hacia
-    // fuera salían copias desplazadas de los iconos de alrededor
-    shader.setFloatUniform("strength", -strength * 0.8f)
+    // El shader ya refracta hacia DENTRO de la forma (nunca de fuera), así no
+    // se cuelan copias de los iconos de alrededor
+    shader.setFloatUniform("strength", strength)
     shader.setFloatUniform("blurR", blur)
-
-    // La forma redondeada la da el shader (sin recorte previo del canvas);
-    // con una forma propia (path) sí se recorta
-    shader.setFloatUniform("cover", if (path == null) 1f else 0f)
 
     val glassFx = RenderEffect.createRuntimeShaderEffect(shader, "content")
 
@@ -421,14 +419,19 @@ private fun HomeView.paintScene(
         )
     )
 
+    val clip = GlassDraw.clipShape
+
     if (path != null) {
-        c.save()
-        c.clipPath(path)
-        c.drawRenderNode(node)
-        c.restore()
+        clip.set(path)
     } else {
-        c.drawRenderNode(node)
+        clip.reset()
+        clip.addRoundRect(left, top, right, bottom, r, r, Path.Direction.CW)
     }
+
+    c.save()
+    c.clipPath(clip)
+    c.drawRenderNode(node)
+    c.restore()
 
     return true
 }
