@@ -3098,6 +3098,9 @@ private fun HomeView.searchToggleMore() {
 // Cristal esmerilado de iOS: aclara el fondo ya desenfocado (un poco más
 // arriba) y lleva un borde fino y suave, sin aro marcado
 private fun HomeView.sGlass(c: Canvas, r: RectF, radius: Float, alpha: Int) {
+    // Liquid Glass; si el teléfono no puede, el cristal plano de siempre
+    if (drawSearchGlass(c, r, radius)) return
+
     glassPaint.style = Paint.Style.FILL
     glassPaint.color = Color.WHITE
 

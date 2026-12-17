@@ -1,5 +1,9 @@
 package com.mio.launcher
 
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Matrix
+import android.os.Build
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -488,4 +492,158 @@ private fun HomeView.drawGlassBead(
     c.restore()
 
     return true
+}
+
+// ── Liquid Glass de la pantalla Search ──
+//
+// El fondo de Search va desenfocado, así que este cristal refracta una copia
+// del wallpaper YA desenfocada (pequeña y calculada una sola vez). Con la
+// imagen nítida las tarjetas se verían más definidas que lo que las rodea.
+private object SearchGlass {
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val loc = IntArray(2)
+
+    private var source: Bitmap? = null
+    private var blurred: BitmapShader? = null
+    private var shader: RuntimeShader? = null
+
+    fun shaderFor(bmp: Bitmap, radiusPx: Float): RuntimeShader {
+        val ready = shader
+
+        if (ready != null && source === bmp && blurred != null) return ready
+
+        // Reducir a la mitad varias veces y suavizar: desenfoque barato
+        val factor = (radiusPx / 3f).coerceIn(2f, 24f)
+        val tw = (bmp.width / factor).toInt().coerceAtLeast(8)
+        val th = (bmp.height / factor).toInt().coerceAtLeast(8)
+
+        var small = if (bmp.config == Bitmap.Config.HARDWARE) {
+            bmp.copy(Bitmap.Config.ARGB_8888, false)
+        } else {
+            bmp
+        }
+
+        while (small.width / 2 >= tw && small.height / 2 >= th) {
+            small = Bitmap.createScaledBitmap(
+                small, small.width / 2, small.height / 2, true
+            )
+        }
+
+        small = Bitmap.createScaledBitmap(small, tw, th, true)
+
+        val w = small.width
+        val h = small.height
+        val a = IntArray(w * h)
+        val b = IntArray(w * h)
+
+        small.getPixels(a, 0, w, 0, 0, w, h)
+
+        repeat(3) {
+            boxBlur(a, b, h, w, w, 1)
+            boxBlur(b, a, w, h, 1, w)
+        }
+
+        val out = Bitmap.createBitmap(a, w, h, Bitmap.Config.ARGB_8888)
+        val bs = BitmapShader(out, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+
+        bs.setLocalMatrix(
+            Matrix().apply {
+                setScale(bmp.width / w.toFloat(), bmp.height / h.toFloat())
+            }
+        )
+
+        if (Build.VERSION.SDK_INT >= 33) {
+            bs.setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
+        }
+
+        val rs = RuntimeShader(GLASS_AGSL)
+
+        rs.setInputShader("bg", bs)
+
+        source = bmp
+        blurred = bs
+        shader = rs
+
+        return rs
+    }
+
+    // Promedio de 5 píxeles a lo largo de líneas de longitud `len`
+    private fun boxBlur(
+        src: IntArray,
+        dst: IntArray,
+        lines: Int,
+        len: Int,
+        lineStep: Int,
+        step: Int
+    ) {
+        for (line in 0 until lines) {
+            val start = line * lineStep
+
+            for (i in 0 until len) {
+                var r = 0
+                var g = 0
+                var bl = 0
+
+                for (k in -2..2) {
+                    val p = src[start + (i + k).coerceIn(0, len - 1) * step]
+
+                    r += (p shr 16) and 0xFF
+                    g += (p shr 8) and 0xFF
+                    bl += p and 0xFF
+                }
+
+                dst[start + i * step] = (0xFF shl 24) or
+                    ((r / 5) shl 16) or ((g / 5) shl 8) or (bl / 5)
+            }
+        }
+    }
+}
+
+/** Tarjeta o barra de Search en Liquid Glass. false → dibujar la plana. */
+internal fun HomeView.drawSearchGlass(
+    c: Canvas,
+    r: RectF,
+    radius: Float
+): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+    if (!glassUsable(c)) return false
+    if (r.width() < 2f || r.height() < 2f) return false
+
+    val bmp = LiquidGlass.wallpaper ?: return false
+    val scale = LiquidGlass.bgScale
+
+    if (bmp.isRecycled || scale <= 0f) return false
+
+    return try {
+        val shader = SearchGlass.shaderFor(bmp, dp(24f) / scale)
+        val minDim = min(r.width(), r.height())
+
+        LiquidGlass.applyOpticalConfig(shader)
+        getLocationOnScreen(SearchGlass.loc)
+
+        shader.setInputShader("content", GlassDraw.solid(dimBackground.color))
+        shader.setFloatUniform("inset", r.left, r.top)
+        shader.setFloatUniform("size", r.width(), r.height())
+        shader.setFloatUniform(
+            "origin",
+            SearchGlass.loc[0].toFloat(),
+            SearchGlass.loc[1].toFloat()
+        )
+        shader.setFloatUniform("wall", LiquidGlass.wallX, LiquidGlass.wallY)
+        shader.setFloatUniform("scale", scale)
+        shader.setFloatUniform("radius", radius.coerceIn(0f, minDim / 2f))
+        shader.setFloatUniform("bevel", min(dp(20f), minDim / 2f))
+        shader.setFloatUniform("strength", dp(14f))
+        shader.setFloatUniform("blurR", dp(3f))
+        shader.setFloatUniform("hairW", dp(1.2f))
+        shader.setFloatUniform("whiteTint", 0.12f)
+
+        SearchGlass.paint.shader = shader
+        c.drawRoundRect(r, radius, radius, SearchGlass.paint)
+        SearchGlass.paint.shader = null
+
+        true
+    } catch (e: Throwable) {
+        false
+    }
 }
