@@ -1329,7 +1329,7 @@ class HomeView(internal val act: Activity) : View(act) {
     private fun syncWindowBlur(p: Float) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
 
-        val px = if (openFolderId != null) {
+        val px = if (openFolderId != null && !LiquidGlass.ready()) {
             (minOf(dp(WALL_BLUR_DP), WALL_BLUR_MAX_PX.toFloat()) * p).toInt()
         } else {
             0
@@ -1358,6 +1358,8 @@ class HomeView(internal val act: Activity) : View(act) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        syncWallpaperBlur()
+
         // Pantalla Search: sustituye al inicio (con fundido)
         val st = search.t
 

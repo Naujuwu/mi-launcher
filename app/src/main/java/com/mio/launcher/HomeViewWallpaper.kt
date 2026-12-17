@@ -27,6 +27,34 @@ import kotlin.math.roundToInt
 // Desenfoque del wallpaper en Search y App Library (súbelo o bájalo aquí)
 private const val BACKDROP_BLUR_DP = 24f
 
+// Único sitio que decide el desenfoque del wallpaper: se calcula una vez por
+// fotograma y gana el más fuerte, así dos pantallas no se pisan (parpadeo)
+internal fun HomeView.syncWallpaperBlur() {
+    val view = LiquidGlass.wallpaperView as? WallpaperBackdropView ?: return
+
+    val libOff = (store.pages.size - currentPage) * width + pageOffset
+
+    val library = if (width > 0) {
+        (1f - kotlin.math.abs(libOff.toFloat()) / width).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    val folder = if (openFolderId != null) {
+        folderProgress.coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    view.setBlur(
+        maxOf(
+            BACKDROP_BLUR_DP * maxOf(library, search.t),
+            FOLDER_BLUR_DP * folder,
+            26f * StackEditState.blur
+        )
+    )
+}
+
 internal class WallpaperBackdropView(ctx: Context) : View(ctx) {
 
     // El velo de "Dim wallpaper" vive en el fondo de la ventana, que este
@@ -41,12 +69,10 @@ internal class WallpaperBackdropView(ctx: Context) : View(ctx) {
     private var blurPx = 0
 
     // Desenfoca SOLO el wallpaper (esta vista); iconos y texto van en otra.
-    // [amount] va de 0 (nítido) a 1 (desenfoque completo).
-    fun setBlur(amount: Float) {
+    fun setBlur(radiusDp: Float) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
 
-        val px = (BACKDROP_BLUR_DP * resources.displayMetrics.density *
-            amount.coerceIn(0f, 1f)).roundToInt()
+        val px = (radiusDp * resources.displayMetrics.density).roundToInt()
 
         if (px == blurPx) return
 

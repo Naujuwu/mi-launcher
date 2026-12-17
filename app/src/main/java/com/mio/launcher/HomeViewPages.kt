@@ -84,14 +84,6 @@ internal fun HomeView.drawHome(canvas: Canvas) {
 }
 
 internal fun HomeView.drawPagesLayer(canvas: Canvas, libIndex: Int) {
-    // El wallpaper se desenfoca a medida que entra la App Library
-    val libOff = (libIndex - currentPage) * width + pageOffset
-    val libShown = (1f - kotlin.math.abs(libOff.toFloat()) / width)
-        .coerceIn(0f, 1f)
-
-    (LiquidGlass.wallpaperView as? WallpaperBackdropView)
-        ?.setBlur(kotlin.math.max(libShown, search.t))
-
     for (p in (currentPage - 1)..(currentPage + 1)) {
         if (p < 0 || p > libIndex) continue
 
