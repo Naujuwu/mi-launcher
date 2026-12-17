@@ -93,7 +93,7 @@ private const val WM_UNSTACK = 5
 private const val STACK_ARM_MS = 500L
 
 // Tamaño de las esquinas de un widget: proporcional al icono, como en iOS
-internal const val WIDGET_RADIUS = 0.515f
+internal const val WIDGET_RADIUS = 0.44f
 
 // Tirador: fracción de la curva de la esquina que se recorta por cada
 // extremo (0 = esquina entera, más alto = tirador más corto)
@@ -112,43 +112,57 @@ private const val HANDLE_CURVE = 1f
 // Sombra muy suave bajo los widgets: elevación en dp y opacidad
 private const val WIDGET_SHADOW_DP = 6f
 
-// Forma de un widget: rectángulo con esquinas "squircle" de iOS (superelipse
-// n=3: esquinas más redondas que las de los iconos, medidas sobre un iPhone real). Sirve igual para 2x2, 4x2 y 4x4, y el
-// tamaño de las esquinas no cambia con las proporciones. Es convexa, así que
-// se puede usar para recortar la vista del widget
+// Forma de un widget: la "curva continua" de iOS (la de UIBezierPath de
+// Apple), con sus mismas constantes. Cada esquina son tres curvas Bézier que
+// arrancan 1.5287 radios antes del vértice, por eso no se nota dónde acaba la
+// recta. El radio es fijo: igual en 2x2, 4x2 y 4x4. Es convexa, así que sirve
+// para recortar la vista del widget
+private const val IOS_CURVE_REACH = 1.52866483f
+
+// Puntos de una esquina en unidades de radio (a lo largo del borde de
+// entrada, a lo largo del de salida): inicio y luego los Bézier
+private val IOS_CORNER = floatArrayOf(
+    1.52866483f, 0f,
+    1.08849299f, 0f, 0.86840701f, 0f, 0.66993427f, 0.06549600f,
+    0.63149399f, 0.07491100f,
+    0.37282392f, 0.16905899f, 0.16906013f, 0.37282401f, 0.07491176f, 0.63149399f,
+    0.06549600f, 0.66993427f,
+    0f, 0.86840701f, 0f, 1.08849299f, 0f, 1.52866483f
+)
+
 internal fun widgetShape(w: Float, h: Float, corner: Float): Path {
-    val r = minOf(corner, w / 2f, h / 2f)
-    val e = 2.0 / 3.0
-    val steps = 24
-
-    // Centro de cada esquina y ángulo de inicio:
-    // arriba-derecha, abajo-derecha, abajo-izquierda, arriba-izquierda
-    val cx = floatArrayOf(w - r, w - r, r, r)
-    val cy = floatArrayOf(r, h - r, h - r, r)
-    val a0 = doubleArrayOf(-Math.PI / 2, 0.0, Math.PI / 2, Math.PI)
-
+    val r = minOf(corner, minOf(w, h) / (2f * IOS_CURVE_REACH))
     val path = Path()
-    var first = true
+    val x = FloatArray(IOS_CORNER.size / 2)
+    val y = FloatArray(IOS_CORNER.size / 2)
 
+    // arriba-derecha, abajo-derecha, abajo-izquierda, arriba-izquierda
     for (k in 0 until 4) {
-        for (i in 0..steps) {
-            val t = a0[k] + (Math.PI / 2) * i / steps
-            val c = Math.cos(t)
-            val s = Math.sin(t)
+        for (i in x.indices) {
+            val a = IOS_CORNER[i * 2] * r
+            val b = IOS_CORNER[i * 2 + 1] * r
 
-            val x = Math.signum(c) * Math.pow(Math.abs(c), e)
-            val y = Math.signum(s) * Math.pow(Math.abs(s), e)
-
-            val px = (cx[k] + x * r).toFloat()
-            val py = (cy[k] + y * r).toFloat()
-
-            if (first) {
-                path.moveTo(px, py)
-                first = false
-            } else {
-                path.lineTo(px, py)
+            x[i] = when (k) {
+                0 -> w - a
+                1 -> w - b
+                2 -> a
+                else -> b
+            }
+            y[i] = when (k) {
+                0 -> b
+                1 -> h - a
+                2 -> h - b
+                else -> a
             }
         }
+
+        if (k == 0) path.moveTo(x[0], y[0]) else path.lineTo(x[0], y[0])
+
+        path.cubicTo(x[1], y[1], x[2], y[2], x[3], y[3])
+        path.lineTo(x[4], y[4])
+        path.cubicTo(x[5], y[5], x[6], y[6], x[7], y[7])
+        path.lineTo(x[8], y[8])
+        path.cubicTo(x[9], y[9], x[10], y[10], x[11], y[11])
     }
 
     path.close()
