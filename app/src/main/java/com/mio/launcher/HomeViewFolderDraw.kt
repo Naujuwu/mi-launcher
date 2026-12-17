@@ -139,15 +139,29 @@ internal fun HomeView.folderTitleBaseline(): Float =
         width * FOLDER_TITLE_SIZE * 1.3f
     )
 
-// Contorno del panel. Devuelve el Path compartido de squirclePath: se usa
-// al momento, sin guardarlo.
-private fun HomeView.folderPanelPath(): Path = squirclePath(
-    folderPanel.left,
-    folderPanel.top,
-    folderPanel.width(),
-    8.0,
-    FOLDER_ASPECT
-)
+// Contorno del panel: la misma curva continua de iOS que los widgets. El
+// radio coincide con el del cristal; si no, aparecen medialunas en las
+// esquinas. Se recalcula solo cuando el panel cambia
+private const val FD_CORNER = 0.15f
+
+private val fdOutline = Path()
+private val fdOutlineRect = RectF()
+
+private fun HomeView.folderPanelPath(): Path {
+    if (fdOutlineRect != folderPanel) {
+        fdOutlineRect.set(folderPanel)
+        fdOutline.set(
+            widgetShape(
+                folderPanel.width(),
+                folderPanel.height(),
+                folderPanel.width() * FD_CORNER
+            )
+        )
+        fdOutline.offset(folderPanel.left, folderPanel.top)
+    }
+
+    return fdOutline
+}
 
 internal fun HomeView.folderCount(): Int =
     openFolderId?.let { store.folders[it]?.apps?.size } ?: 0
@@ -209,17 +223,14 @@ private val FD_PANEL_COLORS = intArrayOf(0x30FFFFFF, 0x1CFFFFFF, 0x24FFFFFF)
 // Filo en diagonal: brilla arriba-izquierda y abajo-derecha, casi se
 // apaga en los lados (así el panel parece tener espesor)
 private val FD_BORDER_COLORS = intArrayOf(
-    0x99FFFFFF.toInt(),
-    0x33FFFFFF,
+    0x40FFFFFF,
     0x14FFFFFF,
-    0x24FFFFFF,
-    0x66FFFFFF
+    0x0AFFFFFF,
+    0x10FFFFFF,
+    0x2AFFFFFF
 )
 
 private val FD_BORDER_STOPS = floatArrayOf(0f, 0.22f, 0.5f, 0.78f, 1f)
-
-// Volumen de cristal por dentro del panel
-private val fdVolume = GlassVolume(dark = true, power = 1.3f)
 
 private fun HomeView.syncFolderShaders() {
     val r = folderPanel
@@ -245,8 +256,6 @@ private fun HomeView.syncFolderShaders() {
         null,
         Shader.TileMode.CLAMP
     )
-
-    fdVolume.layout(r.left, r.top, r.width(), r.height(), r.width() * 0.30f)
 
     fdBorderShader = LinearGradient(
         r.left,
@@ -409,18 +418,12 @@ private fun HomeView.drawOpenFolderBody(c: Canvas, glass: Boolean) {
 
     syncFolderShaders()
 
-    // Cristal líquido (refracta el fondo de pantalla); si no hay, el panel
-    // translúcido de siempre
-    val panelGlass = glass && drawGlass(
+    // Cristal líquido sobre el wallpaper YA desenfocado, recortado a la curva
+    // del panel; si no hay, el panel translúcido de siempre
+    val panelGlass = glass && drawSearchGlass(
         c,
-        folderPanel.left,
-        folderPanel.top,
-        folderPanel.right,
-        folderPanel.bottom,
-        folderPanel.width() * 0.2f,
-        GLASS_KEY_FOLDER_PANEL,
-        GLASS_WALLPAPER,
-        0,
+        folderPanel,
+        folderPanel.width() * FD_CORNER,
         folderPanelPath()
     )
 
@@ -434,8 +437,6 @@ private fun HomeView.drawOpenFolderBody(c: Canvas, glass: Boolean) {
 
         folderPanelPaint.shader = null
     }
-
-    fdVolume.draw(c, folderPanelPath())
 
     folderPanelBorderPaint.shader = fdBorderShader
 

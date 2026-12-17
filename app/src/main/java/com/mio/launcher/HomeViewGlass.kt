@@ -603,7 +603,8 @@ private object SearchGlass {
 internal fun HomeView.drawSearchGlass(
     c: Canvas,
     r: RectF,
-    radius: Float
+    radius: Float,
+    outline: Path? = null
 ): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
     if (!glassUsable(c)) return false
@@ -639,7 +640,12 @@ internal fun HomeView.drawSearchGlass(
         shader.setFloatUniform("whiteTint", 0.12f)
 
         SearchGlass.paint.shader = shader
-        c.drawRoundRect(r, radius, radius, SearchGlass.paint)
+        // Con contorno propio se rellena el Path (borde suavizado)
+        if (outline != null) {
+            c.drawPath(outline, SearchGlass.paint)
+        } else {
+            c.drawRoundRect(r, radius, radius, SearchGlass.paint)
+        }
         SearchGlass.paint.shader = null
 
         true
