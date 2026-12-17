@@ -338,8 +338,9 @@ internal fun HomeView.drawOpenFolder(c: Canvas) {
         alpha
     )
 
-    // Con el panel creciendo (canvas escalado) no se usa cristal
-    drawOpenFolderBody(c, false)
+    // Cristal también mientras crece o se cierra: con el panel plano aquí y
+    // el cristal solo al final se veía un parpadeo
+    drawOpenFolderBody(c, true)
 
     c.restoreToCount(outer)
 }
