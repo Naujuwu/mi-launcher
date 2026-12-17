@@ -1366,25 +1366,62 @@ class HomeView(internal val act: Activity) : View(act) {
         if (st > 0.001f) {
             syncStatusBar()
 
-            if (st < 0.999f) {
-                val sl = canvas.saveLayerAlpha(
-                    0f,
-                    0f,
-                    width.toFloat(),
-                    height.toFloat(),
-                    (255 * (1f - st)).toInt().coerceIn(0, 255)
-                )
-
-                drawBase(canvas)
-
-                canvas.restoreToCount(sl)
-            }
+            // Detrás de Search queda el inicio entero, desenfocado
+            drawHomeBehindSearch(canvas, st)
 
             drawSearch(canvas, st)
             return
         }
 
+        searchHomeValid = false
+
         drawBase(canvas)
+    }
+
+    private var searchHomeNode: RenderNode? = null
+    private var searchHomeValid = false
+
+    private fun drawHomeBehindSearch(canvas: Canvas, st: Float) {
+        if (
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            !canvas.isHardwareAccelerated
+        ) {
+            // Sin desenfoque disponible: el inicio se funde como antes
+            if (st < 0.999f) {
+                val layer = canvas.saveLayerAlpha(
+                    0f, 0f, width.toFloat(), height.toFloat(),
+                    (255 * (1f - st)).toInt().coerceIn(0, 255)
+                )
+
+                drawBase(canvas)
+
+                canvas.restoreToCount(layer)
+            }
+
+            return
+        }
+
+        val node = searchHomeNode
+            ?: RenderNode("searchHome").also { searchHomeNode = it }
+
+        // Se graba una vez al abrir; luego solo cambia el radio
+        if (!searchHomeValid || node.width != width || node.height != height) {
+            node.setPosition(0, 0, width, height)
+
+            val rc = node.beginRecording()
+            drawHome(rc)
+            node.endRecording()
+
+            searchHomeValid = true
+        }
+
+        val r = Math.max(0.1f, dp(FOLDER_BLUR_DP) * st.coerceIn(0f, 1f))
+
+        node.setRenderEffect(
+            RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP)
+        )
+
+        canvas.drawRenderNode(node)
     }
 
     private fun drawBase(canvas: Canvas) {

@@ -4456,9 +4456,7 @@ internal class HomeWidgets(
             home.pagesEdit.open ||
             home.pagesEdit.t > 0.001f ||
             home.wallpaperEdit.open ||
-            home.wallpaperEdit.t > 0.001f ||
-            home.search.open ||
-            home.search.t > 0.001f
+            home.wallpaperEdit.t > 0.001f
         ) 0f else 1f
 
         if (shownAlpha != target) {
@@ -4491,11 +4489,17 @@ internal class HomeWidgets(
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             StackEditState.blur <= 0.01f
         ) {
-            val r = if (home.openFolderId != null) {
+            // Search desenfoca los widgets igual que las carpetas
+            val folderR = if (home.openFolderId != null) {
                 home.dp(FOLDER_BLUR_DP) * home.folderProgress.coerceIn(0f, 1f)
             } else {
                 0f
             }
+
+            val r = maxOf(
+                folderR,
+                home.dp(FOLDER_BLUR_DP) * home.search.t.coerceIn(0f, 1f)
+            )
 
             if (r != folderBlurApplied) {
                 folderBlurApplied = r
