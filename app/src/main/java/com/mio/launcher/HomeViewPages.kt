@@ -300,12 +300,18 @@ private fun HomeView.drawSlotContent(
     // Clear: cuadro de cristal bajo el dibujo blanco
     if (clearIcons) drawClearTile(c, left, top, size, iconPaint.alpha / 255f)
 
-    c.drawBitmap(
-        app.icon,
-        null,
-        RectF(left, top, left + size, top + size),
-        iconPaint
-    )
+    if (clearIcons) {
+        ClearStyle.drawGlyph(
+            c, app.icon, RectF(left, top, left + size, top + size), iconPaint
+        )
+    } else {
+        c.drawBitmap(
+            app.icon,
+            null,
+            RectF(left, top, left + size, top + size),
+            iconPaint
+        )
+    }
 
     // Descargando o actualizándose: velo y círculo de progreso
     drawInstallOverlay(c, slot, left, top, size)

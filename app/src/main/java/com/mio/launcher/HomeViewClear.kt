@@ -228,11 +228,12 @@ internal object ClearStyle {
                 // ven los detalles, no un bloque blanco
                 val m = smooth((abs(l - medL) - 0.03f) / 0.28f)
 
-                k = 0.90f + 0.10f * l
-                oa = al * ring[i] * (0.12f + 0.88f * m)
+                k = 0.96f + 0.04f * l
+                oa = al * ring[i] * (0.14f + 0.86f * minOf(1f, m * 1.2f))
             } else {
-                k = 0.88f + 0.12f * l
-                oa = al * w[i] * (0.82f + 0.18f * l)
+                // Blanco casi puro y opaco, como en iOS: sin atenuar por tono
+                k = 0.96f + 0.04f * l
+                oa = al * minOf(1f, w[i] * 1.25f)
             }
 
             val c = (k * 255f).toInt().coerceIn(0, 255)
@@ -248,6 +249,35 @@ internal object ClearStyle {
         out.setPixels(px, 0, n, 0, 0, n, n)
 
         return out
+    }
+
+    // Sombra de apoyo del dibujo: lo separa del cristal y le da el contraste
+    // que tiene en iOS (negro suave, desplazado hacia abajo)
+    private val glyphShadow = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+        colorFilter = ColorMatrixColorFilter(
+            ColorMatrix().apply { setScale(0f, 0f, 0f, 0.30f) }
+        )
+    }
+
+    fun drawGlyph(c: Canvas, bmp: Bitmap, r: android.graphics.RectF, paint: Paint) {
+        val h = r.height()
+        val a = paint.alpha
+
+        glyphShadow.alpha = a
+
+        val r1 = android.graphics.RectF(r)
+
+        r1.offset(0f, h * 0.012f)
+        c.drawBitmap(bmp, null, r1, glyphShadow)
+
+        glyphShadow.alpha = (a * 0.6f).toInt()
+
+        val r2 = android.graphics.RectF(r)
+
+        r2.offset(0f, h * 0.028f)
+        c.drawBitmap(bmp, null, r2, glyphShadow)
+
+        c.drawBitmap(bmp, null, r, paint)
     }
 
     // Versión reducida de un icono para los minis de una carpeta: se baja

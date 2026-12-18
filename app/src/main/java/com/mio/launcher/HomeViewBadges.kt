@@ -103,6 +103,16 @@ internal fun HomeView.drawBadgeValue(
         cy + h / 2f
     )
 
+    // Clear: la burbuja deja de ser roja; como en iOS es blanca con el
+    // número en gris
+    val oldBg = badgePaint.color
+    val oldFg = badgeText.color
+
+    if (clearIcons) {
+        badgePaint.color = 0xF5FFFFFF.toInt()
+        badgeText.color = 0xFF5B5B60.toInt()
+    }
+
     c.drawRoundRect(
         badgeRect,
         h / 2f,
@@ -122,6 +132,8 @@ internal fun HomeView.drawBadgeValue(
     )
 
     badgeText.textSize = oldTextSize
+    badgePaint.color = oldBg
+    badgeText.color = oldFg
 }
 
 // Insignia con la suma de varias apps (grupos o carpetas pequeñas)
