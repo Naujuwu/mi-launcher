@@ -19,7 +19,8 @@ import kotlin.math.abs
 /**
  * Estilo Clear de iOS 26 (Customize > Clear):
  *  - Iconos: cuadro de cristal que deja ver el fondo, con el dibujo en blanco.
- *  - Widgets: Liquid Glass real detrás y el contenido en blanco monocromo.
+ *  - Widgets: el cristal se dibuja en WidgetLayer (igual que el de los iconos);
+ *    aquí solo se pasa el contenido a blanco monocromo.
  */
 internal object ClearStyle {
 
@@ -326,54 +327,6 @@ internal object ClearStyle {
 
     // ───────────── Widgets ─────────────
 
-    /**
-     * Fondo de un widget en estilo Clear: Liquid Glass (refracta el fondo de
-     * pantalla) con un velo claro y el filo de luz. Va en el host, debajo del
-     * contenido, que es lo único que pasa por el filtro blanco.
-     */
-    private class WidgetGlass(
-        private val host: View
-    ) : Drawable() {
-
-        override fun draw(canvas: Canvas) {
-            val home = home ?: return
-            val b = bounds
-            val w = b.width().toFloat()
-            val h = b.height().toFloat()
-
-            if (w < 2f || h < 2f) return
-
-            val radius = home.iconSize * WIDGET_RADIUS
-            val path = widgetShape(w, h, radius)
-
-            path.offset(b.left.toFloat(), b.top.toFloat())
-
-            // Posición real del widget en el inicio (página y desplazamiento)
-            val ox = host.left + host.translationX
-            val oy = host.top + host.translationY
-
-            val ok = home.drawGlass(
-                canvas,
-                b.left.toFloat(), b.top.toFloat(),
-                b.left + w, b.top + h,
-                radius,
-                GLASS_KEY_CUSTOMIZE_CLEAR, GLASS_WALLPAPER, 0, path,
-                true, ox, oy
-            )
-
-            widgetGlassOk = ok
-
-            drawTile(canvas, path, b.left.toFloat(), b.top.toFloat(), w, h, ok, 1f)
-        }
-
-        override fun setAlpha(alpha: Int) {}
-
-        override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
-
-        @Suppress("OVERRIDE_DEPRECATION")
-        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
-    }
-
     private fun lum(p: Int): Float =
         (0.299f * Color.red(p) + 0.587f * Color.green(p) + 0.114f * Color.blue(p)) / 255f
 
@@ -386,15 +339,9 @@ internal object ClearStyle {
         val child = host.getChildAt(0)
 
         if (!enabled) {
-            if (host.background is WidgetGlass) host.background = null
-
             child?.setLayerType(View.LAYER_TYPE_NONE, null)
             return
         }
-
-        if (host.background !is WidgetGlass) host.background = WidgetGlass(host)
-
-        host.invalidate()
 
         if (child == null) return
 

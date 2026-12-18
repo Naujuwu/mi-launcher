@@ -652,6 +652,7 @@ internal class WidgetLayer(
             if (item === held) continue
 
             drawStackPlate(c, item)
+            drawClearPlate(c, item)
         }
 
         drawStackArm(c)
@@ -673,6 +674,64 @@ internal class WidgetLayer(
         ) return
 
         drawStackPlate(c, held)
+        drawClearPlate(c, held)
+    }
+
+    // Estilo Clear: Liquid Glass detrás de cada widget, con la misma llamada,
+    // los mismos parámetros y el mismo sistema de coordenadas que el cristal
+    // de los iconos (así refracta y desenfoca igual)
+    private fun drawClearPlate(c: Canvas, item: WidgetItem) {
+        if (!ClearStyle.enabled) return
+
+        val home = w.home
+        val v = item.view ?: return
+
+        if (item.stackLeader >= 0) return
+        if (v.visibility != View.VISIBLE || !w.baseRect(item, dr)) return
+
+        val shift = w.pageShift(item)
+
+        if (abs(shift) >= home.width) return
+
+        val isDragged = item === dragItem && dragging
+        val dx = if (isDragged) dragDx else 0f
+        val dy = if (isDragged) dragDy else 0f
+
+        val left = dr.left + shift + dx
+        val top = dr.top + dy
+        val width = dr.width()
+        val height = dr.height()
+
+        if (width < 2f || height < 2f) return
+
+        val radius = home.iconSize * WIDGET_RADIUS
+        val path = widgetShape(width, height, radius)
+
+        path.offset(left, top)
+
+        val a = v.alpha
+
+        if (a < 0.02f) return
+
+        val layer = if (a < 0.99f) {
+            c.saveLayerAlpha(
+                left, top, left + width, top + height,
+                (255 * a).toInt().coerceIn(0, 255)
+            )
+        } else {
+            -1
+        }
+
+        val ok = home.drawGlass(
+            c,
+            left, top, left + width, top + height,
+            radius,
+            GLASS_KEY_CUSTOMIZE_CLEAR, GLASS_WALLPAPER, 0, path
+        )
+
+        ClearStyle.drawTile(c, path, left, top, width, height, ok, 1f)
+
+        if (layer >= 0) c.restoreToCount(layer)
     }
 
     // En modo de edición, las pilas tienen una placa de cristal azul detrás
@@ -4741,14 +4800,11 @@ internal class HomeWidgets(
                 v.translationX = tx
                 overlayChanged = true
 
-                // Clear: el cristal refracta según dónde está el widget
-                if (ClearStyle.enabled) v.invalidate()
             }
             if (v.translationY != ty) {
                 v.translationY = ty
                 overlayChanged = true
 
-                if (ClearStyle.enabled) v.invalidate()
             }
             if (v.scaleX != scale) {
                 v.scaleX = scale
@@ -4778,7 +4834,12 @@ internal class HomeWidgets(
 
         // Redibujar la capa superior solo cuando cambie la geometría. Durante
         // un swipe syncAnimationFrame() también la invalida en cada fotograma.
-        if (home.editMode && (overlayChanged || editChanged)) layer.invalidate()
+        // Clear: el cristal de los widgets se dibuja en esta capa y debe seguir
+        // al widget cuando se mueve
+        if (
+            (home.editMode || ClearStyle.enabled) &&
+            (overlayChanged || editChanged)
+        ) layer.invalidate()
 
         if (overlayChanged || editChanged || overlayStateChanged) {
             root.dragOverlay.invalidate()
