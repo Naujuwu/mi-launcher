@@ -1,5 +1,25 @@
 package com.mio.launcher
 
+// Cristal líquido: la lente de "Liquid Glass UI" (runtime.ts del repo, MIT)
+// llevada a AGSL, con la misma interfaz de uniforms que ya usa el launcher
+// (HomeViewGlass, HomeViewSearch y LiquidGlassEngine no cambian).
+//
+// Del original: perfil del bisel, normal, refracción solo en el borde,
+// reflejo superior, sombreado interior, luz de borde con fresnel y cáustica.
+// Del launcher se conservan: escena (content) + fondo (bg), desenfoque en
+// disco, saturación/tinte/oscurecido y el filo fino del borde.
+//
+// Mapeo de uniforms:
+//  bevel            -> 1 unidad de diseño = bevel / 50.4 px (la lente escala
+//                      con la superficie, como en el original)
+//  strength         -> refracción máxima en px (en el borde)
+//  blurR            -> desenfoque en el borde (el centro usa BLUR_CENTER)
+//  specularStrength -> intensidad de la luz de borde (0.16 = la del original)
+//  fresnelStrength  -> fresnel (0.09 = el del original)
+//  lightDir         -> hacia dónde se inclina la luz del borde
+//  lightIntensity   -> multiplica luz de borde y filo (0.62 = neutro)
+//  edgeBase/edgeDirectional/hairW -> filo fino del borde
+//  dispersion       -> dispersión cromática (px), muy contenida
 internal const val GLASS_AGSL = """
 uniform shader content;
 uniform shader bg;
@@ -25,24 +45,59 @@ uniform float lightIntensity;
 uniform float dispersion;
 uniform float fresnelStrength;
 
+const float BEVEL_DU = 50.4;
+const float GAMMA = 0.4545454;
+const float TOP_REFL = 0.3;
+const float INNER = 0.1;
+const float CAUSTIC = 0.08;
+const float LEAN = 0.4;
+// Desenfoque del centro respecto al del borde (0.35 / 2.2 del original)
+const float BLUR_CENTER = 0.16;
+// 0 = luz de borde blanca; 1 = azul/cálida como el original
+const float RIM_TINT = 0.0;
+// Peso del filo fino del borde
+const float HAIR_GAIN = 0.6;
+
+float sstep(float a, float b, float x) {
+    float t = clamp((x - a) / (b - a), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// Distancia con signo a un rectángulo redondeado (negativa dentro)
+float sdRound(float2 pt, float2 hf, float r) {
+    float2 q = abs(pt) - hf + float2(r);
+    return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// Altura del bisel: 0 en el borde, 1 en el centro plano
+float bevelH(float2 pt, float2 hf, float r) {
+    float d = sdRound(pt, hf, r);
+    float t = clamp(-d / BEVEL_DU, 0.0, 1.0);
+    float a = 1.0 - pow(t, 0.7142857);
+    return sqrt(max(1.0 - a * a, 0.0));
+}
+
 float4 sampleScene(float2 p) {
     float4 c = float4(content.eval(p));
     float4 w = float4(bg.eval((p + origin + wall) / scale));
     return c + w * (1.0 - c.a);
 }
 
-float4 blurDisc(float2 p) {
+float4 blurDisc(float2 p, float rad) {
     float4 sum = sampleScene(p);
+    if (rad < 0.5) {
+        return sum;
+    }
     float total = 1.0;
     float samples = clamp(blurSamples, 1.0, 24.0);
     // Statically bounded loop for AGSL; lower profiles skip unused samples.
     for (int i = 0; i < 24; i++) {
         float fi = float(i) + 1.0;
         if (fi <= samples) {
-            float rad = sqrt(fi / (samples + 1.0)) * blurR;
+            float rr = sqrt(fi / (samples + 1.0)) * rad;
             float ang = fi * 2.39996323;
             sum += sampleScene(
-                p + float2(cos(ang), sin(ang)) * rad
+                p + float2(cos(ang), sin(ang)) * rr
             );
             total += 1.0;
         }
@@ -51,39 +106,52 @@ float4 blurDisc(float2 p) {
 }
 
 half4 main(float2 p) {
-    float2 pl = p - inset;
-    float2 c = size * 0.5;
-    float2 q = abs(pl - c) - (c - float2(radius));
-    float2 s = sign(pl - c);
-    float outside = length(max(q, float2(0.0)));
-    float sd = outside + min(max(q.x, q.y), 0.0) - radius;
-    float depth = -sd;
+    // Todo el modelo de la lente va en unidades de diseño
+    float unit = max(bevel, 1.0) / BEVEL_DU;
+    float2 cen = size * 0.5;
+    float2 lp = (p - inset - cen) / unit;
+    float2 hf = cen / unit;
+    float r = radius / unit;
 
-    float2 n;
-    if (outside > 0.0) {
-        n = s * (max(q, float2(0.0)) / outside);
-    } else if (q.x > q.y) {
-        n = float2(s.x, 0.0);
-    } else {
-        n = float2(0.0, s.y);
-    }
+    float dist = sdRound(lp, hf, r);
 
-    float t = clamp(1.0 - depth / max(bevel, 1.0), 0.0, 1.0);
-    float k = t * t * (3.0 - 2.0 * t);
-    // El borde muestra contenido de DENTRO de la forma (comprimido hacia el
-    // borde), nunca de fuera: así no se cuelan iconos de lo que hay debajo
-    float2 shifted = p - n * k * strength;
-    float4 col = blurDisc(shifted);
+    // Normal del campo de alturas del bisel
+    float h = bevelH(lp, hf, r);
+    float hx = bevelH(lp + float2(1.25, 0.0), hf, r);
+    float hy = bevelH(lp + float2(0.0, 1.25), hf, r);
+    float3 normal = normalize(
+        float3(-(float2(hx - h, hy - h) / 1.25) * 42.0, 1.0)
+    );
+    float depthK = clamp(1.0 - h, 0.0, 1.0);
+    float edge = sstep(BEVEL_DU * 0.35, 0.0, -dist);
 
-    // Chromatic dispersion is limited to the bevel band. It uses two
-    // additional scene reads only where the glass edge is optically active.
-    float edgeDispersion = pow(t, 2.0) *
-        (1.0 - smoothstep(bevel * 0.30, bevel, depth));
-    if (edgeDispersion > 0.015 && dispersion > 0.0) {
-        float2 split = n * dispersion * edgeDispersion;
+    // Dirección hacia fuera del borde (en la diagonal plana la pendiente es
+    // 0: sin dirección)
+    float dx = sdRound(lp + float2(1.25, 0.0), hf, r);
+    float dy = sdRound(lp + float2(0.0, 1.25), hf, r);
+    float2 slope = float2(dx - dist, dy - dist);
+    float2 sdfDir = dot(slope, slope) > 0.0
+        ? normalize(slope)
+        : float2(0.0);
+
+    float up = clamp(-sdfDir.y, 0.0, 1.0);
+    float left = clamp(-sdfDir.x, 0.0, 1.0);
+    float right = clamp(sdfDir.x, 0.0, 1.0);
+    float down = clamp(sdfDir.y, 0.0, 1.0);
+
+    // Refracción: el borde muestra contenido de DENTRO de la forma
+    // (comprimido hacia el borde), nunca de fuera
+    float2 shifted = p - sdfDir * strength * pow(edge, 1.6);
+    float blurPx = blurR * mix(BLUR_CENTER, 1.0, pow(edge, 1.3));
+    float4 col = blurDisc(shifted, blurPx);
+
+    // Dispersión cromática contenida, solo donde el borde es activo
+    float edgeDisp = pow(edge, 1.5);
+    if (edgeDisp > 0.015 && dispersion > 0.0) {
+        float2 split = sdfDir * dispersion * edgeDisp;
         float4 redSample = sampleScene(shifted + split);
         float4 blueSample = sampleScene(shifted - split);
-        float amount = edgeDispersion * 0.32;
+        float amount = edgeDisp * 0.32;
         col.r = mix(col.r, redSample.r, amount);
         col.b = mix(col.b, blueSample.b, amount);
     }
@@ -93,26 +161,79 @@ half4 main(float2 p) {
     col.rgb = mix(col.rgb, float3(1.0), whiteTint);
     col.rgb *= 1.0 - brightDarkening * smoothstep(0.55, 1.0, lum);
 
+    float3 glass = col.rgb;
+
+    // Reflejo superior
+    float nx = lp.x / hf.x;
+    float topK = sstep(0.75, -0.05, lp.y / hf.y) *
+        (nx * -0.12 + 1.0) * TOP_REFL * 0.6 + 0.02;
+    glass *= pow(
+        clamp(float3(1.0) - float3(1.0, 1.0, 0.72) * topK, 0.0, 1.0),
+        float3(GAMMA)
+    );
+
+    // Sombreado interior
+    float s1 = sstep(BEVEL_DU * -0.19, BEVEL_DU * -0.024, dist) *
+        (up + left * 0.6 + right * 0.3 + down * 0.15) * INNER;
+    glass *= pow(clamp(1.0 - s1 * 2.2, 0.0, 1.0), GAMMA);
+
+    float s2 = sstep(BEVEL_DU * -0.73, BEVEL_DU * -0.13, dist) *
+        left * INNER;
+    glass *= pow(clamp(1.0 - s2 * 2.0, 0.0, 1.0), GAMMA);
+
+    float band = (dist + BEVEL_DU * 0.45) / (BEVEL_DU * 0.26);
+    float s3 = exp(-band * band) *
+        (right * 0.9 + up * 0.5 + left * 0.4 + down * 0.3) * INNER;
+    glass *= pow(clamp(1.0 - s3 * 1.5, 0.0, 1.0), GAMMA);
+
+    // Luz de borde + fresnel (la luz se inclina hacia lightDir)
     float2 L = normalize(lightDir);
-    float frontLight = max(dot(n, L), 0.0);
-    float backLight = max(dot(n, -L), 0.0);
-    float lit = frontLight + 0.55 * backLight;
-    float band = pow(t, 4.0);
-    col.rgb += float3(
-        specularStrength * band * lit * lightIntensity
+    float lightCos = dot(sdfDir, L);
+    float facing = clamp(lightCos, 0.0, 1.0);
+    float away = clamp(-lightCos, 0.0, 1.0);
+
+    float3 rimCol = mix(
+        float3(1.0),
+        mix(
+            float3(0.82, 0.9, 1.08),
+            float3(1.2, 0.95, 0.78),
+            sstep(0.1, -0.5, nx)
+        ),
+        down * 0.6
+    );
+    rimCol = mix(
+        rimCol,
+        float3(0.12, 0.6, 1.2),
+        mix(left, away, LEAN) * 0.85
+    );
+    rimCol = mix(float3(1.0), rimCol, RIM_TINT);
+
+    float rimW = max(hairW * 0.3 / unit, 1.0);
+    float rimLine = sstep(rimW * 1.6, 0.0, abs(dist + rimW * 1.8));
+    float ly = lp.y / 30.0;
+    float studio = right * right * exp(-ly * ly) * 0.9 +
+        down * down * 0.2 + left * left * 0.55;
+    float aimed = facing * facing * 0.9 + away * away * 0.55;
+    float rimShape = mix(studio, aimed, LEAN);
+    float rimK = specularStrength * 3.4375 * (lightIntensity / 0.62);
+    float fres = pow(clamp(1.0 - normal.z, 0.0, 1.0), 6.0) *
+        mix(right, facing, LEAN) * (fresnelStrength * 0.2222);
+    glass += rimCol * (rimLine * rimShape * rimK + fres);
+
+    // Cáustica
+    glass += float3(1.0, 0.92, 0.86) *
+        (sstep(0.72, 0.98, depthK) * down * CAUSTIC);
+
+    // Filo fino del borde
+    float lit = max(dot(sdfDir, L), 0.0) +
+        0.55 * max(dot(sdfDir, -L), 0.0);
+    float hair = 1.0 - sstep(0.0, hairW, -dist * unit);
+    glass += float3(
+        hair * (edgeBase + edgeDirectional * lit) *
+        lightIntensity * HAIR_GAIN
     );
 
-    // Fresnel-style rim: strongest at grazing angles, fading into the face.
-    float grazing = pow(1.0 - abs(dot(n, L)), 3.0);
-    float fresnel = grazing * pow(t, 2.2) * fresnelStrength;
-    col.rgb += float3(fresnel * lightIntensity);
-
-    float hair = 1.0 - smoothstep(0.0, hairW, depth);
-    col.rgb += float3(
-        hair * (edgeBase + edgeDirectional * lit) * lightIntensity
-    );
-
-    return half4(half3(clamp(col.rgb, 0.0, 1.0)), 1.0);
+    return half4(half3(clamp(glass, 0.0, 1.0)), 1.0);
 }
 """
 
