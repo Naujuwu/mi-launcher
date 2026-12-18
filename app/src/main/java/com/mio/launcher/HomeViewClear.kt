@@ -146,8 +146,9 @@ internal object ClearStyle {
         val w = FloatArray(n * n)
         val ring = FloatArray(n * n)
 
-        var inner = 0
-        var cover = 0
+        var ringN = 0
+        var ringMatch = 0
+        val lums = ArrayList<Float>()
 
         for (i in px.indices) {
             val p = px[i]
@@ -180,14 +181,32 @@ internal object ClearStyle {
             ring[i] = rk
             w[i] = smooth((dist - 0.10f) / 0.26f) * rk
 
-            if (d < 0.80f && al > 0.5f) {
-                inner++
+            // ¿El borde del icono coincide con el fondo liso / degradado?
+            if (d in 0.70f..0.82f && al > 0.5f) {
+                ringN++
 
-                if (w[i] > 0.5f) cover++
+                if (dist < 0.10f) ringMatch++
+            }
+
+            if (d < 0.80f && al > 0.5f) {
+                lums.add(
+                    (
+                        0.299f * Color.red(p) +
+                            0.587f * Color.green(p) +
+                            0.114f * Color.blue(p)
+                        ) / 255f
+                )
             }
         }
 
-        val fullArt = inner > 0 && cover.toFloat() / inner > 0.6f
+        // Solo es "dibujo completo" (juegos, mapas...) si el borde NO es un
+        // fondo liso. Los iconos claros con dibujo encima (Photos, Safari,
+        // Calculator...) siguen el camino normal de dibujo sobre fondo
+        val fullArt = ringN > 0 && ringMatch.toFloat() / ringN < 0.45f
+
+        lums.sort()
+
+        val medL = if (lums.isEmpty()) 0.5f else lums[lums.size / 2]
 
         for (i in px.indices) {
             val p = px[i]
@@ -205,10 +224,12 @@ internal object ClearStyle {
             val oa: Float
 
             if (fullArt) {
-                val m = smooth((l - 0.08f) / 0.55f)
+                // Monocromo por contraste con el tono medio del icono: se
+                // ven los detalles, no un bloque blanco
+                val m = smooth((abs(l - medL) - 0.03f) / 0.28f)
 
-                k = 0.86f + 0.14f * l
-                oa = al * ring[i] * (0.15f + 0.85f * m)
+                k = 0.90f + 0.10f * l
+                oa = al * ring[i] * (0.12f + 0.88f * m)
             } else {
                 k = 0.88f + 0.12f * l
                 oa = al * w[i] * (0.82f + 0.18f * l)

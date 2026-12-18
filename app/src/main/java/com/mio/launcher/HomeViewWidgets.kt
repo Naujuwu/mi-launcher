@@ -4740,10 +4740,15 @@ internal class HomeWidgets(
             if (v.translationX != tx) {
                 v.translationX = tx
                 overlayChanged = true
+
+                // Clear: el cristal refracta según dónde está el widget
+                if (ClearStyle.enabled) v.invalidate()
             }
             if (v.translationY != ty) {
                 v.translationY = ty
                 overlayChanged = true
+
+                if (ClearStyle.enabled) v.invalidate()
             }
             if (v.scaleX != scale) {
                 v.scaleX = scale
