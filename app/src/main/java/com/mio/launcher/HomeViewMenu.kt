@@ -1024,13 +1024,31 @@ private fun HomeView.alertTap(x: Float, y: Float) {
     }
 }
 
+// Panel de los diálogos de confirmación en Liquid Glass: refracta el inicio
+// (apps, widgets, dock) que queda detrás. El oscurecido del diálogo también
+// cubre el cristal para que case con el resto de la pantalla. Sin cristal,
+// el panel plano de siempre.
+private fun HomeView.drawAlertPanel(c: Canvas, p: RectF, rad: Float) {
+    if (drawGlassSurface(c, p, rad)) {
+        c.drawRoundRect(p, rad, rad, menu.alertDim)
+
+        val oldAlpha = menu.alertGlass.alpha
+
+        menu.alertGlass.alpha = GLASS_VEIL_ALPHA
+        c.drawRoundRect(p, rad, rad, menu.alertGlass)
+        menu.alertGlass.alpha = oldAlpha
+    } else {
+        c.drawRoundRect(p, rad, rad, menu.alertGlass)
+        c.drawRoundRect(p, rad, rad, menu.alertRim)
+    }
+}
+
 private fun HomeView.drawWideAlert(c: Canvas) {
     val s = menu.alertScale
     val p = menu.alertPanel
     val rad = 110f * s
 
-    c.drawRoundRect(p, rad, rad, menu.alertGlass)
-    c.drawRoundRect(p, rad, rad, menu.alertRim)
+    drawAlertPanel(c, p, rad)
 
     for (i in menu.alertTitleLines.indices) {
         c.drawText(
@@ -1086,8 +1104,7 @@ private fun HomeView.drawRemoveAlert(c: Canvas) {
     val p = menu.alertPanel
     val pad = dp(20f)
 
-    c.drawRoundRect(p, rad, rad, menu.alertGlass)
-    c.drawRoundRect(p, rad, rad, menu.alertRim)
+    drawAlertPanel(c, p, rad)
 
     for (i in menu.alertTitleLines.indices) {
         c.drawText(

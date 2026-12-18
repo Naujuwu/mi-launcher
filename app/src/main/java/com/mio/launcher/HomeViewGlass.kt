@@ -33,6 +33,10 @@ internal const val GLASS_WALLPAPER = 1
 // más el contenido de debajo; más alto = más oscuro y legible.
 internal const val GLASS_VEIL_ALPHA = 120
 
+// Desenfoque (dp) de lo que refracta el cristal de Stack Edit: el inicio de
+// detrás va desenfocado por la ventana, así el cristal no se ve más nítido
+internal const val STACK_EDIT_SCENE_BLUR_DP = 24f
+
 // Claves estables por tipo de superficie.
 internal const val GLASS_KEY_STACK_PLATE = 1
 internal const val GLASS_KEY_WIDGET_HANDLE = 2
@@ -90,10 +94,33 @@ private object GlassDraw {
     // true: si no hay escena, no se dibuja cristal (quien llama usa otro)
     var sceneOnly = false
 
+    // true: se dibuja desde una ventana aparte (Stack Edit) que cubre el
+    // inicio. El inicio no se redibuja debajo, así que vale la última escena
+    // grabada (apps, widgets y dock tal como están) aunque no sea de este
+    // fotograma
+    var homeScene = false
+
     fun node(slot: Long): RenderNode {
         if (nodes.size > 64 && !nodes.containsKey(slot)) nodes.clear()
 
         return nodes.getOrPut(slot) { RenderNode("glassScene") }
+    }
+}
+
+/**
+ * Ejecuta `block` dejando que el cristal refracte la última escena del
+ * inicio (apps, widgets y dock). Para superficies de ventanas que se abren
+ * ENCIMA del inicio, como Stack Edit.
+ */
+internal fun HomeView.drawOverHomeScene(block: () -> Unit) {
+    val prev = GlassDraw.homeScene
+
+    GlassDraw.homeScene = true
+
+    try {
+        block()
+    } finally {
+        GlassDraw.homeScene = prev
     }
 }
 
@@ -272,8 +299,11 @@ private fun HomeView.paintGlass(
 
     // Con escena: el cristal refracta también el inicio que tiene debajo
     if (!dock && tint == 0 && sceneUsable(key, mode)) {
-        val sceneBlur = (minDim * 0.18f).coerceIn(dp(4f), dp(14f)) *
-            cfg.blurRadiusScale
+        val sceneBlur = if (GlassDraw.homeScene) {
+            dp(STACK_EDIT_SCENE_BLUR_DP) * cfg.blurRadiusScale
+        } else {
+            (minDim * 0.18f).coerceIn(dp(4f), dp(14f)) * cfg.blurRadiusScale
+        }
 
         if (
             paintScene(
@@ -329,6 +359,10 @@ private fun HomeView.sceneUsable(key: Int, mode: Int): Boolean {
     // Search, por ejemplo, queda una escena vieja)
     if (LiquidGlass.pagesNode == null) return false
     if (LiquidGlass.sceneShader == null) return false
+
+    // Ventana que cubre el inicio: la escena guardada es justo lo de debajo
+    if (GlassDraw.homeScene) return mode == GLASS_FULL
+
     if (LiquidGlass.sceneStamp != drawingTime) return false
 
     // Con carpeta abierta o Edit Stack el inicio de detrás va desenfocado

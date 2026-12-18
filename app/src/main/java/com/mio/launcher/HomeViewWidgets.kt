@@ -716,6 +716,28 @@ internal class WidgetLayer(
 
         path.offset(left, top)
 
+        // Liquid Glass: la placa refracta el fondo. Con la animación de
+        // entrada/salida se atenúa entera con una capa
+        val layer = if (plateA < 1f) {
+            c.saveLayerAlpha(
+                left, top, left + width, top + height,
+                (255 * plateA).toInt().coerceIn(0, 255)
+            )
+        } else {
+            -1
+        }
+
+        val glassOk = home.drawGlass(
+            c,
+            left, top, left + width, top + height,
+            home.iconSize * WIDGET_RADIUS + inf,
+            GLASS_KEY_STACK_PLATE, GLASS_WALLPAPER, 0, path
+        )
+
+        if (layer >= 0) c.restoreToCount(layer)
+
+        if (glassOk) return
+
         plateRim.strokeWidth = home.dp(1.2f)
 
         val fillColor = plateFill.color

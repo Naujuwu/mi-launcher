@@ -61,6 +61,10 @@ import kotlin.math.roundToInt
  * Y con HomeViewEdit.kt: el "+" normal borra StackEditState.addTarget.
  */
 
+// Claves del cristal de Stack Edit (el contenedor y las píldoras + / ✓)
+private const val SE_GLASS_BOX = 31
+private const val SE_GLASS_PILL = 32
+
 // Pila a la que irá el próximo widget que se añada desde el "+" de esta
 // pantalla (−1 = ninguna, el widget va suelto a la página como siempre)
 internal object StackEditState {
@@ -855,8 +859,20 @@ private class StackEditor(
             c.save()
             c.scale(sc, sc, box.centerX(), box.centerY())
 
-            c.drawPath(boxPath, boxFill)
-            c.drawPath(boxPath, boxRim)
+            var boxGlass = false
+
+            home.drawOverHomeScene {
+                boxGlass = home.drawGlass(
+                    c,
+                    box.left, box.top, box.right, box.bottom,
+                    boxRad, SE_GLASS_BOX, GLASS_FULL, 0, boxPath
+                )
+            }
+
+            if (!boxGlass) {
+                c.drawPath(boxPath, boxFill)
+                c.drawPath(boxPath, boxRim)
+            }
 
             c.save()
             c.clipPath(boxPath)
@@ -874,13 +890,29 @@ private class StackEditor(
             c.restoreToCount(layerId)
         }
 
+        // Píldora en Liquid Glass; sin cristal, la translúcida de siempre
+        private fun glassPill(c: Canvas, rect: RectF, r: Float) {
+            var ok = false
+
+            home.drawOverHomeScene {
+                ok = home.drawGlass(
+                    c,
+                    rect.left, rect.top, rect.right, rect.bottom,
+                    r, SE_GLASS_PILL, GLASS_FULL
+                )
+            }
+
+            if (ok) return
+
+            c.drawRoundRect(rect, r, r, pillFill)
+            c.drawRoundRect(rect, r, r, pillRim)
+        }
+
         private fun drawTopButtons(c: Canvas) {
             val r = plusRect.height() / 2f
 
-            c.drawRoundRect(plusRect, r, r, pillFill)
-            c.drawRoundRect(plusRect, r, r, pillRim)
-            c.drawRoundRect(checkRect, r, r, pillFill)
-            c.drawRoundRect(checkRect, r, r, pillRim)
+            glassPill(c, plusRect, r)
+            glassPill(c, checkRect, r)
 
             SfSymbols.drawFit(
                 c, "plus",
