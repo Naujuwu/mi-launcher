@@ -98,7 +98,7 @@ internal fun HomeView.drawFolderIcon(
         val y = top + padding + row * (mini + gap)
 
         c.drawBitmap(
-            app.icon,
+            if (clearIcons) ClearStyle.mini(app.icon, mini) else app.icon,
             null,
             RectF(x, y, x + mini, y + mini),
             folderIconPaint

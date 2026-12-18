@@ -181,6 +181,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
     init {
         ClearStyle.enabled = iconStyle == 2
+        ClearStyle.home = this
     }
 
     internal fun applyDarkIcons(on: Boolean) = applyIconStyle(if (on) 1 else 0)
@@ -1148,7 +1149,7 @@ class HomeView(internal val act: Activity) : View(act) {
         // Clear: solo el dibujo, en blanco (el cristal se pone al dibujar)
         if (style == 2) {
             bmp = try {
-                cuProcess(bmp, 2, iconPx)
+                ClearStyle.glyph(bmp, iconPx)
             } catch (e: Throwable) {
                 bmp
             }

@@ -461,7 +461,7 @@ private fun cuStyled(src: Bitmap, style: Int): Bitmap? {
     cuCache[style]?.let { return it }
 
     val out = try {
-        cuProcess(src, style)
+        if (style == 2) ClearStyle.glyph(src, 192) else cuProcess(src, style)
     } catch (_: Throwable) {
         null
     }

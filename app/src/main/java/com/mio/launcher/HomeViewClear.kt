@@ -7,42 +7,57 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Rect
+import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.view.View
 import android.view.ViewGroup
+import java.util.WeakHashMap
 import kotlin.math.abs
 
 /**
  * Estilo Clear de iOS 26 (Customize > Clear):
  *  - Iconos: cuadro de cristal que deja ver el fondo, con el dibujo en blanco.
- *  - Widgets: cristal translúcido con el contenido en blanco monocromo.
+ *  - Widgets: Liquid Glass real detrás y el contenido en blanco monocromo.
  */
 internal object ClearStyle {
 
     // true mientras el estilo Clear está activo (lo fija HomeView)
     @Volatile var enabled = false
 
+    // El inicio, para dibujar cristal líquido dentro de los widgets
+    @Volatile var home: HomeView? = null
+
+    // ¿El último cristal de widget se pudo dibujar de verdad?
+    @Volatile var widgetGlassOk = true
+
     private val tileFill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val tileStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
     }
 
-    // Cuadro de cristal debajo de un icono (flat, cuando no hay cristal real)
+    private fun a(argb: Int, k: Float): Int {
+        val al = ((argb ushr 24) * k).toInt().coerceIn(0, 255)
+
+        return (al shl 24) or (argb and 0x00FFFFFF)
+    }
+
+    // Velo claro y filo de luz sobre una forma (icono o widget)
     fun drawTile(
         c: Canvas,
-        path: android.graphics.Path,
+        path: Path,
         left: Float,
         top: Float,
-        size: Float,
+        w: Float,
+        h: Float,
         realGlass: Boolean,
         alpha: Float
     ) {
         val k = alpha.coerceIn(0f, 1f)
 
         tileFill.shader = LinearGradient(
-            0f, top, 0f, top + size,
+            0f, top, 0f, top + h,
             if (realGlass) {
                 intArrayOf(a(0x30FFFFFF, k), a(0x1AFFFFFF, k))
             } else {
@@ -56,9 +71,9 @@ internal object ClearStyle {
         tileFill.shader = null
 
         // Filo de luz: más claro arriba-izquierda, sutil abajo-derecha
-        tileStroke.strokeWidth = (size * 0.014f).coerceAtLeast(1f)
+        tileStroke.strokeWidth = (minOf(w, h) * 0.014f).coerceAtLeast(1f)
         tileStroke.shader = LinearGradient(
-            left, top, left + size, top + size,
+            left, top, left + w, top + h,
             intArrayOf(a(0xA6FFFFFF.toInt(), k), a(0x26FFFFFF, k), a(0x59FFFFFF, k)),
             floatArrayOf(0f, 0.55f, 1f),
             Shader.TileMode.CLAMP
@@ -68,29 +83,236 @@ internal object ClearStyle {
         tileStroke.shader = null
     }
 
-    private fun a(argb: Int, k: Float): Int {
-        val al = ((argb ushr 24) * k).toInt().coerceIn(0, 255)
+    // ───────────── Iconos ─────────────
 
-        return (al shl 24) or (argb and 0x00FFFFFF)
+    private fun smooth(x: Float): Float {
+        val v = x.coerceIn(0f, 1f)
+
+        return v * v * (3f - 2f * v)
+    }
+
+    // Mediana del color de unos puntos a la altura [fy]; null si no hay fondo
+    private fun bgAt(px: IntArray, n: Int, fy: Float): FloatArray? {
+        val rs = ArrayList<Int>()
+        val gs = ArrayList<Int>()
+        val bs = ArrayList<Int>()
+        val y = (fy * (n - 1)).toInt()
+
+        for (fx in floatArrayOf(0.30f, 0.50f, 0.70f)) {
+            val p = px[y * n + (fx * (n - 1)).toInt()]
+
+            if ((p ushr 24) > 200) {
+                rs.add(Color.red(p))
+                gs.add(Color.green(p))
+                bs.add(Color.blue(p))
+            }
+        }
+
+        if (rs.isEmpty()) return null
+
+        rs.sort()
+        gs.sort()
+        bs.sort()
+
+        val m = rs.size / 2
+
+        return floatArrayOf(rs[m] / 255f, gs[m] / 255f, bs[m] / 255f)
+    }
+
+    /**
+     * Icono Clear: separa el dibujo del fondo (el fondo puede ser un
+     * degradado vertical) y lo deja en blanco con transparencia. Si el
+     * icono es un dibujo completo sin fondo liso (juegos, fotos), se pasa
+     * a monocromo por luminosidad en vez de quedar un bloque blanco.
+     */
+    fun glyph(src: Bitmap, n: Int): Bitmap {
+        val bmp = if (src.width == n && src.height == n) {
+            src
+        } else {
+            Bitmap.createScaledBitmap(src, n, n, true)
+        }
+
+        val px = IntArray(n * n)
+
+        bmp.getPixels(px, 0, n, 0, 0, n, n)
+
+        if (bmp !== src) bmp.recycle()
+
+        val top = bgAt(px, n, 0.09f)
+        val bot = bgAt(px, n, 0.91f)
+        val t = top ?: bot ?: floatArrayOf(0.5f, 0.5f, 0.5f)
+        val b = bot ?: t
+
+        val w = FloatArray(n * n)
+        val ring = FloatArray(n * n)
+
+        var inner = 0
+        var cover = 0
+
+        for (i in px.indices) {
+            val p = px[i]
+            val al = (p ushr 24) / 255f
+
+            ring[i] = 0f
+
+            if (al <= 0f) continue
+
+            val fy = (i / n) / (n - 1f)
+
+            val dr = Color.red(p) / 255f - (t[0] + (b[0] - t[0]) * fy)
+            val dg = Color.green(p) / 255f - (t[1] + (b[1] - t[1]) * fy)
+            val db = Color.blue(p) / 255f - (t[2] + (b[2] - t[2]) * fy)
+
+            val dist = Math.sqrt((dr * dr + dg * dg + db * db).toDouble()).toFloat()
+
+            // El aro claro del borde del icono original no es dibujo
+            val u = ((i % n) + 0.5f) / n * 2f - 1f
+            val v = ((i / n) + 0.5f) / n * 2f - 1f
+
+            val d = Math.pow(
+                Math.pow(abs(u).toDouble(), 5.0) +
+                    Math.pow(abs(v).toDouble(), 5.0),
+                0.2
+            ).toFloat()
+
+            val rk = 1f - smooth((d - 0.86f) / 0.09f)
+
+            ring[i] = rk
+            w[i] = smooth((dist - 0.10f) / 0.26f) * rk
+
+            if (d < 0.80f && al > 0.5f) {
+                inner++
+
+                if (w[i] > 0.5f) cover++
+            }
+        }
+
+        val fullArt = inner > 0 && cover.toFloat() / inner > 0.6f
+
+        for (i in px.indices) {
+            val p = px[i]
+            val al = (p ushr 24) / 255f
+
+            if (al <= 0f) continue
+
+            val l = (
+                0.299f * Color.red(p) +
+                    0.587f * Color.green(p) +
+                    0.114f * Color.blue(p)
+                ) / 255f
+
+            val k: Float
+            val oa: Float
+
+            if (fullArt) {
+                val m = smooth((l - 0.08f) / 0.55f)
+
+                k = 0.86f + 0.14f * l
+                oa = al * ring[i] * (0.15f + 0.85f * m)
+            } else {
+                k = 0.88f + 0.12f * l
+                oa = al * w[i] * (0.82f + 0.18f * l)
+            }
+
+            val c = (k * 255f).toInt().coerceIn(0, 255)
+
+            px[i] = Color.argb(
+                (oa.coerceIn(0f, 1f) * 255f).toInt(),
+                c, c, c
+            )
+        }
+
+        val out = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+
+        out.setPixels(px, 0, n, 0, 0, n, n)
+
+        return out
+    }
+
+    // Versión reducida de un icono para los minis de una carpeta: se baja
+    // por mitades para que los trazos finos no se pierdan ni se piquen
+    private val miniCache = WeakHashMap<Bitmap, HashMap<Int, Bitmap>>()
+
+    fun mini(src: Bitmap, targetPx: Float): Bitmap {
+        val target = ((targetPx / 8f).toInt() + 1) * 8
+
+        if (target <= 0 || src.width <= target + target / 2) return src
+
+        val perSrc = miniCache.getOrPut(src) { HashMap() }
+
+        perSrc[target]?.let { if (!it.isRecycled) return it }
+
+        if (perSrc.size > 3) perSrc.clear()
+
+        var cur = src
+
+        try {
+            while (cur.width / 2 >= target) {
+                val next = Bitmap.createScaledBitmap(
+                    cur, cur.width / 2, cur.height / 2, true
+                )
+
+                if (cur !== src) cur.recycle()
+
+                cur = next
+            }
+
+            if (cur.width != target) {
+                val next = Bitmap.createScaledBitmap(cur, target, target, true)
+
+                if (cur !== src) cur.recycle()
+
+                cur = next
+            }
+        } catch (e: Throwable) {
+            return src
+        }
+
+        perSrc[target] = cur
+
+        return cur
     }
 
     // ───────────── Widgets ─────────────
 
-    // Fondo de cristal del widget (se recorta con el contorno del widget)
-    private class TileDrawable : Drawable() {
-        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-
-        override fun onBoundsChange(b: Rect) {
-            p.shader = LinearGradient(
-                0f, b.top.toFloat(), 0f, b.bottom.toFloat(),
-                intArrayOf(0x40FFFFFF, 0x24FFFFFF),
-                null,
-                Shader.TileMode.CLAMP
-            )
-        }
+    /**
+     * Fondo de un widget en estilo Clear: Liquid Glass (refracta el fondo de
+     * pantalla) con un velo claro y el filo de luz. Va en el host, debajo del
+     * contenido, que es lo único que pasa por el filtro blanco.
+     */
+    private class WidgetGlass(
+        private val host: View
+    ) : Drawable() {
 
         override fun draw(canvas: Canvas) {
-            canvas.drawRect(bounds, p)
+            val home = home ?: return
+            val b = bounds
+            val w = b.width().toFloat()
+            val h = b.height().toFloat()
+
+            if (w < 2f || h < 2f) return
+
+            val radius = home.iconSize * WIDGET_RADIUS
+            val path = widgetShape(w, h, radius)
+
+            path.offset(b.left.toFloat(), b.top.toFloat())
+
+            // Posición real del widget en el inicio (página y desplazamiento)
+            val ox = host.left + host.translationX
+            val oy = host.top + host.translationY
+
+            val ok = home.drawGlass(
+                canvas,
+                b.left.toFloat(), b.top.toFloat(),
+                b.left + w, b.top + h,
+                radius,
+                GLASS_KEY_CUSTOMIZE_CLEAR, GLASS_WALLPAPER, 0, path,
+                true, ox, oy
+            )
+
+            widgetGlassOk = ok
+
+            drawTile(canvas, path, b.left.toFloat(), b.top.toFloat(), w, h, ok, 1f)
         }
 
         override fun setAlpha(alpha: Int) {}
@@ -98,7 +320,7 @@ internal object ClearStyle {
         override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
 
         @Suppress("OVERRIDE_DEPRECATION")
-        override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
     private fun lum(p: Int): Float =
@@ -113,13 +335,15 @@ internal object ClearStyle {
         val child = host.getChildAt(0)
 
         if (!enabled) {
-            if (host.background is TileDrawable) host.background = null
+            if (host.background is WidgetGlass) host.background = null
 
             child?.setLayerType(View.LAYER_TYPE_NONE, null)
             return
         }
 
-        if (host.background !is TileDrawable) host.background = TileDrawable()
+        if (host.background !is WidgetGlass) host.background = WidgetGlass(host)
+
+        host.invalidate()
 
         if (child == null) return
 
@@ -158,20 +382,13 @@ internal object ClearStyle {
         val opaque = ring.filter { (it ushr 24) > 200 }
         val m = ColorMatrix()
 
-        // Todo el contenido pasa a blanco
-        val white = floatArrayOf(
-            0f, 0f, 0f, 0f, 255f,
-            0f, 0f, 0f, 0f, 255f,
-            0f, 0f, 0f, 0f, 255f
-        )
-
         if (opaque.size < ring.size / 2) {
             // Sin fondo propio: solo el dibujo, en blanco
             m.set(
                 floatArrayOf(
-                    white[0], white[1], white[2], white[3], white[4],
-                    white[5], white[6], white[7], white[8], white[9],
-                    white[10], white[11], white[12], white[13], white[14],
+                    0f, 0f, 0f, 0f, 255f,
+                    0f, 0f, 0f, 0f, 255f,
+                    0f, 0f, 0f, 0f, 255f,
                     0f, 0f, 0f, 1f, 0f
                 )
             )
@@ -185,9 +402,9 @@ internal object ClearStyle {
 
             m.set(
                 floatArrayOf(
-                    white[0], white[1], white[2], white[3], white[4],
-                    white[5], white[6], white[7], white[8], white[9],
-                    white[10], white[11], white[12], white[13], white[14],
+                    0f, 0f, 0f, 0f, 255f,
+                    0f, 0f, 0f, 0f, 255f,
+                    0f, 0f, 0f, 0f, 255f,
                     g * 0.299f, g * 0.587f, g * 0.114f, 0f, -g * bgL * 255f
                 )
             )
@@ -211,7 +428,7 @@ internal object ClearStyle {
 // Cuadro de cristal bajo un icono en estilo Clear: refracta el fondo y lleva
 // un velo claro con un filo de luz. Si no hay cristal real, queda el velo plano
 internal fun HomeView.drawClearTile(
-    c: android.graphics.Canvas,
+    c: Canvas,
     left: Float,
     top: Float,
     size: Float,
@@ -226,6 +443,6 @@ internal fun HomeView.drawClearTile(
     )
 
     ClearStyle.drawTile(
-        c, squirclePath(left, top, size), left, top, size, glass, alpha
+        c, squirclePath(left, top, size), left, top, size, size, glass, alpha
     )
 }
