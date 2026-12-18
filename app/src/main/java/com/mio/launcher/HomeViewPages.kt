@@ -297,6 +297,9 @@ private fun HomeView.drawSlotContent(
     // Sombra de apoyo: el icono flota sobre el fondo, como en iOS
     IosDepth.drawIconShadow(c, left, top, size, iconPaint.alpha / 255f)
 
+    // Clear: cuadro de cristal bajo el dibujo blanco
+    if (clearIcons) drawClearTile(c, left, top, size, iconPaint.alpha / 255f)
+
     c.drawBitmap(
         app.icon,
         null,

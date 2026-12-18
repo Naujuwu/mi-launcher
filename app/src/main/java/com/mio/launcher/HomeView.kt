@@ -164,24 +164,44 @@ class HomeView(internal val act: Activity) : View(act) {
         a.start()
     }
 
-    // Iconos oscuros (Customize > Dark): fondo casi negro y el dibujo en sus
-    // colores. Se guarda y los iconos se rehacen en segundo plano
-    internal var darkIcons = act
+    // Estilo de iconos (Customize): 0 Default, 1 Dark, 2 Clear. Se guarda y
+    // los iconos se rehacen en segundo plano
+    internal var iconStyle = act
         .getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
-        .getBoolean("darkIcons", false)
+        .let { p ->
+            when {
+                p.getBoolean("clearIcons", false) -> 2
+                p.getBoolean("darkIcons", false) -> 1
+                else -> 0
+            }
+        }
 
-    internal fun applyDarkIcons(on: Boolean) {
-        if (on == darkIcons) return
+    internal val darkIcons: Boolean get() = iconStyle == 1
+    internal val clearIcons: Boolean get() = iconStyle == 2
 
-        darkIcons = on
+    init {
+        ClearStyle.enabled = iconStyle == 2
+    }
+
+    internal fun applyDarkIcons(on: Boolean) = applyIconStyle(if (on) 1 else 0)
+
+    internal fun applyIconStyle(style: Int) {
+        if (style == iconStyle) return
+
+        iconStyle = style
+        ClearStyle.enabled = style == 2
 
         act.getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
             .edit()
-            .putBoolean("darkIcons", on)
+            .putBoolean("darkIcons", style == 1)
+            .putBoolean("clearIcons", style == 2)
             .apply()
 
+        // Los widgets pasan a cristal blanco (o vuelven a como eran)
+        HomeWidgetsRegistry.get(this)?.applyClear()
+
         val pm = act.packageManager
-        val dark = on
+        val mode = style
 
         Thread {
             val icons = HashMap<String, Bitmap>()
@@ -195,7 +215,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
                     if (pkg == act.packageName || icons.containsKey(pkg)) continue
 
-                    icons[pkg] = appIcon(ri, pm, dark)
+                    icons[pkg] = appIcon(ri, pm, mode)
                 }
             } catch (e: Throwable) {
                 // Se queda lo que se haya podido preparar
@@ -203,7 +223,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
             post {
                 // Si el modo cambió otra vez mientras tanto, este resultado sobra
-                if (darkIcons != dark) return@post
+                if (iconStyle != mode) return@post
 
                 for ((pkg, bmp) in icons) {
                     val old = apps[pkg] ?: continue
@@ -1100,7 +1120,7 @@ class HomeView(internal val act: Activity) : View(act) {
     private fun appIcon(
         ri: ResolveInfo,
         pm: PackageManager,
-        dark: Boolean = darkIcons
+        style: Int = iconStyle
     ): Bitmap {
         val pkg = ri.activityInfo.packageName
 
@@ -1111,13 +1131,28 @@ class HomeView(internal val act: Activity) : View(act) {
         }
 
         val dir = File(act.cacheDir, "icons")
-        val tag = if (dark) "d" else "l"
+        val tag = when (style) {
+            1 -> "d"
+            2 -> "c"
+            else -> "l"
+        }
         val file = File(dir, "$pkg@$stamp@$iconPx@$buildStamp@$tag.png")
 
         // Un archivo a medias o dañado se descarta y el icono se vuelve a dibujar
         if (stamp != 0L) IconDisk.read(file)?.let { return it }
 
-        val bmp = IconRenderer.roundedIcon(ri.loadIcon(pm), iconPx, squircle, dark)
+        var bmp = IconRenderer.roundedIcon(
+            ri.loadIcon(pm), iconPx, squircle, style == 1
+        )
+
+        // Clear: solo el dibujo, en blanco (el cristal se pone al dibujar)
+        if (style == 2) {
+            bmp = try {
+                cuProcess(bmp, 2, iconPx)
+            } catch (e: Throwable) {
+                bmp
+            }
+        }
 
         if (stamp != 0L) {
             try {

@@ -4225,6 +4225,15 @@ internal class HomeWidgets(
         }
     }
 
+    // Estilo Clear: (des)activa el cristal y el blanco en todos los widgets
+    internal fun applyClear() {
+        for (item in items.values) {
+            val v = item.view as? AppWidgetHostView ?: continue
+
+            ClearStyle.scheduleWidget(v)
+        }
+    }
+
     // ── Geometría ──
 
     // Lee de store.pages dónde está cada widget (su casilla de arriba a la izquierda)

@@ -111,6 +111,9 @@ internal class FitAppWidgetHostView(context: Context) : AppWidgetHostView(contex
     override fun updateAppWidget(remoteViews: RemoteViews?) {
         super.updateAppWidget(remoteViews)
 
+        // Estilo Clear: el contenido nuevo se vuelve a teñir
+        if (ClearStyle.enabled) ClearStyle.scheduleWidget(this)
+
         // Si el proveedor cambió de diseño (vista nueva), los márgenes
         // medidos ya no valen: se parte de cero
         val c = getChildAt(0)

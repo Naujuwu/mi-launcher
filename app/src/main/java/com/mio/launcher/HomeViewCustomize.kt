@@ -138,8 +138,8 @@ internal fun HomeView.openCustomize() {
     cs.pressOutside = false
 
     // La marca de selección refleja el modo de iconos guardado
-    if (cs.selected == 0 || cs.selected == 1) {
-        cs.selected = if (darkIcons) 1 else 0
+    if (cs.selected == 0 || cs.selected == 1 || cs.selected == 2) {
+        cs.selected = iconStyle
     }
 
     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -484,8 +484,7 @@ private fun cuMix(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 //  1 Dark: fondo oscuro y el dibujo en el color del icono
 //  2 Clear: solo el dibujo, en blanco (el cristal lo pone el cuadro)
 //  3 Tinted: fondo azul y dibujo azul claro
-private fun cuProcess(src: Bitmap, style: Int): Bitmap {
-    val n = 192
+internal fun cuProcess(src: Bitmap, style: Int, n: Int = 192): Bitmap {
 
     val bmp = Bitmap.createScaledBitmap(src, n, n, true)
     val px = IntArray(n * n)
@@ -854,8 +853,9 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
                         cs.selected = hit
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
 
-                        // Dark: fondo oscuro con el dibujo en sus colores
-                        applyDarkIcons(hit == 1)
+                        // Dark: fondo oscuro con el dibujo en sus colores.
+                        // Clear: cristal con el dibujo en blanco
+                        applyIconStyle(if (hit == 1 || hit == 2) hit else 0)
 
                         invalidate()
                     }
