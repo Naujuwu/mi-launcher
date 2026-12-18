@@ -1069,6 +1069,12 @@ class HomeView(internal val act: Activity) : View(act) {
         return fresh
     }
 
+    private fun pkgStillThere(pkg: String): Boolean = try {
+        act.packageManager.getApplicationInfo(pkg, 0).enabled
+    } catch (e: Throwable) {
+        false
+    }
+
     private fun applyApps(fresh: LinkedHashMap<String, AppItem>) {
         // Apps que la tienda está descargando: icono provisional con progreso
         addInstallPlaceholders(fresh)
@@ -1083,7 +1089,12 @@ class HomeView(internal val act: Activity) : View(act) {
 
         store.reconcile(
             apps.filterKeys { it !in libHidden() && it !in libOffHome() }
-        )
+        ) { pkg ->
+            // Tras un reinicio o una actualización la lista del sistema puede
+            // venir incompleta: una app que sigue instalada no se quita del
+            // inicio ni de su carpeta
+            pkg !in libHidden() && pkg !in libOffHome() && pkgStillThere(pkg)
+        }
 
         store.save()
 
