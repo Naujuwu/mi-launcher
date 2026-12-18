@@ -209,6 +209,29 @@ internal object ClearStyle {
 
         val medL = if (lums.isEmpty()) 0.5f else lums[lums.size / 2]
 
+        // Color principal del dibujo (mediana): lo que se aparta de él son los
+        // trazos interiores (líneas, pétalos, sobre del correo...) y esos se
+        // dejan más transparentes para que se lean sobre el cuerpo blanco
+        val gr = ArrayList<Int>()
+        val gg = ArrayList<Int>()
+        val gb = ArrayList<Int>()
+
+        for (i in px.indices) {
+            if (w[i] > 0.6f && ring[i] > 0.5f && (px[i] ushr 24) > 200) {
+                gr.add(Color.red(px[i]))
+                gg.add(Color.green(px[i]))
+                gb.add(Color.blue(px[i]))
+            }
+        }
+
+        gr.sort()
+        gg.sort()
+        gb.sort()
+
+        val g0r = if (gr.isEmpty()) 1f else gr[gr.size / 2] / 255f
+        val g0g = if (gg.isEmpty()) 1f else gg[gg.size / 2] / 255f
+        val g0b = if (gb.isEmpty()) 1f else gb[gb.size / 2] / 255f
+
         for (i in px.indices) {
             val p = px[i]
             val al = (p ushr 24) / 255f
@@ -227,14 +250,23 @@ internal object ClearStyle {
             if (fullArt) {
                 // Monocromo por contraste con el tono medio del icono: se
                 // ven los detalles, no un bloque blanco
-                val m = smooth((abs(l - medL) - 0.03f) / 0.28f)
+                val m = smooth((abs(l - medL) - 0.02f) / 0.22f)
 
                 k = 0.96f + 0.04f * l
-                oa = al * ring[i] * (0.14f + 0.86f * minOf(1f, m * 1.2f))
+                oa = al * ring[i] * (0.10f + 0.90f * minOf(1f, m * 1.3f))
             } else {
-                // Blanco casi puro y opaco, como en iOS: sin atenuar por tono
+                // Blanco casi puro y opaco, como en iOS; los trazos interiores
+                // (distintos del color principal) quedan más transparentes y
+                // así no se funden con el cuerpo del dibujo
+                val dr = Color.red(p) / 255f - g0r
+                val dg = Color.green(p) / 255f - g0g
+                val db = Color.blue(p) / 255f - g0b
+
+                val dd = Math.sqrt((dr * dr + dg * dg + db * db).toDouble()).toFloat()
+                val detail = smooth(dd / 0.24f)
+
                 k = 0.96f + 0.04f * l
-                oa = al * minOf(1f, w[i] * 1.25f)
+                oa = al * minOf(1f, w[i] * 1.25f) * (1f - 0.62f * detail)
             }
 
             val c = (k * 255f).toInt().coerceIn(0, 255)
@@ -396,7 +428,7 @@ internal object ClearStyle {
 
             // Fondo oscuro: lo claro es dibujo. Fondo claro: lo oscuro lo es
             val s = if (bgL < 0.5f) 1f else -1f
-            val g = 2.6f * s
+            val g = 3.6f * s
 
             m.set(
                 floatArrayOf(
