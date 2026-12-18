@@ -179,7 +179,10 @@ internal object PlayerSearch {
         images.clear()
 
         if (good != null) {
+            // La buena primero; las demás quedan de respaldo por si al
+            // descargarla falla la decodificación
             images.add(good)
+            images.addAll(cleaned.filter { it != good })
         } else {
             val wiki = try { wikiThumb(name, c.sport) } catch (e: Throwable) { null }
 

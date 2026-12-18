@@ -629,7 +629,13 @@ internal object SportsImg {
             c.connectTimeout = 6000
             c.readTimeout = 10000
             c.instanceFollowRedirects = true
-            c.setRequestProperty("User-Agent", "Mozilla/5.0")
+            // Navegador completo: Wikipedia/Wikimedia (foto de respaldo) y
+            // algunos CDN rechazan un "Mozilla/5.0" a secas
+            c.setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
+            )
             c.setRequestProperty("Accept", "image/*")
 
             try {

@@ -55,6 +55,9 @@ internal const val GLASS_KEY_CUSTOMIZE = 14
 internal const val GLASS_KEY_CUSTOMIZE_CLEAR = 15
 internal const val GLASS_KEY_CUSTOMIZE_TINT = 16
 
+// La pill de Search: no se refracta a sí misma (ella es parte de la escena)
+internal const val GLASS_KEY_PILL = 17
+
 /**
  * Estado y recursos de dibujo del cristal.
  *
@@ -197,7 +200,7 @@ internal fun HomeView.drawGlassSurface(
         c,
         rect.left, rect.top, rect.right, rect.bottom,
         radius, null, 0, dx, 0f, false,
-        -1, GLASS_FULL,
+        if (rect === pillRect) GLASS_KEY_PILL else -1, GLASS_FULL,
         System.identityHashCode(rect).toLong() shl 32
     )
 }
@@ -439,8 +442,9 @@ private fun HomeView.paintScene(
 
     rc.drawRenderNode(scene)
 
-    // Customize tapa el dock y la barra Search: también se refractan
-    if (key == GLASS_KEY_CUSTOMIZE) {
+    // Menús, Customize, etc. se dibujan encima del dock y la barra Search:
+    // también se refractan (la pill es la única que no se ve a sí misma)
+    if (key != GLASS_KEY_PILL) {
         drawDockPillScene(
             rc,
             nl + ox, nt + oy,
@@ -641,6 +645,108 @@ private object SearchGlass {
                     ((r / 5) shl 16) or ((g / 5) shl 8) or (bl / 5)
             }
         }
+    }
+}
+
+// Lo que hay en la pantalla Search (sugerencias, resultados, fotos) grabado
+// en un nodo cada fotograma, para que la barra de abajo refracte el
+// contenido que pasa por debajo
+internal object SearchScene {
+    var node: RenderNode? = null
+    var ready = false
+}
+
+/**
+ * Barra de Search en Liquid Glass sobre el CONTENIDO que hay detrás (filas,
+ * tarjetas, fotos), además del wallpaper desenfocado. false → cristal sin
+ * contenido (drawSearchGlass) o plano.
+ */
+internal fun HomeView.drawSearchSceneGlass(
+    c: Canvas,
+    r: RectF,
+    radius: Float
+): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+    if (!glassUsable(c) || !SearchScene.ready) return false
+    if (r.width() < 2f || r.height() < 2f) return false
+
+    val content = SearchScene.node ?: return false
+    val bmp = LiquidGlass.wallpaper ?: return false
+    val scale = LiquidGlass.bgScale
+
+    if (bmp.isRecycled || scale <= 0f) return false
+
+    return try {
+        val shader = SearchGlass.shaderFor(bmp, dp(24f) / scale)
+        val minDim = min(r.width(), r.height())
+        val strength = dp(14f)
+        val sceneBlur = (minDim * 0.18f).coerceIn(dp(4f), dp(14f))
+        val m = ceil(sceneBlur * 2f + strength + dp(6f)).toInt()
+
+        val nl = floor(r.left).toInt() - m
+        val nt = floor(r.top).toInt() - m
+        val nr = ceil(r.right).toInt() + m
+        val nb = ceil(r.bottom).toInt() + m
+
+        val node = GlassDraw.node(0x5EA2C4L)
+
+        node.setPosition(nl, nt, nr, nb)
+
+        val rc = node.beginRecording(nr - nl, nb - nt)
+
+        rc.translate(-nl.toFloat(), -nt.toFloat())
+        rc.drawRenderNode(content)
+
+        node.endRecording()
+
+        LiquidGlass.applyOpticalConfig(shader)
+        getLocationOnScreen(SearchGlass.loc)
+
+        shader.setFloatUniform("inset", r.left - nl, r.top - nt)
+        shader.setFloatUniform("size", r.width(), r.height())
+        shader.setFloatUniform(
+            "origin",
+            SearchGlass.loc[0].toFloat() + nl,
+            SearchGlass.loc[1].toFloat() + nt
+        )
+        shader.setFloatUniform("wall", LiquidGlass.wallX, LiquidGlass.wallY)
+        shader.setFloatUniform("scale", scale)
+        shader.setFloatUniform("radius", radius.coerceIn(0f, minDim / 2f))
+        shader.setFloatUniform("bevel", min(dp(20f), minDim / 2f))
+        shader.setFloatUniform("strength", strength)
+        shader.setFloatUniform("blurR", dp(3f))
+        shader.setFloatUniform("hairW", dp(1.2f))
+        shader.setFloatUniform("whiteTint", 0.12f)
+
+        val fx = RenderEffect.createRuntimeShaderEffect(shader, "content")
+
+        node.setRenderEffect(
+            RenderEffect.createChainEffect(
+                fx,
+                RenderEffect.createBlurEffect(
+                    sceneBlur, sceneBlur, Shader.TileMode.CLAMP
+                )
+            )
+        )
+
+        val clip = GlassDraw.clipShape
+
+        clip.reset()
+        clip.addRoundRect(
+            r.left, r.top, r.right, r.bottom,
+            radius.coerceIn(0f, minDim / 2f),
+            radius.coerceIn(0f, minDim / 2f),
+            Path.Direction.CW
+        )
+
+        c.save()
+        c.clipPath(clip)
+        c.drawRenderNode(node)
+        c.restore()
+
+        true
+    } catch (e: Throwable) {
+        false
     }
 }
 

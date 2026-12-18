@@ -3277,13 +3277,40 @@ internal fun HomeView.drawSearch(c: Canvas, t: Float) {
     s.btnMsg.setEmpty()
     s.btnCall.setEmpty()
 
-    if (s.detail != null) {
-        drawSearchDetail(c, w, side)
-    } else if (blank) {
-        drawSearchSuggestions(c, w, side)
-    } else {
-        drawSearchResults(c, w, side)
+    // Con Liquid Glass el contenido se graba en un nodo y se dibuja desde ahí:
+    // la barra de abajo lo refracta al pasar por debajo
+    val sceneOn = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        LiquidGlass.ready() && c.isHardwareAccelerated &&
+        w >= 1f && h >= 1f
+
+    var cc: Canvas = c
+    var contentNode: RenderNode? = null
+
+    if (sceneOn) {
+        val n = SearchScene.node
+            ?: RenderNode("searchContent").also { SearchScene.node = it }
+
+        n.setPosition(0, 0, w.toInt(), h.toInt())
+
+        cc = n.beginRecording(w.toInt(), h.toInt())
+        contentNode = n
     }
+
+    try {
+        if (s.detail != null) {
+            drawSearchDetail(cc, w, side)
+        } else if (blank) {
+            drawSearchSuggestions(cc, w, side)
+        } else {
+            drawSearchResults(cc, w, side)
+        }
+    } finally {
+        contentNode?.endRecording()
+    }
+
+    if (contentNode != null) c.drawRenderNode(contentNode)
+
+    SearchScene.ready = contentNode != null
 
     drawSearchField(c)
 
@@ -4074,32 +4101,8 @@ private fun HomeView.drawSearchResults(c: Canvas, w: Float, side: Float) {
                 if (visible && pl != null) {
                     val rad = dp(34f)
 
-                    // Tarjeta oscura casi opaca, como en iOS
-                    sTmp.set(card)
-                    sFill.color = 0xF01C1C1E.toInt()
-
-                    c.drawRoundRect(sTmp, rad, rad, sFill)
-
-                    // Borde claro y grueso de la tarjeta
-                    val rim = dp(2.2f)
-
-                    sTmp.set(card)
-                    sTmp.inset(rim / 2f, rim / 2f)
-
-                    glassPaint.style = Paint.Style.STROKE
-                    glassPaint.strokeWidth = rim
-
-                    glassPaint.shader = LinearGradient(
-                        card.left, card.top, card.right, card.bottom,
-                        intArrayOf(0xD0E6E2DA.toInt(), 0x88C9C5BC.toInt(), 0xB8DAD6CE.toInt()),
-                        floatArrayOf(0f, 0.55f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-
-                    c.drawRoundRect(sTmp, rad - rim / 2f, rad - rim / 2f, glassPaint)
-
-                    glassPaint.shader = null
-                    glassPaint.style = Paint.Style.FILL
+                    // Liquid Glass como el resto de tarjetas (antes: fondo sólido)
+                    sGlass(c, card, rad, 0x34)
 
                     val d = dp(70f)
                     val acx = card.left + dp(20f) + d / 2f
@@ -5348,7 +5351,9 @@ private fun HomeView.drawSearchField(c: Canvas) {
     val s = search
     val r = s.fieldRect
 
-    sGlass(c, r, r.height() / 2f, 0x3C)
+    if (!drawSearchSceneGlass(c, r, r.height() / 2f)) {
+        sGlass(c, r, r.height() / 2f, 0x3C)
+    }
 
     val det = s.detail
 
