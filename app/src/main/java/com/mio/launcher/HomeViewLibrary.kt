@@ -1296,6 +1296,7 @@ private fun HomeView.drawLibraryOverview(
             val app = apps[pkg] ?: continue
             val r = RectF(l, t, l + icon, t + icon)
 
+            drawClearIconTile(c, r.left, r.top, icon)
             c.drawBitmap(app.icon, null, r, iconPaint)
             drawInstallOverlay(c, pkg, r.left, r.top, r.width())
             lib.hits.add(LibHit(r, LIB_APP, pkg))
@@ -1390,6 +1391,8 @@ private fun HomeView.drawLibraryCluster(
         val app = apps[pkg] ?: continue
         val ml = left + (k % 2) * (mini + mg)
         val mt = top + (k / 2) * (mini + mg)
+
+        drawClearIconTile(c, ml, mt, mini)
 
         c.drawBitmap(
             app.icon,
@@ -1543,6 +1546,8 @@ private fun HomeView.drawLibraryList(c: Canvas, areaTop: Float): Float {
         }
 
         val top = y + (rowH - il) / 2f
+
+        drawClearIconTile(c, side, top, il)
 
         c.drawBitmap(
             app.icon,

@@ -467,3 +467,19 @@ internal fun HomeView.drawClearTile(
         c, squirclePath(left, top, size), left, top, size, size, glass, alpha
     )
 }
+
+// Cuadro de cristal plano (velo claro y filo de luz) para iconos que se
+// dibujan sobre otro cristal o fuera de las páginas (carpeta abierta, App
+// Library): así los bordes de las apps se ven definidos en estilo Clear
+internal fun HomeView.drawClearIconTile(
+    c: Canvas,
+    left: Float,
+    top: Float,
+    size: Float
+) {
+    if (!clearIcons || size < 8f) return
+
+    ClearStyle.drawTile(
+        c, squirclePath(left, top, size), left, top, size, size, true, 1f
+    )
+}

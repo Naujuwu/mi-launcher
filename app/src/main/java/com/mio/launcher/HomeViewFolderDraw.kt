@@ -510,6 +510,8 @@ private fun HomeView.drawOpenFolderBody(c: Canvas, glass: Boolean) {
 
             fdIconRect.set(left, top, left + icon, top + icon)
 
+            drawClearIconTile(c, left, top, icon)
+
             c.drawBitmap(
                 app.icon,
                 null,
@@ -588,6 +590,8 @@ private fun HomeView.drawOpenFolderBody(c: Canvas, glass: Boolean) {
 
             c.save()
             c.scale(1.15f, 1.15f, dragX, dragY)
+
+            drawClearIconTile(c, dragX - size / 2f, dragY - size / 2f, size)
 
             c.drawBitmap(
                 app.icon,
