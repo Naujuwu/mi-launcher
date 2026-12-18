@@ -269,14 +269,20 @@ class LayoutStore(
             .putString("dock", dockData)
             .putString("folders", folderArray.toString())
             .putBoolean("todayPage", true)
-            .apply()
+            .commit()
     }
 
     /**
      * Elimina aplicaciones desinstaladas,
      * conserva las carpetas válidas y coloca las nuevas.
      */
-    fun reconcile(apps: Map<String, AppItem>) {
+    fun reconcile(
+        apps: Map<String, AppItem>,
+        // Apps que siguen instaladas aunque el sistema no las devuelva ahora
+        // (justo tras un reinicio o durante una actualización): se conservan
+        // donde estaban en vez de borrarlas del inicio y de sus carpetas
+        stillInstalled: (String) -> Boolean = { false }
+    ) {
         val folderPackages = HashSet<String>()
 
         // Limpiar el contenido de las carpetas.
@@ -286,7 +292,8 @@ class LayoutStore(
             val folder = folderIterator.next().value
 
             folder.apps.removeAll { pkg ->
-                !apps.containsKey(pkg) || !folderPackages.add(pkg)
+                (!apps.containsKey(pkg) && !stillInstalled(pkg)) ||
+                    !folderPackages.add(pkg)
             }
 
             if (folder.apps.size < 2) {
@@ -334,7 +341,7 @@ class LayoutStore(
 
                 if (isFolderSlot(value) || isWidgetSlot(value)) continue
 
-                if (!apps.containsKey(value)) {
+                if (!apps.containsKey(value) && !stillInstalled(value)) {
                     array[i] = null
                 } else {
                     // Una app puede estar varias veces en el inicio
