@@ -308,7 +308,7 @@ private fun HomeView.drawSlotContent(
     drawInstallOverlay(c, slot, left, top, size)
 
     if (!slotNoBadge && size >= iconSize * 0.8f) {
-        drawBadge(c, slot, left, top)
+        drawBadge(c, slot, left, top, limited = true)
     }
 
     if (showLabel && labelAlphaInt() > 0) {

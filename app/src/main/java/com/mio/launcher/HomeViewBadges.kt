@@ -2,20 +2,52 @@ package com.mio.launcher
 
 import android.graphics.Canvas
 import kotlin.math.max
+import kotlin.math.min
+
+// La burbuja nunca baja de este tamaño relativo al normal al ajustarse
+private const val BADGE_MIN_SCALE = 0.70f
 
 internal fun HomeView.drawBadge(
     c: Canvas,
     pkg: String,
     iconLeft: Float,
     iconTop: Float,
-    size: Float = iconSize
+    size: Float = iconSize,
+    limited: Boolean = false
 ) {
     if (NotifService.dnd) return
 
     val count = NotifService.counts[pkg] ?: return
     if (count <= 0) return
 
-    drawBadgeValue(c, count, iconLeft, iconTop, size)
+    if (!limited) {
+        drawBadgeValue(c, count, iconLeft, iconTop, size)
+        return
+    }
+
+    // Inicio y dock: la burbuja se encoge lo justo para no salirse del dock
+    // por arriba ni chocar con el icono vecino (con iconos grandes y cifras
+    // largas); mantiene un margen fijo con esos límites
+    val margin = dp(3f)
+
+    val inDock = iconTop >= dockRect.top - 1f &&
+        iconTop + size <= dockRect.bottom + 1f
+
+    if (inDock) {
+        drawBadgeValue(
+            c, count, iconLeft, iconTop, size,
+            maxRight = min(
+                iconLeft + dockPitch - margin,
+                dockRect.right - margin
+            ),
+            minTop = dockRect.top + margin
+        )
+    } else {
+        drawBadgeValue(
+            c, count, iconLeft, iconTop, size,
+            maxRight = iconLeft + cellW - margin
+        )
+    }
 }
 
 internal fun HomeView.drawBadgeValue(
@@ -23,20 +55,46 @@ internal fun HomeView.drawBadgeValue(
     count: Int,
     iconLeft: Float,
     iconTop: Float,
-    size: Float
+    size: Float,
+    maxRight: Float = Float.MAX_VALUE,
+    minTop: Float = -Float.MAX_VALUE
 ) {
     val label = if (count > 999) "999+" else count.toString()
-    val h = size * 0.40f
+    val h0 = size * 0.40f
+
+    // El borde derecho queda fijo: al crecer, la burbuja se extiende a la izquierda
+    val anchorRight = iconLeft + size - size * 0.02f
+    var cy = iconTop + size * 0.06f
+
+    // Escala k (<= 1) para respetar los límites a la derecha y arriba
+    var k = 1f
+
+    if (maxRight != Float.MAX_VALUE) {
+        k = min(k, 2f * (maxRight - anchorRight) / h0)
+    }
+
+    if (minTop != -Float.MAX_VALUE) {
+        k = min(k, 2f * (cy - minTop) / h0)
+    }
+
+    k = max(k, BADGE_MIN_SCALE)
+
+    val h = h0 * k
+
+    // Con la escala mínima aún puede pasarse: se desplaza para entrar
+    if (minTop != -Float.MAX_VALUE && cy - h / 2f < minTop) {
+        cy = minTop + h / 2f
+    }
 
     val oldTextSize = badgeText.textSize
-    badgeText.textSize = size * 0.248f
+    badgeText.textSize = size * 0.248f * k
 
     val tw = badgeText.measureText(label)
     val w = max(h, tw + h * 0.62f)
 
-    // El borde derecho queda fijo: al crecer, la burbuja se extiende a la izquierda
-    val right = iconLeft + size - size * 0.02f + h / 2f
-    val cy = iconTop + size * 0.06f
+    var right = anchorRight + h / 2f
+
+    if (maxRight != Float.MAX_VALUE) right = min(right, maxRight)
 
     badgeRect.set(
         right - w,
