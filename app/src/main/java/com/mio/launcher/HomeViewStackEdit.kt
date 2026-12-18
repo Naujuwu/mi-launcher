@@ -861,7 +861,7 @@ private class StackEditor(
 
             var boxGlass = false
 
-            home.drawOverHomeScene {
+            home.drawOverHomeScene(STACK_EDIT_SCENE_BLUR_DP) {
                 boxGlass = home.drawGlass(
                     c,
                     box.left, box.top, box.right, box.bottom,
@@ -894,7 +894,7 @@ private class StackEditor(
         private fun glassPill(c: Canvas, rect: RectF, r: Float) {
             var ok = false
 
-            home.drawOverHomeScene {
+            home.drawOverHomeScene(STACK_EDIT_SCENE_BLUR_DP) {
                 ok = home.drawGlass(
                     c,
                     rect.left, rect.top, rect.right, rect.bottom,

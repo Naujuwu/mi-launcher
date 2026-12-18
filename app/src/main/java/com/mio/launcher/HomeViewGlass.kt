@@ -100,6 +100,9 @@ private object GlassDraw {
     // fotograma
     var homeScene = false
 
+    // Desenfoque (dp) de esa escena guardada; 0 = el normal de cada superficie
+    var homeSceneBlurDp = 0f
+
     fun node(slot: Long): RenderNode {
         if (nodes.size > 64 && !nodes.containsKey(slot)) nodes.clear()
 
@@ -112,15 +115,21 @@ private object GlassDraw {
  * inicio (apps, widgets y dock). Para superficies de ventanas que se abren
  * ENCIMA del inicio, como Stack Edit.
  */
-internal fun HomeView.drawOverHomeScene(block: () -> Unit) {
+internal fun HomeView.drawOverHomeScene(
+    blurDp: Float = 0f,
+    block: () -> Unit
+) {
     val prev = GlassDraw.homeScene
+    val prevBlur = GlassDraw.homeSceneBlurDp
 
     GlassDraw.homeScene = true
+    GlassDraw.homeSceneBlurDp = blurDp
 
     try {
         block()
     } finally {
         GlassDraw.homeScene = prev
+        GlassDraw.homeSceneBlurDp = prevBlur
     }
 }
 
@@ -299,8 +308,10 @@ private fun HomeView.paintGlass(
 
     // Con escena: el cristal refracta también el inicio que tiene debajo
     if (!dock && tint == 0 && sceneUsable(key, mode)) {
-        val sceneBlur = if (GlassDraw.homeScene) {
-            dp(STACK_EDIT_SCENE_BLUR_DP) * cfg.blurRadiusScale
+        val sceneBlur = if (
+            GlassDraw.homeScene && GlassDraw.homeSceneBlurDp > 0f
+        ) {
+            dp(GlassDraw.homeSceneBlurDp) * cfg.blurRadiusScale
         } else {
             (minDim * 0.18f).coerceIn(dp(4f), dp(14f)) * cfg.blurRadiusScale
         }

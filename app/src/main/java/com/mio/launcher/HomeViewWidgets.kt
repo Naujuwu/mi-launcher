@@ -1730,7 +1730,16 @@ internal class WidgetLayer(
 
         // Cristal líquido sobre el inicio y los widgets de debajo; sin escena,
         // el panel plano de siempre
-        if (home.drawSceneGlassSurface(c, p, rad)) {
+        // Se usa la última escena del inicio: el menú se redibuja a veces sin
+        // que el inicio se redibuje (toques, animación) y con la escena "de
+        // este fotograma" caía al panel plano
+        var menuGlass = false
+
+        home.drawOverHomeScene {
+            menuGlass = home.drawSceneGlassSurface(c, p, rad)
+        }
+
+        if (menuGlass) {
             val oldAlpha = w.mGlass.alpha
 
             w.mGlass.alpha = GLASS_VEIL_ALPHA

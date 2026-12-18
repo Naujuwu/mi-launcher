@@ -1164,10 +1164,16 @@ class HomeView(internal val act: Activity) : View(act) {
         // margen no crece con los iconos grandes (solo crece el icono)
         val dockPad = baseIconSize * 0.26f
         val dockH = dockIcon + 2f * dockPad
-        val dockSlot = w * 0.231f * (1f - 0.05f * largeP)
+        // Layout nuevo (captura de iOS 26, ancho 1080): los iconos del Dock
+        // tienen su propio paso (0,2204 del ancho, ya no van alineados con las
+        // columnas del inicio, que siguen a 0,231) y el Dock queda más
+        // estrecho: borde a 0,0417 del ancho con iconos normales. Con iconos
+        // grandes el Dock se ajusta a los iconos como antes
+        val dockSlot = w * 0.2204f
+        val sideFromIcons = (w / 2f - 2f * dockSlot) +
+            (dockSlot - dockIcon) / 2f - dockPad
         val dockSide = maxOf(
-            (w / 2f - 2f * dockSlot) +
-                (dockSlot - dockIcon) / 2f - dockPad,
+            w * 0.0417f * (1f - largeP) + sideFromIcons * largeP,
             dp(4f)
         )
         // En iOS el Dock queda a 0,0314 del ancho del borde inferior (sobre
