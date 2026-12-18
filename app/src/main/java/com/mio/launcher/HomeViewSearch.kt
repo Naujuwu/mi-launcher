@@ -175,6 +175,9 @@ internal class SAction(
 internal class SearchState {
     var open = false
 
+    // Gesto de deslizar hacia abajo en el inicio: la búsqueda sigue al dedo
+    var pulling = false
+
     // 0 = cerrada, 1 = abierta del todo
     var t = 0f
     var anim: ValueAnimator? = null
@@ -442,6 +445,91 @@ private val sWords = Regex("[^\\p{L}\\p{N}]+")
 private const val S_INFO_TEXT =
     "Suggestions before and as you type are personalized. " +
         "You can adjust this in settings. Learn More\u2026"
+
+// ── Deslizar hacia abajo en el inicio (como iOS) ──
+
+// Distancia (dp) con la que la búsqueda queda abierta del todo
+internal const val S_PULL_FULL_DP = 190f
+
+// Prepara lo mínimo para dibujar la búsqueda mientras el dedo la arrastra
+internal fun HomeView.searchPullBegin() {
+    val s = search
+
+    if (s.open) return
+
+    if (menu.open) closeAppMenu()
+
+    s.anim?.cancel()
+    s.moreAnim?.cancel()
+    s.idle?.let { removeCallbacks(it) }
+
+    s.pulling = true
+    s.more = 0f
+    s.moreOn = false
+    s.query = ""
+    s.results = emptyList()
+    s.scroll = 0f
+    s.maxScroll = 0f
+    s.imeNow = 0f
+    s.pressKind = 0
+    s.pressIdx = -1
+    s.pillOwn = false
+    s.suggestPkgs = searchSuggestions()
+    s.blurOk = searchBlurSupported()
+    s.ownBlur = searchOwnBlurAvailable()
+}
+
+// progress 0..1 (1 = abierta). Sigue al dedo con una curva suave
+internal fun HomeView.searchPullMove(progress: Float) {
+    val s = search
+
+    if (!s.pulling) return
+
+    val p = progress.coerceIn(0f, 1f)
+
+    // Arranca un poco más lento y se afirma al final, sin saltos
+    s.t = p * p * (3f - 2f * p) * 0.35f + p * 0.65f
+
+    applySearchBlur(s.t)
+    invalidate()
+}
+
+// Al soltar: abre (con la animación continuando desde donde está) o vuelve
+internal fun HomeView.searchPullEnd(progress: Float, velocityY: Float) {
+    val s = search
+
+    if (!s.pulling) return
+
+    s.pulling = false
+
+    val fast = velocityY > dp(800f)
+    val slowBack = velocityY < -dp(300f)
+
+    if (!slowBack && (progress > 0.33f || fast)) {
+        openSearch()
+    } else {
+        searchPullCancel()
+    }
+}
+
+internal fun HomeView.searchPullCancel() {
+    val s = search
+
+    s.pulling = false
+
+    if (s.open) return
+
+    if (s.t <= 0.001f) {
+        s.t = 0f
+        applySearchBlur(0f)
+        invalidate()
+        return
+    }
+
+    // closeSearch anima de s.t hasta 0
+    s.open = true
+    closeSearch(true)
+}
 
 // ── Apertura y cierre ──
 

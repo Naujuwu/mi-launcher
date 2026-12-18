@@ -48,6 +48,7 @@ internal const val MODE_DRAG = 3
 internal const val MODE_FOLDER = 4
 internal const val MODE_LIBSCROLL = 5
 internal const val MODE_TODAYSCROLL = 6
+internal const val MODE_PULL = 7
 
 // Tiempo para activar el modo de edición
 internal const val EDIT_HOLD_MS = 1600L
@@ -1702,6 +1703,11 @@ class HomeView(internal val act: Activity) : View(act) {
             return true
         }
 
+        // Deslizar hacia abajo: la búsqueda sigue al dedo
+        if (mode == MODE_PULL) {
+            return handlePullTouch(e)
+        }
+
         if (search.open || search.t > 0.01f) {
             return handleSearchTouch(e)
         }
@@ -1873,6 +1879,8 @@ class HomeView(internal val act: Activity) : View(act) {
 
                             mode = if (abs(dx) > abs(dy)) {
                                 MODE_SWIPE
+                            } else if (canPullSearch(dy)) {
+                                MODE_PULL
                             } else if (libOnPage()) {
                                 MODE_LIBSCROLL
                             } else if (
@@ -1890,6 +1898,12 @@ class HomeView(internal val act: Activity) : View(act) {
 
                             if (mode == MODE_SWIPE) {
                                 showDots()
+                            }
+
+                            if (mode == MODE_PULL) {
+                                pressIndex = -1
+                                searchPullBegin()
+                                searchPullMove(pullProgress(e))
                             }
 
                             if (mode == MODE_LIBSCROLL) {
@@ -2068,6 +2082,58 @@ class HomeView(internal val act: Activity) : View(act) {
 
                 invalidate()
                 return true
+            }
+        }
+
+        return true
+    }
+
+    // Deslizar hacia abajo en el inicio abre Spotlight (no en edición, en
+    // App Library, en Today ni con una página a medio mover)
+    private fun canPullSearch(dy: Float): Boolean =
+        dy > 0f &&
+            !editMode &&
+            !libOnPage() &&
+            currentPage != TODAY_PAGE &&
+            pageOffset == 0f &&
+            !pageMoving &&
+            !search.open
+
+    private fun pullProgress(e: MotionEvent): Float =
+        ((e.y - downY - touchSlop) / dp(S_PULL_FULL_DP)).coerceIn(0f, 1f)
+
+    private fun handlePullTouch(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+
+            MotionEvent.ACTION_MOVE -> {
+                pageVt?.addMovement(e)
+                searchPullMove(pullProgress(e))
+            }
+
+            MotionEvent.ACTION_UP -> {
+                val vt = pageVt
+
+                vt?.addMovement(e)
+                vt?.computeCurrentVelocity(1000)
+
+                val vy = vt?.yVelocity ?: 0f
+                val p = pullProgress(e)
+
+                pageVt?.recycle()
+                pageVt = null
+                pageMoving = false
+                mode = MODE_NONE
+
+                searchPullEnd(p, vy)
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                pageVt?.recycle()
+                pageVt = null
+                pageMoving = false
+                mode = MODE_NONE
+
+                searchPullCancel()
             }
         }
 
