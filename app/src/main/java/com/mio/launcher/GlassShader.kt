@@ -9,6 +9,10 @@ package com.mio.launcher
 // Del launcher se conservan: escena (content) + fondo (bg), desenfoque en
 // disco, saturación/tinte/oscurecido y el filo fino del borde.
 //
+// v3: refracción más fina y contenida (banda del 62 % del bisel, curva más
+// cerrada, menos estiramiento vertical y pliegue más suave): el interior
+// queda limpio y solo se curva el filo, sin las cuñas de las esquinas.
+//
 // v2 (refracción estilo iOS 26): lente más ancha y curva (el fondo se
 // dobla de forma visible en todo el bisel, no solo en el filo), luz de borde
 // teñida con el color de lo que hay debajo (rim azulado sobre fondos azules),
@@ -65,12 +69,15 @@ const float RIM_OPP = 0.55;
 // Brillo suave dentro del bisel, donde más se nota la refracción
 const float BEVEL_GLOW = 0.03;
 // Curvatura de la lente: mayor = refracción más concentrada en el borde
-const float LENS_POW = 1.2;
+// (v3: más alta, el interior queda limpio y solo se curva el filo, como iOS)
+const float LENS_POW = 2.0;
+// Ancho de la lente respecto al bisel (v3: banda más fina, antes 1.0)
+const float LENS_WIDTH = 0.62;
 // Refracción extra en los lados de arriba/abajo (el desplazamiento vertical
 // se nota menos que el horizontal sobre un fondo liso)
-const float ANISO = 0.5;
+const float ANISO = 0.15;
 // Pliegue en el filo: el contenido se comprime justo en el borde
-const float FOLD = 0.3;
+const float FOLD = 0.15;
 // Peso del filo fino del borde
 const float HAIR_GAIN = 0.6;
 
@@ -165,7 +172,7 @@ half4 main(float2 p) {
     // La lente no pasa de la profundidad del radio de la esquina: más abajo
     // la dirección del borde cambia de golpe (diagonales) y salían
     // "cuñas" oscuras en iconos y widgets
-    float lensW = min(BEVEL_DU, r * 0.9);
+    float lensW = min(BEVEL_DU, r * 0.9) * LENS_WIDTH;
     float lensT = clamp(-dist / lensW, 0.0, 1.0);
     float lensBase = 1.0 - sstep(0.0, 1.0, lensT);
     float lens = pow(max(lensBase, 0.0001), LENS_POW);
@@ -173,7 +180,7 @@ half4 main(float2 p) {
     float foldK = 1.0 - sstep(0.0, 0.2, lensT);
     lens += FOLD * foldK * foldK;
     // Y el desplazamiento nunca pasa de una fracción de esa profundidad
-    float lensPx = min(strength, 0.45 * lensW * unit);
+    float lensPx = min(strength, 0.42 * lensW * unit);
     float2 shifted = p - sdfDir * lensPx * lens *
         (1.0 + ANISO * abs(sdfDir.y));
     float blurPx = blurR * mix(bodyBlur, 1.0, pow(edge, 1.3));

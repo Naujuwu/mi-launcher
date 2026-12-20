@@ -467,10 +467,73 @@ internal object ClearStyle {
         }
     """
 
+    // Último estilo aplicado a cada widget (por identidad del contenido: no
+    // se guarda la vista, para no retener el widget en memoria)
+    private class Applied(
+        val childId: Int,
+        val has: Boolean,
+        val r: Float,
+        val g: Float,
+        val b: Float,
+        val w: Int,
+        val h: Int
+    )
+
+    private val applied = WeakHashMap<ViewGroup, Applied>()
+
+    private fun buildEffect(
+        a: Applied,
+        w: Int,
+        h: Int,
+        density: Float
+    ): RenderEffect {
+        val rs = RuntimeShader(WIDGET_AGSL)
+
+        rs.setFloatUniform("bgCol", a.r, a.g, a.b)
+        rs.setFloatUniform("hasBg", if (a.has) 1f else 0f)
+        rs.setFloatUniform("size", w.toFloat(), h.toFloat())
+        rs.setFloatUniform("R", density * 5f)
+
+        return RenderEffect.createRuntimeShaderEffect(rs, "content")
+    }
+
+    /**
+     * Cuando el proveedor actualiza el widget, Android cambia el contenido
+     * por una vista NUEVA que no lleva el estilo Clear: se veía con sus
+     * colores hasta que pasaba la comprobación retrasada. Aquí se le pone
+     * al instante el último estilo conocido de ese widget.
+     */
+    fun restyleNow(host: ViewGroup) {
+        if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+
+        val old = applied[host] ?: return
+        val child = host.getChildAt(0) ?: return
+        val id = System.identityHashCode(child)
+
+        if (id == old.childId) return
+
+        val w = if (child.width > 0) child.width else host.width
+        val h = if (child.height > 0) child.height else host.height
+
+        if (w <= 0 || h <= 0) return
+
+        try {
+            child.setRenderEffect(
+                buildEffect(old, w, h, child.resources.displayMetrics.density)
+            )
+
+            applied[host] = Applied(id, old.has, old.r, old.g, old.b, w, h)
+        } catch (e: Throwable) {
+            // La comprobación retrasada lo vuelve a intentar
+        }
+    }
+
     fun applyWidget(host: ViewGroup) {
         val child = host.getChildAt(0)
 
         if (!enabled) {
+            applied.remove(host)
+
             child?.setLayerType(View.LAYER_TYPE_NONE, null)
 
             if (Build.VERSION_CODES.S <= Build.VERSION.SDK_INT) {
@@ -523,8 +586,11 @@ internal object ClearStyle {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             try {
-                val rs = RuntimeShader(WIDGET_AGSL)
                 val has = opaque.size >= ring.size / 2
+
+                var r = 0f
+                var g = 0f
+                var b = 0f
 
                 if (has) {
                     val rr = opaque.map { Color.red(it) }.sorted()
@@ -532,21 +598,38 @@ internal object ClearStyle {
                     val bb = opaque.map { Color.blue(it) }.sorted()
                     val mid = opaque.size / 2
 
-                    rs.setFloatUniform(
-                        "bgCol", rr[mid] / 255f, gg[mid] / 255f, bb[mid] / 255f
-                    )
-                } else {
-                    rs.setFloatUniform("bgCol", 0f, 0f, 0f)
+                    r = rr[mid] / 255f
+                    g = gg[mid] / 255f
+                    b = bb[mid] / 255f
                 }
 
-                rs.setFloatUniform("hasBg", if (has) 1f else 0f)
-                rs.setFloatUniform("size", w.toFloat(), h.toFloat())
-                rs.setFloatUniform("R", child.resources.displayMetrics.density * 5f)
+                val id = System.identityHashCode(child)
+                val old = applied[host]
+
+                // Mismo contenido, mismo fondo y mismo tamaño: no se vuelve a
+                // crear el efecto (rehacerlo cada vez hacía parpadear el
+                // widget y le quitaba fluidez)
+                if (
+                    old != null &&
+                    old.childId == id &&
+                    old.has == has &&
+                    old.w == w &&
+                    old.h == h &&
+                    abs(old.r - r) < 0.02f &&
+                    abs(old.g - g) < 0.02f &&
+                    abs(old.b - b) < 0.02f
+                ) {
+                    return
+                }
+
+                val now = Applied(id, has, r, g, b, w, h)
 
                 child.setLayerType(View.LAYER_TYPE_NONE, null)
                 child.setRenderEffect(
-                    RenderEffect.createRuntimeShaderEffect(rs, "content")
+                    buildEffect(now, w, h, child.resources.displayMetrics.density)
                 )
+
+                applied[host] = now
 
                 return
             } catch (e: Throwable) {
