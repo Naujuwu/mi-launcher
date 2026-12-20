@@ -97,6 +97,13 @@ internal fun HomeView.drawFolderIcon(
         val x = left + padding + col * (mini + gap)
         val y = top + padding + row * (mini + gap)
 
+        // Clear: cada mini lleva su cuadro de cristal con borde, como en iOS
+        if (clearIcons) {
+            ClearStyle.drawTile(
+                c, squirclePath(x, y, mini), x, y, mini, mini, false, 1f
+            )
+        }
+
         c.drawBitmap(
             if (clearIcons) ClearStyle.mini(app.icon, mini) else app.icon,
             null,

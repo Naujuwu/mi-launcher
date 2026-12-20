@@ -379,6 +379,23 @@ internal object ClearStyle {
         uniform float3 bgCol;
         uniform float hasBg;
         uniform float R;
+        uniform float2 size;
+
+        // Vecino para widgets sin fondo detectado: (color, 1 si es borde/vacío).
+        // Fuera del widget cuenta como igual al punto, así el borde del widget
+        // no se toma por un borde del dibujo
+        float4 nb(float2 q, float3 u) {
+            if (q.x < 0.0 || q.y < 0.0 || q.x > size.x || q.y > size.y) {
+                return float4(u, 0.0);
+            }
+
+            half4 s = content.eval(q);
+            float sa = float(s.a);
+
+            if (sa < 0.5) return float4(u, 1.0);
+
+            return float4(float3(s.rgb) / sa, 0.0);
+        }
 
         float3 unp(float2 q) {
             half4 s = content.eval(q);
@@ -397,9 +414,37 @@ internal object ClearStyle {
 
             float3 u = float3(c.rgb) / a;
             float k = 1.0;
+            float e = R * 0.7071;
+
+            if (hasBg < 0.5) {
+                // Sin fondo propio detectado (la medición puede fallar si el
+                // widget aún carga): antes TODO lo opaco se volvía blanco y
+                // el widget quedaba como un bloque blanco. Ahora los paneles
+                // lisos (rodeados de lo mismo) quedan transparentes y solo
+                // se dibujan bordes, textos e iconos
+                float4 n0 = nb(p + float2(R, 0.0), u);
+                float4 n1 = nb(p - float2(R, 0.0), u);
+                float4 n2 = nb(p + float2(0.0, R), u);
+                float4 n3 = nb(p - float2(0.0, R), u);
+                float4 n4 = nb(p + float2(e, e), u);
+                float4 n5 = nb(p - float2(e, e), u);
+                float4 n6 = nb(p + float2(e, -e), u);
+                float4 n7 = nb(p + float2(-e, e), u);
+
+                float edge = max(
+                    max(max(n0.w, n1.w), max(n2.w, n3.w)),
+                    max(max(n4.w, n5.w), max(n6.w, n7.w))
+                );
+
+                float3 avg0 = (
+                    n0.xyz + n1.xyz + n2.xyz + n3.xyz +
+                    n4.xyz + n5.xyz + n6.xyz + n7.xyz
+                ) / 8.0;
+
+                k = max(edge, smoothstep(0.03, 0.14, distance(u, avg0)));
+            }
 
             if (hasBg > 0.5) {
-                float e = R * 0.7071;
                 float3 avg = (
                     unp(p + float2(R, 0.0)) + unp(p - float2(R, 0.0)) +
                     unp(p + float2(0.0, R)) + unp(p - float2(0.0, R)) +
@@ -495,6 +540,7 @@ internal object ClearStyle {
                 }
 
                 rs.setFloatUniform("hasBg", if (has) 1f else 0f)
+                rs.setFloatUniform("size", w.toFloat(), h.toFloat())
                 rs.setFloatUniform("R", child.resources.displayMetrics.density * 5f)
 
                 child.setLayerType(View.LAYER_TYPE_NONE, null)
@@ -550,6 +596,7 @@ internal object ClearStyle {
         host.post { applyWidget(host) }
         host.postDelayed({ applyWidget(host) }, 250L)
         host.postDelayed({ applyWidget(host) }, 1200L)
+        host.postDelayed({ applyWidget(host) }, 3500L)
     }
 }
 

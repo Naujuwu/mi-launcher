@@ -406,12 +406,28 @@ internal fun HomeView.drawDragged(c: Canvas) {
 
         iconPaint.alpha = 225
 
-        c.drawBitmap(
-            app.icon,
-            dragX - iconSize / 2f,
-            dragY - iconSize / 2f - dp(8f),
-            iconPaint
-        )
+        if (clearIcons) {
+            // Clear: al arrastrar se conserva el cuadro de cristal con su
+            // borde (antes solo quedaba el dibujo blanco)
+            val sz = iconSize.toFloat()
+            val l = dragX - sz / 2f
+            val t = dragY - sz / 2f - dp(8f)
+
+            ClearStyle.drawTile(
+                c, squirclePath(l, t, sz), l, t, sz, sz, false, 0.9f
+            )
+
+            ClearStyle.drawGlyph(
+                c, app.icon, RectF(l, t, l + sz, t + sz), iconPaint
+            )
+        } else {
+            c.drawBitmap(
+                app.icon,
+                dragX - iconSize / 2f,
+                dragY - iconSize / 2f - dp(8f),
+                iconPaint
+            )
+        }
 
         iconPaint.alpha = 255
     }
