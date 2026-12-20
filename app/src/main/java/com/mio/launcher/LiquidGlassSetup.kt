@@ -127,10 +127,12 @@ internal object LiquidGlassSetup {
         lastH = h
 
         // Center crop: pantalla = bitmap * escala - desplazamiento
+        // Se agranda un poco (ParallaxTilt.OVERSCAN) para tener margen con el
+        // que mover el fondo sin que se vean los bordes
         val scale = max(
             w / bmp.width.toFloat(),
             h / bmp.height.toFloat()
-        )
+        ) * (1f + 2f * ParallaxTilt.OVERSCAN)
 
         val wallX = (bmp.width * scale - w) / 2f
         val wallY = (bmp.height * scale - h) / 2f

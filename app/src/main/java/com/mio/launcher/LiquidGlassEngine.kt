@@ -46,6 +46,32 @@ internal object LiquidGlass {
     var wallY = 0f
     var bgScale = 1f
 
+    // Parallax del fondo (ParallaxTilt.kt): wallX/wallY = base + desplazamiento.
+    // Todo el cristal lee wallX/wallY, así refracta el mismo fondo que se ve.
+    private var baseWallX = 0f
+    private var baseWallY = 0f
+    private var parallaxX = 0f // -1..1
+    private var parallaxY = 0f // -1..1
+
+    // Fracción del margen sobrante del fondo que puede usarse al moverse
+    private const val PARALLAX_USE = 0.9f
+
+    fun setParallax(nx: Float, ny: Float) {
+        parallaxX = nx.coerceIn(-1f, 1f)
+        parallaxY = ny.coerceIn(-1f, 1f)
+        applyParallax()
+    }
+
+    private fun applyParallax() {
+        wallX = baseWallX + parallaxX * baseWallX * PARALLAX_USE
+        wallY = baseWallY + parallaxY * baseWallY * PARALLAX_USE
+
+        shader?.setFloatUniform("wall", wallX, wallY)
+        sceneShader?.setFloatUniform("wall", wallX, wallY)
+
+        wallpaperView?.invalidate()
+    }
+
     // Una superficie de cristal por clave estable (cada sitio de dibujo usa la
     // suya). Orden de acceso: al llenarse se descarta la menos usada.
     val surfaces = LinkedHashMap<Int, GlassSurface>(64, 0.75f, true)
@@ -206,10 +232,13 @@ internal object LiquidGlass {
         sceneShader = sceneRs
         shader = runtimeShader
         bgShader = backgroundShader
+        baseWallX = wallX
+        baseWallY = wallY
         this.wallX = wallX
         this.wallY = wallY
         bgScale = scale
         wallpaper = bmp
+        applyParallax()
 
         wallpaperView?.invalidate()
         surfaces.clear()

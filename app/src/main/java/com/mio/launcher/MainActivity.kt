@@ -25,6 +25,9 @@ class MainActivity : Activity() {
 
     private var dockGlassOverlay: DockGlassOverlay? = null
 
+    // Parallax del fondo con el giroscopio (ParallaxTilt.kt)
+    private var parallax: ParallaxTilt? = null
+
     // Fondo de pantalla que dibuja el propio inicio (lo que refracta el cristal)
     private var wallpaperBackdrop: WallpaperBackdropView? = null
 
@@ -104,6 +107,11 @@ class MainActivity : Activity() {
         }
 
         ViewCompat.requestApplyInsets(home)
+
+        parallax = ParallaxTilt(this) { nx, ny ->
+            LiquidGlass.setParallax(nx, ny)
+            home.invalidate()
+        }
     }
 
     override fun onStart() {
@@ -118,12 +126,14 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         onScreen = false
+        parallax?.stop()
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
         onScreen = true
+        parallax?.start()
 
         if (appsNeedReload()) home.reloadAppsAsync()
 
@@ -305,6 +315,9 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        parallax?.stop()
+        parallax = null
+
         wallpaperBackdrop?.let {
             if (::widgets.isInitialized) {
                 widgets.root.removeView(it)
