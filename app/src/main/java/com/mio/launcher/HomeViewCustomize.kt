@@ -59,6 +59,13 @@ internal class CustomizeState {
 
     var pressItem = -1
     var pressOutside = false
+
+    // Deslizador de nivel de cristal (Clear <-> Tinted): zona de toque y
+    // recorrido del centro de la bolita
+    val slider = RectF()
+    var sliderX0 = 0f
+    var sliderX1 = 0f
+    var dragSlider = false
 }
 
 private val CU_LABELS = arrayOf("Default", "Dark", "Clear", "Tinted")
@@ -118,6 +125,16 @@ private val cuPill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 }
 
 private val cuIcon = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+private val cuTrack = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.FILL
+    color = 0x59FFFFFF
+}
+
+private val cuThumbRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.FILL
+    color = 0x22000000
+}
 
 private val cuRect = RectF()
 private val cuPath = Path()
@@ -188,7 +205,7 @@ private fun HomeView.layoutCustomize(t: Float): Float {
 
     val margin = dp(8f)
     val pw = w - margin * 2f
-    val ph = pw * 0.52f
+    val ph = pw * 0.60f
 
     val bottomGap = margin + min(bottomInset, dp(40f)) * 0.4f
     val restTop = h - bottomGap - ph
@@ -198,7 +215,7 @@ private fun HomeView.layoutCustomize(t: Float): Float {
 
     cs.panel.set(margin, top, margin + pw, top + ph)
 
-    return ph * 0.19f
+    return pw * 0.52f * 0.19f
 }
 
 // El inicio no se dibuja bajo el panel (ahí va el cristal con su desenfoque)
@@ -296,6 +313,10 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
     val pw = cs.panel.width()
     val ph = cs.panel.height()
 
+    // Las posiciones de la cabecera y las opciones son las de siempre
+    // (el panel es más alto solo por el deslizador de abajo)
+    val base = pw * 0.52f
+
     // Cristal: inicio desenfocado + tinte blanco + borde fino
     cuPath.reset()
     cuPath.addRoundRect(cs.panel, radius, radius, Path.Direction.CW)
@@ -331,7 +352,7 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
     }
 
     // Cabecera: sol a la izquierda, título al centro, dos cuadros a la derecha
-    val headerY = top + ph * 0.155f
+    val headerY = top + base * 0.155f
     val iconS = pw * 0.056f
 
     val sx = left + pw * 0.09f
@@ -364,8 +385,8 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
     val sampleDark = customizeSampleDark()
     // Mismo tamaño que los iconos del inicio
     val iconSz = iconSize
-    val iconTop = top + ph * 0.30f
-    val labelY = top + ph * 0.745f
+    val iconTop = top + base * 0.30f
+    val labelY = top + base * 0.745f
 
     cuLabel.textSize = pw * 0.036f
     cuLabel.setShadowLayer(dp(3f), 0f, dp(1f), 0x55000000)
@@ -411,6 +432,116 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
             labelY + pillH / 2f + dp(4f)
         )
     }
+
+    // Nivel de cristal: Clear <-> Tinted
+    drawLevelSlider(c, left, labelY + pw * 0.135f, pw)
+}
+
+// ── Deslizador de nivel de cristal (Clear <-> Tinted) ──
+
+private fun HomeView.drawLevelSlider(
+    c: Canvas,
+    left: Float,
+    cy: Float,
+    pw: Float
+) {
+    val cs = customize
+
+    val x0 = left + pw * 0.20f
+    val x1 = left + pw * 0.80f
+    val thumbW = pw * 0.085f
+    val thumbH = pw * 0.05f
+
+    // La bolita recorre de borde a borde de la pista sin salirse
+    val tx0 = x0 + thumbW / 2f
+    val tx1 = x1 - thumbW / 2f
+
+    cs.sliderX0 = tx0
+    cs.sliderX1 = tx1
+
+    cs.slider.set(
+        x0 - pw * 0.05f,
+        cy - pw * 0.065f,
+        x1 + pw * 0.05f,
+        cy + pw * 0.065f
+    )
+
+    drawLevelGlyph(c, left + pw * 0.105f, cy, pw * 0.05f, false)
+    drawLevelGlyph(c, left + pw * 0.895f, cy, pw * 0.05f, true)
+
+    val trackH = dp(4f)
+
+    cuRect.set(x0, cy - trackH / 2f, x1, cy + trackH / 2f)
+    c.drawRoundRect(cuRect, trackH / 2f, trackH / 2f, cuTrack)
+
+    val tx = tx0 + LiquidGlass.glassLevel * (tx1 - tx0)
+    val ring = dp(1f)
+
+    cuRect.set(
+        tx - thumbW / 2f - ring,
+        cy - thumbH / 2f - ring,
+        tx + thumbW / 2f + ring,
+        cy + thumbH / 2f + ring
+    )
+
+    c.drawRoundRect(cuRect, thumbH / 2f + ring, thumbH / 2f + ring, cuThumbRing)
+
+    cuRect.set(
+        tx - thumbW / 2f,
+        cy - thumbH / 2f,
+        tx + thumbW / 2f,
+        cy + thumbH / 2f
+    )
+
+    c.drawRoundRect(cuRect, thumbH / 2f, thumbH / 2f, cuSolid)
+}
+
+// Dos cuadros superpuestos: de contorno (Clear) o rellenos (Tinted)
+private fun HomeView.drawLevelGlyph(
+    c: Canvas,
+    cx: Float,
+    cy: Float,
+    s: Float,
+    filled: Boolean
+) {
+    val w = s * 1.05f
+    val h = s * 0.8f
+    val rr = s * 0.2f
+    val d = s * 0.3f
+
+    cuStroke.strokeWidth = max(dp(1.5f), s * 0.07f)
+
+    for (k in 0..1) {
+        val o = if (k == 0) -d / 2f else d / 2f
+
+        cuRect.set(
+            cx - w / 2f + o,
+            cy - h / 2f + o,
+            cx + w / 2f + o,
+            cy + h / 2f + o
+        )
+
+        if (filled) {
+            cuSolid.alpha = if (k == 0) 140 else 235
+            c.drawRoundRect(cuRect, rr, rr, cuSolid)
+            cuSolid.alpha = 255
+        } else {
+            c.drawRoundRect(cuRect, rr, rr, cuStroke)
+        }
+    }
+}
+
+// Mueve el nivel según la posición del dedo (save = true al soltar)
+private fun HomeView.setLevelFromX(x: Float, save: Boolean) {
+    val cs = customize
+    val span = cs.sliderX1 - cs.sliderX0
+
+    if (span <= 1f) return
+
+    val lv = ((x - cs.sliderX0) / span).coerceIn(0f, 1f)
+
+    LiquidGlass.setGlassLevel(context, lv, save)
+    invalidate()
 }
 
 // Dibuja el inicio desenfocado dentro del panel (cuPath). Devuelve false si
@@ -834,13 +965,26 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
             cs.pressSun = cs.open && cs.sun.contains(e.x, e.y)
             cs.pressItem = if (cs.open) customizeItemAt(e.x, e.y) else -1
             cs.pressOutside = cs.open && !cs.panel.contains(e.x, e.y)
+
+            cs.dragSlider = cs.open && cs.slider.contains(e.x, e.y)
+
+            if (cs.dragSlider) {
+                cs.pressOutside = false
+                setLevelFromX(e.x, false)
+            }
+        }
+
+        MotionEvent.ACTION_MOVE -> {
+            if (cs.dragSlider) setLevelFromX(e.x, false)
         }
 
         MotionEvent.ACTION_UP -> {
             if (cs.open) {
                 val hit = customizeItemAt(e.x, e.y)
 
-                if (cs.pressToggle && cs.toggle.contains(e.x, e.y)) {
+                if (cs.dragSlider) {
+                    setLevelFromX(e.x, true)
+                } else if (cs.pressToggle && cs.toggle.contains(e.x, e.y)) {
                     // Iconos grandes: alterna tamaño y etiquetas
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     setLargeIcons(!largeOn)
@@ -869,9 +1013,15 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
             cs.pressToggle = false
             cs.pressSun = false
             cs.pressOutside = false
+            cs.dragSlider = false
         }
 
         MotionEvent.ACTION_CANCEL -> {
+            if (cs.dragSlider) {
+                LiquidGlass.setGlassLevel(context, LiquidGlass.glassLevel, true)
+            }
+
+            cs.dragSlider = false
             cs.pressToggle = false
             cs.pressSun = false
             cs.pressItem = -1

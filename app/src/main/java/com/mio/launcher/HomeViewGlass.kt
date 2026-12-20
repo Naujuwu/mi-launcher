@@ -616,7 +616,7 @@ private fun HomeView.paintDockTile(
     shader.setFloatUniform(
         "origin",
         GlassDraw.dockShift + GlassDraw.loc[0] + nl,
-        GlassDraw.loc[1] + nt
+        (GlassDraw.loc[1] + nt).toFloat()
     )
     shader.setFloatUniform("radius", r)
     shader.setFloatUniform("bevel", bevel)

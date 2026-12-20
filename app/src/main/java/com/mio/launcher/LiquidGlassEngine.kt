@@ -1,6 +1,7 @@
 package com.mio.launcher
 
 import android.app.ActivityManager
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Path
@@ -18,8 +19,17 @@ internal class GlassSurface(
 internal object LiquidGlass {
     var activeProfile: GlassQualityProfile = GlassQualityProfile.BALANCED
         private set
-    var config: LiquidGlassConfig =
+
+    // Perfil base (sin el nivel de cristal) y nivel Clear (0) ↔ Tinted (1)
+    private var baseConfig: LiquidGlassConfig =
         LiquidGlassConfig.forProfile(activeProfile)
+
+    var glassLevel: Float = LiquidGlassConfig.GLASS_LEVEL_DEFAULT
+        private set
+
+    private var levelLoaded = false
+
+    var config: LiquidGlassConfig = baseConfig.withGlassLevel(glassLevel)
         private set
 
     var shader: RuntimeShader? = null
@@ -75,7 +85,41 @@ internal object LiquidGlass {
         val manager = home.context.getSystemService(ActivityManager::class.java)
         val memoryClass = manager?.memoryClass ?: 256
         activeProfile = LiquidGlassConfig.detectProfile(memoryClass)
-        config = LiquidGlassConfig.forProfile(activeProfile)
+        baseConfig = LiquidGlassConfig.forProfile(activeProfile)
+        loadLevel(home.context)
+        config = baseConfig.withGlassLevel(glassLevel)
+    }
+
+    private fun loadLevel(context: Context) {
+        if (levelLoaded) return
+
+        levelLoaded = true
+
+        glassLevel = context
+            .getSharedPreferences("launcher_ui", Context.MODE_PRIVATE)
+            .getFloat("glassLevel", LiquidGlassConfig.GLASS_LEVEL_DEFAULT)
+            .coerceIn(0f, 1f)
+    }
+
+    /**
+     * Cambia el nivel de cristal Clear (0) ↔ Tinted (1) al instante. Con
+     * save = true se guarda (al soltar el deslizador).
+     */
+    fun setGlassLevel(context: Context, level: Float, save: Boolean) {
+        levelLoaded = true
+        glassLevel = level.coerceIn(0f, 1f)
+        config = baseConfig.withGlassLevel(glassLevel)
+
+        shader?.let { applyOpticalConfig(it) }
+        sceneShader?.let { applyOpticalConfig(it) }
+
+        if (save) {
+            context
+                .getSharedPreferences("launcher_ui", Context.MODE_PRIVATE)
+                .edit()
+                .putFloat("glassLevel", glassLevel)
+                .apply()
+        }
     }
 
     fun applyOpticalConfig(shader: RuntimeShader) {
@@ -100,6 +144,7 @@ internal object LiquidGlass {
         shader.setFloatUniform("lightIntensity", c.lightIntensity)
         shader.setFloatUniform("dispersion", c.chromaticDispersionPx)
         shader.setFloatUniform("fresnelStrength", c.fresnelStrength)
+        shader.setFloatUniform("bodyBlur", c.bodyBlur)
     }
 
     fun install(

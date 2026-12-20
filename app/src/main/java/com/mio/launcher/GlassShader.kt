@@ -13,7 +13,7 @@ package com.mio.launcher
 //  bevel            -> 1 unidad de diseño = bevel / 50.4 px (la lente escala
 //                      con la superficie, como en el original)
 //  strength         -> refracción máxima en px (en el borde)
-//  blurR            -> desenfoque en el borde (el centro usa BLUR_CENTER)
+//  blurR            -> desenfoque en el borde (el centro usa bodyBlur)
 //  specularStrength -> intensidad de la luz de borde (0.16 = la del original)
 //  fresnelStrength  -> fresnel (0.09 = el del original)
 //  lightDir         -> hacia dónde se inclina la luz del borde
@@ -44,6 +44,8 @@ uniform float2 lightDir;
 uniform float lightIntensity;
 uniform float dispersion;
 uniform float fresnelStrength;
+// Desenfoque del interior respecto al del borde (nivel Clear <-> Tinted)
+uniform float bodyBlur;
 
 const float BEVEL_DU = 50.4;
 const float GAMMA = 0.4545454;
@@ -51,9 +53,6 @@ const float TOP_REFL = 0.3;
 const float INNER = 0.1;
 const float CAUSTIC = 0.08;
 const float LEAN = 0.4;
-// Desenfoque del centro respecto al del borde: un velo ligero en toda la
-// superficie (antes 0.16; sube para más desenfoque)
-const float BLUR_CENTER = 0.5;
 // 0 = luz de borde blanca; 1 = azul/cálida como el original
 const float RIM_TINT = 0.0;
 // Peso del filo fino del borde
@@ -143,7 +142,7 @@ half4 main(float2 p) {
     // Refracción: el borde muestra contenido de DENTRO de la forma
     // (comprimido hacia el borde), nunca de fuera
     float2 shifted = p - sdfDir * strength * pow(edge, 1.6);
-    float blurPx = blurR * mix(BLUR_CENTER, 1.0, pow(edge, 1.3));
+    float blurPx = blurR * mix(bodyBlur, 1.0, pow(edge, 1.3));
     float4 col = blurDisc(shifted, blurPx);
 
     // Dispersión cromática contenida, solo donde el borde es activo

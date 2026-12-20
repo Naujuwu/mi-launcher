@@ -39,9 +39,45 @@ internal data class LiquidGlassConfig(
     val fresnelStrength: Float = 0.09f,
     val lightDirectionX: Float = -0.6f,
     val lightDirectionY: Float = -0.8f,
-    val lightIntensity: Float = 0.62f
+    val lightIntensity: Float = 0.62f,
+
+    // Desenfoque del interior respecto al del borde (0 = nítido)
+    val bodyBlur: Float = 0.5f
 ) {
+    /**
+     * Nivel de cristal Clear (0) ↔ Tinted (1). En GLASS_LEVEL_DEFAULT se
+     * queda exactamente como el perfil; hacia 0 se ve más a través del
+     * cristal, hacia 1 gana cuerpo (más desenfoque y velo) y contraste.
+     */
+    fun withGlassLevel(level: Float): LiquidGlassConfig {
+        val l = level.coerceIn(0f, 1f)
+
+        return copy(
+            bodyBlur = glassCurve(0f, bodyBlur, 1f, l),
+            blurRadiusScale = blurRadiusScale * glassCurve(0.6f, 1f, 1.7f, l),
+            blurSamples = blurSamples +
+                6f * ((l - GLASS_LEVEL_DEFAULT) / (1f - GLASS_LEVEL_DEFAULT))
+                    .coerceAtLeast(0f),
+            whiteTint = glassCurve(0f, whiteTint, 0.30f, l),
+            brightBackgroundDarkening =
+                glassCurve(0.04f, brightBackgroundDarkening, 0.30f, l),
+            saturation = glassCurve(1.25f, saturation, 1.1f, l),
+            specularStrength = glassCurve(0.19f, specularStrength, 0.12f, l)
+        )
+    }
+
     companion object {
+        const val GLASS_LEVEL_DEFAULT = 0.25f
+
+        // Tres valores: en 0, en el nivel por defecto y en 1
+        private fun glassCurve(a0: Float, a1: Float, a2: Float, l: Float): Float =
+            if (l < GLASS_LEVEL_DEFAULT) {
+                a0 + (a1 - a0) * (l / GLASS_LEVEL_DEFAULT)
+            } else {
+                a1 + (a2 - a1) *
+                    ((l - GLASS_LEVEL_DEFAULT) / (1f - GLASS_LEVEL_DEFAULT))
+            }
+
         val DEFAULT = LiquidGlassConfig()
 
         fun forProfile(profile: GlassQualityProfile): LiquidGlassConfig =
