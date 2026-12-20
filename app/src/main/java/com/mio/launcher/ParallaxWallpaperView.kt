@@ -1,4 +1,4 @@
-package com.example.launcher // TODO: cambia al package de tu Launcher
+package com.mio.launcher
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -13,7 +13,6 @@ import android.hardware.SensorManager
 import android.util.AttributeSet
 import android.view.Choreographer
 import android.view.View
-import androidx.annotation.DrawableRes
 import kotlin.math.max
 import kotlin.math.sin
 
@@ -213,7 +212,7 @@ class ParallaxWallpaperView @JvmOverloads constructor(
          */
         fun loadLayers(
             context: Context,
-            items: List<Pair<@receiver:DrawableRes Int, Float>>,
+            items: List<Pair<Int, Float>>,
             reqWidth: Int = 1080
         ): List<Layer> = items.map { (res, depth) ->
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
