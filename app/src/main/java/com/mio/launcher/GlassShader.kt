@@ -65,7 +65,12 @@ const float RIM_OPP = 0.55;
 // Brillo suave dentro del bisel, donde más se nota la refracción
 const float BEVEL_GLOW = 0.03;
 // Curvatura de la lente: mayor = refracción más concentrada en el borde
-const float LENS_POW = 1.5;
+const float LENS_POW = 1.2;
+// Refracción extra en los lados de arriba/abajo (el desplazamiento vertical
+// se nota menos que el horizontal sobre un fondo liso)
+const float ANISO = 1.3;
+// Pliegue en el filo: el contenido se comprime justo en el borde
+const float FOLD = 0.6;
 // Peso del filo fino del borde
 const float HAIR_GAIN = 0.6;
 
@@ -159,7 +164,10 @@ half4 main(float2 p) {
     // centro plano de las superficies en negro
     float lens = pow(max(1.0 - sstep(0.0, 1.0, bandT), 0.0001), LENS_POW);
     lens = lens * step(0.0002, 1.0 - sstep(0.0, 1.0, bandT));
-    float2 shifted = p - sdfDir * strength * lens;
+    float foldK = 1.0 - sstep(0.0, 0.2, bandT);
+    lens += FOLD * foldK * foldK;
+    float2 shifted = p - sdfDir * strength * lens *
+        (1.0 + ANISO * abs(sdfDir.y));
     float blurPx = blurR * mix(bodyBlur, 1.0, pow(edge, 1.3));
     float4 col = blurDisc(shifted, blurPx);
 
