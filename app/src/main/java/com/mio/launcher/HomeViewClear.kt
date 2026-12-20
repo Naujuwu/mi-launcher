@@ -378,6 +378,16 @@ internal object ClearStyle {
         uniform shader content;
         uniform float3 bgCol;
         uniform float hasBg;
+        uniform float R;
+
+        float3 unp(float2 q) {
+            half4 s = content.eval(q);
+            float a = float(s.a);
+
+            if (a < 0.003) return bgCol;
+
+            return float3(s.rgb) / a;
+        }
 
         half4 main(float2 p) {
             half4 c = content.eval(p);
@@ -389,11 +399,24 @@ internal object ClearStyle {
             float k = 1.0;
 
             if (hasBg > 0.5) {
-                float d = distance(u, bgCol);
-                k = smoothstep(0.07, 0.26, d);
+                float e = R * 0.7071;
+                float3 avg = (
+                    unp(p + float2(R, 0.0)) + unp(p - float2(R, 0.0)) +
+                    unp(p + float2(0.0, R)) + unp(p - float2(0.0, R)) +
+                    unp(p + float2(e, e)) + unp(p - float2(e, e)) +
+                    unp(p + float2(e, -e)) + unp(p + float2(-e, e))
+                ) / 8.0;
+
+                // Se aparta del fondo del widget Y de lo que tiene alrededor:
+                // paneles grandes (gráficas...) quedan transparentes y solo
+                // se ven sus marcas, textos e iconos
+                float d1 = distance(u, bgCol);
+                float d2 = distance(u, avg);
+
+                k = smoothstep(0.07, 0.26, d1) * smoothstep(0.03, 0.14, d2);
             }
 
-            float oa = clamp(a * k * 1.12, 0.0, 1.0);
+            float oa = clamp(a * k * 1.15, 0.0, 1.0);
 
             return half4(half3(oa), half(oa));
         }
@@ -437,7 +460,9 @@ internal object ClearStyle {
         // Borde interior del contenido = fondo del widget
         val ring = ArrayList<Int>()
 
-        for (i in 2 until n - 2) {
+        // Solo el centro de cada lado: en las esquinas redondeadas del widget
+        // no hay fondo y hacían creer que el widget no tenía fondo propio
+        for (i in (n * 3 / 10)..(n * 7 / 10)) {
             ring.add(bmp.getPixel(i, 2))
             ring.add(bmp.getPixel(i, n - 3))
             ring.add(bmp.getPixel(2, i))
@@ -446,7 +471,10 @@ internal object ClearStyle {
 
         bmp.recycle()
 
-        val opaque = ring.filter { (it ushr 24) > 200 }
+        // Cuenta como fondo propio aunque sea translúcido (muchos widgets
+        // llevan un fondo con transparencia); con >200 se tomaba por "sin
+        // fondo" y el fondo se pintaba de blanco encima del cristal
+        val opaque = ring.filter { (it ushr 24) > 24 }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             try {
@@ -467,6 +495,7 @@ internal object ClearStyle {
                 }
 
                 rs.setFloatUniform("hasBg", if (has) 1f else 0f)
+                rs.setFloatUniform("R", child.resources.displayMetrics.density * 5f)
 
                 child.setLayerType(View.LAYER_TYPE_NONE, null)
                 child.setRenderEffect(
