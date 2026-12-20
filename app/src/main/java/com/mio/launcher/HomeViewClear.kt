@@ -9,6 +9,9 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.RenderEffect
+import android.graphics.RuntimeShader
+import android.os.Build
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.view.View
@@ -367,11 +370,45 @@ internal object ClearStyle {
      * contenido (primer hijo), no en el host, para que el cristal de fondo
      * y el filo del host no pasen por él.
      */
+    // Contenido del widget en blanco: lo que se aparta del color del fondo
+    // del widget (por COLOR, no solo por luminosidad) se queda como dibujo;
+    // así no desaparecen textos o iconos de color con la misma luminosidad
+    // que el fondo
+    private const val WIDGET_AGSL = """
+        uniform shader content;
+        uniform float3 bgCol;
+        uniform float hasBg;
+
+        half4 main(float2 p) {
+            half4 c = content.eval(p);
+            float a = float(c.a);
+
+            if (a < 0.003) return half4(0.0);
+
+            float3 u = float3(c.rgb) / a;
+            float k = 1.0;
+
+            if (hasBg > 0.5) {
+                float d = distance(u, bgCol);
+                k = smoothstep(0.07, 0.26, d);
+            }
+
+            float oa = clamp(a * k * 1.12, 0.0, 1.0);
+
+            return half4(half3(oa), half(oa));
+        }
+    """
+
     fun applyWidget(host: ViewGroup) {
         val child = host.getChildAt(0)
 
         if (!enabled) {
             child?.setLayerType(View.LAYER_TYPE_NONE, null)
+
+            if (Build.VERSION_CODES.S <= Build.VERSION.SDK_INT) {
+                child?.setRenderEffect(null)
+            }
+
             return
         }
 
@@ -410,6 +447,38 @@ internal object ClearStyle {
         bmp.recycle()
 
         val opaque = ring.filter { (it ushr 24) > 200 }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            try {
+                val rs = RuntimeShader(WIDGET_AGSL)
+                val has = opaque.size >= ring.size / 2
+
+                if (has) {
+                    val rr = opaque.map { Color.red(it) }.sorted()
+                    val gg = opaque.map { Color.green(it) }.sorted()
+                    val bb = opaque.map { Color.blue(it) }.sorted()
+                    val mid = opaque.size / 2
+
+                    rs.setFloatUniform(
+                        "bgCol", rr[mid] / 255f, gg[mid] / 255f, bb[mid] / 255f
+                    )
+                } else {
+                    rs.setFloatUniform("bgCol", 0f, 0f, 0f)
+                }
+
+                rs.setFloatUniform("hasBg", if (has) 1f else 0f)
+
+                child.setLayerType(View.LAYER_TYPE_NONE, null)
+                child.setRenderEffect(
+                    RenderEffect.createRuntimeShaderEffect(rs, "content")
+                )
+
+                return
+            } catch (e: Throwable) {
+                // Sigue con el filtro de color de siempre
+            }
+        }
+
         val m = ColorMatrix()
 
         if (opaque.size < ring.size / 2) {
