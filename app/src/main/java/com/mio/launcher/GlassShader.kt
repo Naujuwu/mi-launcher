@@ -68,9 +68,9 @@ const float BEVEL_GLOW = 0.03;
 const float LENS_POW = 1.2;
 // Refracción extra en los lados de arriba/abajo (el desplazamiento vertical
 // se nota menos que el horizontal sobre un fondo liso)
-const float ANISO = 1.3;
+const float ANISO = 0.7;
 // Pliegue en el filo: el contenido se comprime justo en el borde
-const float FOLD = 0.6;
+const float FOLD = 0.5;
 // Peso del filo fino del borde
 const float HAIR_GAIN = 0.6;
 
