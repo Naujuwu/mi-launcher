@@ -51,8 +51,9 @@ const float TOP_REFL = 0.3;
 const float INNER = 0.1;
 const float CAUSTIC = 0.08;
 const float LEAN = 0.4;
-// Desenfoque del centro respecto al del borde (0.35 / 2.2 del original)
-const float BLUR_CENTER = 0.16;
+// Desenfoque del centro respecto al del borde: un velo ligero en toda la
+// superficie (antes 0.16; sube para más desenfoque)
+const float BLUR_CENTER = 0.5;
 // 0 = luz de borde blanca; 1 = azul/cálida como el original
 const float RIM_TINT = 0.0;
 // Peso del filo fino del borde

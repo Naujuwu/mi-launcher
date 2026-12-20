@@ -106,6 +106,12 @@ private object GlassDraw {
     // Desenfoque (dp) de esa escena guardada; 0 = el normal de cada superficie
     var homeSceneBlurDp = 0f
 
+    // Cristal del propio dock, grabado una vez por fotograma: es lo que hay
+    // DEBAJO de los cuadros de los iconos del dock (solo mientras se dibujan)
+    var dockUnder: RenderNode? = null
+    val dockUnderNode = RenderNode("dockUnder")
+    var dockShift = 0f
+
     fun node(slot: Long): RenderNode {
         if (nodes.size > 64 && !nodes.containsKey(slot)) nodes.clear()
 
@@ -253,9 +259,57 @@ internal fun HomeView.drawLiquidDock(
 
     if (!ok) return false
 
-    drawDockIcons(c)
+    // Los cuadros de cristal de los iconos refractan el cristal del dock
+    // (no el fondo de pantalla sin más). Dentro de una escena grabada no:
+    // ahí los iconos van planos para evitar bucles.
+    if (LiquidGlass.recording) {
+        drawDockIcons(c)
+        return true
+    }
+
+    GlassDraw.dockUnder = recordDockUnder(shift, radius)
+    GlassDraw.dockShift = shift
+
+    try {
+        drawDockIcons(c)
+    } finally {
+        GlassDraw.dockUnder = null
+        GlassDraw.dockShift = 0f
+    }
 
     return true
+}
+
+// Graba el cristal del dock (sin iconos) en un nodo, en las mismas
+// coordenadas del canvas del dock
+private fun HomeView.recordDockUnder(shift: Float, radius: Float): RenderNode? {
+    val m = ceil(dp(60f)).toInt()
+
+    val l = floor(dockRect.left).toInt() - m
+    val t = floor(dockRect.top).toInt() - m
+    val r = ceil(dockRect.right).toInt() + m
+    val b = ceil(dockRect.bottom).toInt() + m
+
+    val node = GlassDraw.dockUnderNode
+
+    node.setPosition(l, t, r, b)
+
+    val rc = node.beginRecording(r - l, b - t)
+
+    val ok = try {
+        rc.translate(-l.toFloat(), -t.toFloat())
+
+        paintGlass(
+            rc,
+            dockRect.left, dockRect.top, dockRect.right, dockRect.bottom,
+            radius, null, 0, shift, 0f, true,
+            -1, GLASS_FULL, 0L
+        )
+    } finally {
+        node.endRecording()
+    }
+
+    return if (ok) node else null
 }
 
 private fun HomeView.paintGlass(
@@ -308,6 +362,23 @@ private fun HomeView.paintGlass(
     // Posición de esta vista en pantalla: el fondo se dibuja en coordenadas
     // de pantalla
     getLocationOnScreen(GlassDraw.loc)
+
+    // Cuadro de un icono del dock: refracta el cristal del dock que tiene debajo
+    if (
+        !dock && tint == 0 &&
+        key == GLASS_KEY_CUSTOMIZE_CLEAR &&
+        GlassDraw.dockUnder != null &&
+        !LiquidGlass.recording
+    ) {
+        if (
+            paintDockTile(
+                c, left, top, right, bottom, r, path,
+                min(bevel, minDim / 2f), strength, blur, slot
+            )
+        ) {
+            return true
+        }
+    }
 
     // Con escena: el cristal refracta también el inicio que tiene debajo
     if (!dock && tint == 0 && sceneUsable(key, mode)) {
@@ -468,6 +539,87 @@ private fun HomeView.paintScene(
 
     // El shader ya refracta hacia DENTRO de la forma (nunca de fuera), así no
     // se cuelan copias de los iconos de alrededor
+    shader.setFloatUniform("strength", strength)
+    shader.setFloatUniform("blurR", blur)
+
+    val glassFx = RenderEffect.createRuntimeShaderEffect(shader, "content")
+
+    node.setRenderEffect(
+        RenderEffect.createChainEffect(
+            glassFx,
+            RenderEffect.createBlurEffect(
+                sceneBlur, sceneBlur, Shader.TileMode.CLAMP
+            )
+        )
+    )
+
+    val clip = GlassDraw.clipShape
+
+    if (path != null) {
+        clip.set(path)
+    } else {
+        clip.reset()
+        clip.addRoundRect(left, top, right, bottom, r, r, Path.Direction.CW)
+    }
+
+    c.save()
+    c.clipPath(clip)
+    c.drawRenderNode(node)
+    c.restore()
+
+    return true
+}
+
+// Cuadro de cristal de un icono del dock: se graba el cristal del dock (sin
+// iconos), se desenfoca un poco y la lente lo refracta. Como el resto de
+// superficies con escena, pero con lo único que hay debajo del icono.
+private fun HomeView.paintDockTile(
+    c: Canvas,
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+    r: Float,
+    path: Path?,
+    bevel: Float,
+    strength: Float,
+    blur: Float,
+    slot: Long
+): Boolean {
+    val under = GlassDraw.dockUnder ?: return false
+    val shader = LiquidGlass.sceneShader ?: return false
+
+    val minDim = min(right - left, bottom - top)
+
+    // El cristal del dock ya viene desenfocado: aquí solo un velo ligero
+    val sceneBlur = (minDim * 0.08f).coerceIn(dp(2f), dp(5f))
+    val m = ceil(sceneBlur * 2f + strength + dp(6f)).toInt()
+
+    val nl = floor(left).toInt() - m
+    val nt = floor(top).toInt() - m
+    val nr = ceil(right).toInt() + m
+    val nb = ceil(bottom).toInt() + m
+
+    val node = GlassDraw.node(slot)
+
+    node.setPosition(nl, nt, nr, nb)
+
+    val rc = node.beginRecording(nr - nl, nb - nt)
+
+    rc.translate(-nl.toFloat(), -nt.toFloat())
+    rc.drawRenderNode(under)
+
+    node.endRecording()
+
+    shader.setFloatUniform("inset", left - nl, top - nt)
+    shader.setFloatUniform("size", right - left, bottom - top)
+    shader.setFloatUniform(
+        "origin",
+        GlassDraw.dockShift + GlassDraw.loc[0] + nl,
+        GlassDraw.loc[1] + nt
+    )
+    shader.setFloatUniform("radius", r)
+    shader.setFloatUniform("bevel", bevel)
     shader.setFloatUniform("strength", strength)
     shader.setFloatUniform("blurR", blur)
 
