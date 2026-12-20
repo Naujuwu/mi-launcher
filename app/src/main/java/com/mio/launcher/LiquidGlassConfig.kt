@@ -11,22 +11,22 @@ internal enum class GlassQualityProfile {
 internal data class LiquidGlassConfig(
     val cornerRadiusDp: Float = 38f,
     val bevelDp: Float = 26f,
-    val refractionDp: Float = 9f,
-    val dockBlurRadiusDp: Float = 4f,
-    val surfaceBlurRadiusDp: Float = 3f,
+    val refractionDp: Float = 16f,
+    val dockBlurRadiusDp: Float = 3f,
+    val surfaceBlurRadiusDp: Float = 2.5f,
     val edgeWidthDp: Float = 1.4f,
-    val saturation: Float = 1.2f,
-    val whiteTint: Float = 0.07f,
-    val brightBackgroundDarkening: Float = 0.14f,
-    val specularStrength: Float = 0.16f,
-    val edgeBaseHighlight: Float = 0.06f,
-    val edgeDirectionalHighlight: Float = 0.30f,
-    val surfaceBevelScale: Float = 0.42f,
+    val saturation: Float = 1.25f,
+    val whiteTint: Float = 0.03f,
+    val brightBackgroundDarkening: Float = 0.10f,
+    val specularStrength: Float = 0.17f,
+    val edgeBaseHighlight: Float = 0.07f,
+    val edgeDirectionalHighlight: Float = 0.34f,
+    val surfaceBevelScale: Float = 0.50f,
     val surfaceBevelMinDp: Float = 5f,
-    val surfaceBevelMaxDp: Float = 18f,
-    val surfaceRefractionScale: Float = 0.20f,
-    val surfaceRefractionMinDp: Float = 3f,
-    val surfaceRefractionMaxDp: Float = 7f,
+    val surfaceBevelMaxDp: Float = 22f,
+    val surfaceRefractionScale: Float = 0.30f,
+    val surfaceRefractionMinDp: Float = 4f,
+    val surfaceRefractionMaxDp: Float = 11f,
     val blurSamples: Float = 8f,
     val blurRadiusScale: Float = 0.90f,
     val refractionScale: Float = 0.90f,
@@ -35,14 +35,14 @@ internal data class LiquidGlassConfig(
     // Stage 5: restrained optical dispersion and directional edge lighting.
     // Dispersion is expressed in shader pixels to avoid density-dependent
     // overstatement on high-density displays.
-    val chromaticDispersionPx: Float = 0.35f,
+    val chromaticDispersionPx: Float = 0.30f,
     val fresnelStrength: Float = 0.09f,
     val lightDirectionX: Float = -0.6f,
     val lightDirectionY: Float = -0.8f,
-    val lightIntensity: Float = 0.62f,
+    val lightIntensity: Float = 0.66f,
 
     // Desenfoque del interior respecto al del borde (0 = nítido)
-    val bodyBlur: Float = 0.5f
+    val bodyBlur: Float = 0.35f
 ) {
     /**
      * Nivel de cristal Clear (0) ↔ Tinted (1). En GLASS_LEVEL_DEFAULT se
@@ -87,9 +87,9 @@ internal data class LiquidGlassConfig(
                     blurRadiusScale = 0.72f,
                     refractionScale = 0.82f,
                     maxCachedSurfaces = 48,
-                    chromaticDispersionPx = 0.20f,
+                    chromaticDispersionPx = 0.15f,
                     fresnelStrength = 0.07f,
-                    lightIntensity = 0.55f
+                    lightIntensity = 0.58f
                 )
                 GlassQualityProfile.BALANCED -> DEFAULT.copy(
                     blurSamples = 8f,
@@ -104,9 +104,9 @@ internal data class LiquidGlassConfig(
                     blurRadiusScale = 1f,
                     refractionScale = 1f,
                     maxCachedSurfaces = 160,
-                    chromaticDispersionPx = 0.45f,
+                    chromaticDispersionPx = 0.38f,
                     fresnelStrength = 0.11f,
-                    lightIntensity = 0.68f
+                    lightIntensity = 0.70f
                 )
             }
 

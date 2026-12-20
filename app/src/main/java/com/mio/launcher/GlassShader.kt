@@ -9,6 +9,11 @@ package com.mio.launcher
 // Del launcher se conservan: escena (content) + fondo (bg), desenfoque en
 // disco, saturación/tinte/oscurecido y el filo fino del borde.
 //
+// v2 (refracción estilo iOS 26): lente más ancha y curva (el fondo se
+// dobla de forma visible en todo el bisel, no solo en el filo), luz de borde
+// teñida con el color de lo que hay debajo (rim azulado sobre fondos azules),
+// luz también en la cara opuesta y un brillo interior suave en el bisel.
+//
 // Mapeo de uniforms:
 //  bevel            -> 1 unidad de diseño = bevel / 50.4 px (la lente escala
 //                      con la superficie, como en el original)
@@ -53,8 +58,14 @@ const float TOP_REFL = 0.3;
 const float INNER = 0.1;
 const float CAUSTIC = 0.08;
 const float LEAN = 0.4;
-// 0 = luz de borde blanca; 1 = azul/cálida como el original
-const float RIM_TINT = 0.0;
+// 0 = luz de borde blanca; 1 = del color de lo que hay debajo
+const float RIM_TINT = 0.8;
+// Luz tenue en la cara opuesta a la luz (iOS 26 ilumina ambos lados)
+const float RIM_OPP = 0.55;
+// Brillo suave dentro del bisel, donde más se nota la refracción
+const float BEVEL_GLOW = 0.05;
+// Curvatura de la lente: mayor = refracción más concentrada en el borde
+const float LENS_POW = 1.5;
 // Peso del filo fino del borde
 const float HAIR_GAIN = 0.6;
 
@@ -139,9 +150,13 @@ half4 main(float2 p) {
     float right = clamp(sdfDir.x, 0.0, 1.0);
     float down = clamp(sdfDir.y, 0.0, 1.0);
 
-    // Refracción: el borde muestra contenido de DENTRO de la forma
-    // (comprimido hacia el borde), nunca de fuera
-    float2 shifted = p - sdfDir * strength * pow(edge, 1.6);
+    // Refracción de lente: el desplazamiento es máximo en el borde y baja
+    // suave por TODO el bisel, así el fondo se curva como en iOS 26. Muestra
+    // contenido de DENTRO de la forma (comprimido hacia el borde), nunca de
+    // fuera
+    float bandT = clamp(-dist / BEVEL_DU, 0.0, 1.0);
+    float lens = pow(1.0 - sstep(0.0, 1.0, bandT), LENS_POW);
+    float2 shifted = p - sdfDir * strength * lens;
     float blurPx = blurR * mix(bodyBlur, 1.0, pow(edge, 1.3));
     float4 col = blurDisc(shifted, blurPx);
 
@@ -162,6 +177,14 @@ half4 main(float2 p) {
     col.rgb *= 1.0 - brightDarkening * smoothstep(0.55, 1.0, lum);
 
     float3 glass = col.rgb;
+
+    // Color de la luz de borde: el de lo que hay debajo, normalizado al
+    // máximo (conserva el tono y lo lleva a brillo pleno). Sobre negro, blanco
+    float mx = max(max(col.r, col.g), col.b);
+    float3 rimBase = mx > 0.08
+        ? clamp(col.rgb / mx, 0.0, 1.0)
+        : float3(1.0);
+    float3 rimTone = mix(float3(1.0), rimBase, RIM_TINT);
 
     // Reflejo superior
     float nx = lp.x / hf.x;
@@ -206,7 +229,7 @@ half4 main(float2 p) {
         float3(0.12, 0.6, 1.2),
         mix(left, away, LEAN) * 0.85
     );
-    rimCol = mix(float3(1.0), rimCol, RIM_TINT);
+    rimCol = rimTone;
 
     float rimW = max(hairW * 0.3 / unit, 1.0);
     float rimLine = sstep(rimW * 1.6, 0.0, abs(dist + rimW * 1.8));
@@ -214,11 +237,16 @@ half4 main(float2 p) {
     float studio = right * right * exp(-ly * ly) * 0.9 +
         down * down * 0.2 + left * left * 0.55;
     float aimed = facing * facing * 0.9 + away * away * 0.55;
-    float rimShape = mix(studio, aimed, LEAN);
+    float rimShape = mix(studio, aimed, LEAN) + RIM_OPP * away * away;
     float rimK = specularStrength * 3.4375 * (lightIntensity / 0.62);
     float fres = pow(clamp(1.0 - normal.z, 0.0, 1.0), 6.0) *
         mix(right, facing, LEAN) * (fresnelStrength * 0.2222);
     glass += rimCol * (rimLine * rimShape * rimK + fres);
+
+    // Brillo interior del bisel
+    float innerGlow = pow(1.0 - sstep(0.0, 0.55, bandT), 2.0) * BEVEL_GLOW;
+    glass += rimTone * innerGlow *
+        (0.55 * up + 0.35 * down + 0.2 * left + 0.2 * right);
 
     // Cáustica
     glass += float3(1.0, 0.92, 0.86) *
@@ -228,7 +256,7 @@ half4 main(float2 p) {
     float lit = max(dot(sdfDir, L), 0.0) +
         0.55 * max(dot(sdfDir, -L), 0.0);
     float hair = 1.0 - sstep(0.0, hairW, -dist * unit);
-    glass += float3(
+    glass += rimTone * (
         hair * (edgeBase + edgeDirectional * lit) *
         lightIntensity * HAIR_GAIN
     );
