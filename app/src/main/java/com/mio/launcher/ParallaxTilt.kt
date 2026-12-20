@@ -5,6 +5,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.view.Choreographer
 import kotlin.math.abs
 
 /**
@@ -29,7 +30,7 @@ internal class ParallaxTilt(
         private const val MAX_TILT = 0.35f
 
         // Suavizado: más bajo = más lento y fluido
-        private const val SMOOTHING = 0.12f
+        private const val SMOOTHING = 0.18f
 
         // Cambio mínimo para redibujar (evita redibujar por ruido del sensor)
         private const val MIN_DELTA = 0.002f
@@ -52,12 +53,49 @@ internal class ParallaxTilt(
     private var refRoll = 0f
     private var hasRef = false
 
+    private var tgtX = 0f
+    private var tgtY = 0f
     private var curX = 0f
     private var curY = 0f
     private var sentX = 0f
     private var sentY = 0f
 
     private var running = false
+    private var scheduled = false
+
+    // El suavizado va al ritmo de la pantalla (60/90/120 Hz) y no al del
+    // sensor (~50 Hz): así el movimiento es fluido y el cristal lo sigue al
+    // instante. Solo se pide fotograma mientras hay algo que mover.
+    private val frame = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            scheduled = false
+
+            if (!running) return
+
+            curX += (tgtX - curX) * SMOOTHING
+            curY += (tgtY - curY) * SMOOTHING
+
+            if (
+                abs(curX - sentX) > MIN_DELTA ||
+                abs(curY - sentY) > MIN_DELTA
+            ) {
+                sentX = curX
+                sentY = curY
+                onShift(curX, curY)
+            }
+
+            if (abs(tgtX - curX) > 0.001f || abs(tgtY - curY) > 0.001f) {
+                schedule()
+            }
+        }
+    }
+
+    private fun schedule() {
+        if (scheduled || !running) return
+
+        scheduled = true
+        Choreographer.getInstance().postFrameCallback(frame)
+    }
 
     fun start() {
         if (running) return
@@ -76,7 +114,10 @@ internal class ParallaxTilt(
         if (!running) return
 
         running = false
+        scheduled = false
+
         sensorManager.unregisterListener(this)
+        Choreographer.getInstance().removeFrameCallback(frame)
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -105,14 +146,10 @@ internal class ParallaxTilt(
         if (INVERT_X) tx = -tx
         if (INVERT_Y) ty = -ty
 
-        curX += (tx - curX) * SMOOTHING
-        curY += (ty - curY) * SMOOTHING
+        tgtX = tx
+        tgtY = ty
 
-        if (abs(curX - sentX) > MIN_DELTA || abs(curY - sentY) > MIN_DELTA) {
-            sentX = curX
-            sentY = curY
-            onShift(curX, curY)
-        }
+        schedule()
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit

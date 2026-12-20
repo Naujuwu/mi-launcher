@@ -111,6 +111,14 @@ class MainActivity : Activity() {
         parallax = ParallaxTilt(this) { nx, ny ->
             LiquidGlass.setParallax(nx, ny)
             home.invalidate()
+
+            // El cristal de los widgets se dibuja en su propia capa (detrás
+            // del inicio): si no se redibuja, refracta el fondo en su posición
+            // anterior y parece que va con retraso
+            if (::widgets.isInitialized) {
+                widgets.layer.invalidate()
+                widgets.root.dragOverlay.invalidate()
+            }
         }
     }
 
