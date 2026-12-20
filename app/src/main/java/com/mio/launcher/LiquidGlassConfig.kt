@@ -10,8 +10,8 @@ internal enum class GlassQualityProfile {
  */
 internal data class LiquidGlassConfig(
     val cornerRadiusDp: Float = 38f,
-    val bevelDp: Float = 26f,
-    val refractionDp: Float = 16f,
+    val bevelDp: Float = 22f,
+    val refractionDp: Float = 9f,
     val dockBlurRadiusDp: Float = 3f,
     val surfaceBlurRadiusDp: Float = 2.5f,
     val edgeWidthDp: Float = 1.4f,
@@ -24,9 +24,9 @@ internal data class LiquidGlassConfig(
     val surfaceBevelScale: Float = 0.50f,
     val surfaceBevelMinDp: Float = 5f,
     val surfaceBevelMaxDp: Float = 22f,
-    val surfaceRefractionScale: Float = 0.30f,
+    val surfaceRefractionScale: Float = 0.24f,
     val surfaceRefractionMinDp: Float = 4f,
-    val surfaceRefractionMaxDp: Float = 11f,
+    val surfaceRefractionMaxDp: Float = 8f,
     val blurSamples: Float = 8f,
     val blurRadiusScale: Float = 0.90f,
     val refractionScale: Float = 0.90f,
@@ -35,7 +35,7 @@ internal data class LiquidGlassConfig(
     // Stage 5: restrained optical dispersion and directional edge lighting.
     // Dispersion is expressed in shader pixels to avoid density-dependent
     // overstatement on high-density displays.
-    val chromaticDispersionPx: Float = 0.30f,
+    val chromaticDispersionPx: Float = 0.20f,
     val fresnelStrength: Float = 0.09f,
     val lightDirectionX: Float = -0.6f,
     val lightDirectionY: Float = -0.8f,

@@ -59,11 +59,11 @@ const float INNER = 0.1;
 const float CAUSTIC = 0.08;
 const float LEAN = 0.4;
 // 0 = luz de borde blanca; 1 = del color de lo que hay debajo
-const float RIM_TINT = 0.8;
+const float RIM_TINT = 0.5;
 // Luz tenue en la cara opuesta a la luz (iOS 26 ilumina ambos lados)
 const float RIM_OPP = 0.55;
 // Brillo suave dentro del bisel, donde más se nota la refracción
-const float BEVEL_GLOW = 0.05;
+const float BEVEL_GLOW = 0.03;
 // Curvatura de la lente: mayor = refracción más concentrada en el borde
 const float LENS_POW = 1.5;
 // Peso del filo fino del borde
@@ -155,7 +155,10 @@ half4 main(float2 p) {
     // contenido de DENTRO de la forma (comprimido hacia el borde), nunca de
     // fuera
     float bandT = clamp(-dist / BEVEL_DU, 0.0, 1.0);
-    float lens = pow(1.0 - sstep(0.0, 1.0, bandT), LENS_POW);
+    // max(): pow(0, y) no está definido en todas las GPU y dejaba el
+    // centro plano de las superficies en negro
+    float lens = pow(max(1.0 - sstep(0.0, 1.0, bandT), 0.0001), LENS_POW);
+    lens = lens * step(0.0002, 1.0 - sstep(0.0, 1.0, bandT));
     float2 shifted = p - sdfDir * strength * lens;
     float blurPx = blurR * mix(bodyBlur, 1.0, pow(edge, 1.3));
     float4 col = blurDisc(shifted, blurPx);
@@ -181,9 +184,11 @@ half4 main(float2 p) {
     // Color de la luz de borde: el de lo que hay debajo, normalizado al
     // máximo (conserva el tono y lo lleva a brillo pleno). Sobre negro, blanco
     float mx = max(max(col.r, col.g), col.b);
-    float3 rimBase = mx > 0.08
-        ? clamp(col.rgb / mx, 0.0, 1.0)
-        : float3(1.0);
+    float3 rimBase = mix(
+        float3(1.0),
+        clamp(col.rgb / max(mx, 0.08), 0.0, 1.0),
+        step(0.08, mx)
+    );
     float3 rimTone = mix(float3(1.0), rimBase, RIM_TINT);
 
     // Reflejo superior
@@ -244,7 +249,8 @@ half4 main(float2 p) {
     glass += rimCol * (rimLine * rimShape * rimK + fres);
 
     // Brillo interior del bisel
-    float innerGlow = pow(1.0 - sstep(0.0, 0.55, bandT), 2.0) * BEVEL_GLOW;
+    float glowK = 1.0 - sstep(0.0, 0.55, bandT);
+    float innerGlow = glowK * glowK * BEVEL_GLOW;
     glass += rimTone * innerGlow *
         (0.55 * up + 0.35 * down + 0.2 * left + 0.2 * right);
 
