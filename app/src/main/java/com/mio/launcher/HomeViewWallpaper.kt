@@ -27,6 +27,9 @@ import kotlin.math.roundToInt
 // Desenfoque del wallpaper en Search y App Library (súbelo o bájalo aquí)
 private const val BACKDROP_BLUR_DP = 24f
 
+// Desenfoque del wallpaper SOLO en App Library (0 = fondo nítido)
+private const val LIBRARY_BACKDROP_BLUR_DP = 0f
+
 // Único sitio que decide el desenfoque del wallpaper: se calcula una vez por
 // fotograma y gana el más fuerte, así dos pantallas no se pisan (parpadeo)
 internal fun HomeView.syncWallpaperBlur() {
@@ -48,7 +51,8 @@ internal fun HomeView.syncWallpaperBlur() {
 
     view.setBlur(
         maxOf(
-            BACKDROP_BLUR_DP * maxOf(library, search.t),
+            LIBRARY_BACKDROP_BLUR_DP * library,
+            BACKDROP_BLUR_DP * search.t,
             FOLDER_BLUR_DP * folder,
             26f * StackEditState.blur
         )
