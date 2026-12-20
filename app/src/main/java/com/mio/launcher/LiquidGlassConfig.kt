@@ -35,7 +35,7 @@ internal data class LiquidGlassConfig(
     // Stage 5: restrained optical dispersion and directional edge lighting.
     // Dispersion is expressed in shader pixels to avoid density-dependent
     // overstatement on high-density displays.
-    val chromaticDispersionPx: Float = 0.20f,
+    val chromaticDispersionPx: Float = 0.12f,
     val fresnelStrength: Float = 0.09f,
     val lightDirectionX: Float = -0.6f,
     val lightDirectionY: Float = -0.8f,

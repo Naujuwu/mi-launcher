@@ -68,9 +68,9 @@ const float BEVEL_GLOW = 0.03;
 const float LENS_POW = 1.2;
 // Refracción extra en los lados de arriba/abajo (el desplazamiento vertical
 // se nota menos que el horizontal sobre un fondo liso)
-const float ANISO = 0.7;
+const float ANISO = 0.5;
 // Pliegue en el filo: el contenido se comprime justo en el borde
-const float FOLD = 0.5;
+const float FOLD = 0.3;
 // Peso del filo fino del borde
 const float HAIR_GAIN = 0.6;
 
@@ -162,11 +162,19 @@ half4 main(float2 p) {
     float bandT = clamp(-dist / BEVEL_DU, 0.0, 1.0);
     // max(): pow(0, y) no está definido en todas las GPU y dejaba el
     // centro plano de las superficies en negro
-    float lens = pow(max(1.0 - sstep(0.0, 1.0, bandT), 0.0001), LENS_POW);
-    lens = lens * step(0.0002, 1.0 - sstep(0.0, 1.0, bandT));
-    float foldK = 1.0 - sstep(0.0, 0.2, bandT);
+    // La lente no pasa de la profundidad del radio de la esquina: más abajo
+    // la dirección del borde cambia de golpe (diagonales) y salían
+    // "cuñas" oscuras en iconos y widgets
+    float lensW = min(BEVEL_DU, r * 0.9);
+    float lensT = clamp(-dist / lensW, 0.0, 1.0);
+    float lensBase = 1.0 - sstep(0.0, 1.0, lensT);
+    float lens = pow(max(lensBase, 0.0001), LENS_POW);
+    lens = lens * step(0.0002, lensBase);
+    float foldK = 1.0 - sstep(0.0, 0.2, lensT);
     lens += FOLD * foldK * foldK;
-    float2 shifted = p - sdfDir * strength * lens *
+    // Y el desplazamiento nunca pasa de una fracción de esa profundidad
+    float lensPx = min(strength, 0.45 * lensW * unit);
+    float2 shifted = p - sdfDir * lensPx * lens *
         (1.0 + ANISO * abs(sdfDir.y));
     float blurPx = blurR * mix(bodyBlur, 1.0, pow(edge, 1.3));
     float4 col = blurDisc(shifted, blurPx);
