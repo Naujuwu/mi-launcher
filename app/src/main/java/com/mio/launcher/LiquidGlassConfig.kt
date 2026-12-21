@@ -10,23 +10,23 @@ internal enum class GlassQualityProfile {
  */
 internal data class LiquidGlassConfig(
     val cornerRadiusDp: Float = 38f,
-    val bevelDp: Float = 22f,
-    val refractionDp: Float = 6f,
+    val bevelDp: Float = 30f,
+    val refractionDp: Float = 9f,
     val dockBlurRadiusDp: Float = 3f,
     val surfaceBlurRadiusDp: Float = 2.5f,
     val edgeWidthDp: Float = 1.4f,
-    val saturation: Float = 1.25f,
+    val saturation: Float = 1.6f,
     val whiteTint: Float = 0.03f,
-    val brightBackgroundDarkening: Float = 0.10f,
+    val brightBackgroundDarkening: Float = 0.06f,
     val specularStrength: Float = 0.17f,
     val edgeBaseHighlight: Float = 0.07f,
     val edgeDirectionalHighlight: Float = 0.34f,
     val surfaceBevelScale: Float = 0.50f,
     val surfaceBevelMinDp: Float = 5f,
-    val surfaceBevelMaxDp: Float = 34f,
-    val surfaceRefractionScale: Float = 0.15f,
+    val surfaceBevelMaxDp: Float = 44f,
+    val surfaceRefractionScale: Float = 0.22f,
     val surfaceRefractionMinDp: Float = 3f,
-    val surfaceRefractionMaxDp: Float = 12f,
+    val surfaceRefractionMaxDp: Float = 15f,
     val blurSamples: Float = 8f,
     val blurRadiusScale: Float = 0.90f,
     val refractionScale: Float = 0.90f,
@@ -35,14 +35,14 @@ internal data class LiquidGlassConfig(
     // Stage 5: restrained optical dispersion and directional edge lighting.
     // Dispersion is expressed in shader pixels to avoid density-dependent
     // overstatement on high-density displays.
-    val chromaticDispersionPx: Float = 0.12f,
+    val chromaticDispersionPx: Float = 0.2f,
     val fresnelStrength: Float = 0.09f,
     val lightDirectionX: Float = -0.6f,
     val lightDirectionY: Float = -0.8f,
     val lightIntensity: Float = 0.66f,
 
     // Desenfoque del interior respecto al del borde (0 = nítido)
-    val bodyBlur: Float = 0.35f
+    val bodyBlur: Float = 0.25f
 ) {
     /**
      * Nivel de cristal Clear (0) ↔ Tinted (1). En GLASS_LEVEL_DEFAULT se
@@ -61,7 +61,7 @@ internal data class LiquidGlassConfig(
             whiteTint = glassCurve(0f, whiteTint, 0.30f, l),
             brightBackgroundDarkening =
                 glassCurve(0.04f, brightBackgroundDarkening, 0.30f, l),
-            saturation = glassCurve(1.25f, saturation, 1.1f, l),
+            saturation = glassCurve(1.7f, saturation, 1.3f, l),
             specularStrength = glassCurve(0.19f, specularStrength, 0.12f, l)
         )
     }
