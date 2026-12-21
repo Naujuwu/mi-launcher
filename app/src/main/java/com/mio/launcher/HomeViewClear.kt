@@ -56,16 +56,18 @@ internal object ClearStyle {
         w: Float,
         h: Float,
         realGlass: Boolean,
-        alpha: Float
+        alpha: Float,
+        veil: Float = 1f
     ) {
         val k = alpha.coerceIn(0f, 1f)
+        val kv = k * veil
 
         tileFill.shader = LinearGradient(
             0f, top, 0f, top + h,
             if (realGlass) {
-                intArrayOf(a(0x30FFFFFF, k), a(0x1AFFFFFF, k))
+                intArrayOf(a(0x30FFFFFF, kv), a(0x1AFFFFFF, kv))
             } else {
-                intArrayOf(a(0x59FFFFFF, k), a(0x33FFFFFF, k))
+                intArrayOf(a(0x59FFFFFF, kv), a(0x33FFFFFF, kv))
             },
             null,
             Shader.TileMode.CLAMP
@@ -397,13 +399,9 @@ internal object ClearStyle {
             return float4(float3(s.rgb) / sa, 0.0);
         }
 
-        float3 unp(float2 q) {
-            half4 s = content.eval(q);
-            float a = float(s.a);
-
-            if (a < 0.003) return bgCol;
-
-            return float3(s.rgb) / a;
+        // Qué tan distinto es el vecino: si está vacío cuenta como el fondo
+        float nd(float4 n, float3 u, float emptyD) {
+            return n.w > 0.5 ? emptyD : distance(u, n.xyz);
         }
 
         half4 main(float2 p) {
@@ -413,52 +411,51 @@ internal object ClearStyle {
             if (a < 0.003) return half4(0.0);
 
             float3 u = float3(c.rgb) / a;
-            float k = 1.0;
-            float e = R * 0.7071;
 
-            if (hasBg < 0.5) {
-                // Sin fondo propio detectado (la medición puede fallar si el
-                // widget aún carga): antes TODO lo opaco se volvía blanco y
-                // el widget quedaba como un bloque blanco. Ahora los paneles
-                // lisos (rodeados de lo mismo) quedan transparentes y solo
-                // se dibujan bordes, textos e iconos
-                float4 n0 = nb(p + float2(R, 0.0), u);
-                float4 n1 = nb(p - float2(R, 0.0), u);
-                float4 n2 = nb(p + float2(0.0, R), u);
-                float4 n3 = nb(p - float2(0.0, R), u);
-                float4 n4 = nb(p + float2(e, e), u);
-                float4 n5 = nb(p - float2(e, e), u);
-                float4 n6 = nb(p + float2(e, -e), u);
-                float4 n7 = nb(p + float2(-e, e), u);
+            // Radio de análisis (4 dp): más pequeño que el de antes para que
+            // no se contagien las letras vecinas
+            float r = R * 0.8;
+            float e = r * 0.7071;
 
-                float edge = max(
-                    max(max(n0.w, n1.w), max(n2.w, n3.w)),
-                    max(max(n4.w, n5.w), max(n6.w, n7.w))
-                );
+            float4 n0 = nb(p + float2(r, 0.0), u);
+            float4 n1 = nb(p - float2(r, 0.0), u);
+            float4 n2 = nb(p + float2(0.0, r), u);
+            float4 n3 = nb(p - float2(0.0, r), u);
+            float4 n4 = nb(p + float2(e, e), u);
+            float4 n5 = nb(p - float2(e, e), u);
+            float4 n6 = nb(p + float2(e, -e), u);
+            float4 n7 = nb(p + float2(-e, e), u);
 
-                float3 avg0 = (
-                    n0.xyz + n1.xyz + n2.xyz + n3.xyz +
-                    n4.xyz + n5.xyz + n6.xyz + n7.xyz
-                ) / 8.0;
+            // Un vecino vacío cuenta como "muy distinto" si no hay fondo, o
+            // como el fondo del widget si lo hay
+            float emptyD = hasBg > 0.5 ? distance(u, bgCol) : 1.0;
 
-                k = max(edge, smoothstep(0.03, 0.14, distance(u, avg0)));
-            }
+            float d0 = nd(n0, u, emptyD);
+            float d1 = nd(n1, u, emptyD);
+            float d2 = nd(n2, u, emptyD);
+            float d3 = nd(n3, u, emptyD);
+            float d4 = nd(n4, u, emptyD);
+            float d5 = nd(n5, u, emptyD);
+            float d6 = nd(n6, u, emptyD);
+            float d7 = nd(n7, u, emptyD);
+
+            float mean = (d0 + d1 + d2 + d3 + d4 + d5 + d6 + d7) / 8.0;
+            float mx = max(
+                max(max(d0, d1), max(d2, d3)),
+                max(max(d4, d5), max(d6, d7))
+            );
+
+            // Marca fina (texto, icono, trazo): casi todo su entorno es
+            // distinto. Un borde recto de un panel grande tiene solo la mitad
+            // distinta y un panel liso ninguno: esos quedan transparentes y
+            // ya no salen contornos dobles ni halos alrededor de los textos
+            float feature = smoothstep(0.45, 0.68, mean / max(mx, 0.001)) *
+                smoothstep(0.06, 0.16, mx);
+
+            float k = feature;
 
             if (hasBg > 0.5) {
-                float3 avg = (
-                    unp(p + float2(R, 0.0)) + unp(p - float2(R, 0.0)) +
-                    unp(p + float2(0.0, R)) + unp(p - float2(0.0, R)) +
-                    unp(p + float2(e, e)) + unp(p - float2(e, e)) +
-                    unp(p + float2(e, -e)) + unp(p + float2(-e, e))
-                ) / 8.0;
-
-                // Se aparta del fondo del widget Y de lo que tiene alrededor:
-                // paneles grandes (gráficas...) quedan transparentes y solo
-                // se ven sus marcas, textos e iconos
-                float d1 = distance(u, bgCol);
-                float d2 = distance(u, avg);
-
-                k = smoothstep(0.07, 0.26, d1) * smoothstep(0.03, 0.14, d2);
+                k *= smoothstep(0.05, 0.18, distance(u, bgCol));
             }
 
             float oa = clamp(a * k * 1.15, 0.0, 1.0);
