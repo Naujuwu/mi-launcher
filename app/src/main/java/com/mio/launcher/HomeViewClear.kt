@@ -383,6 +383,15 @@ internal object ClearStyle {
         uniform float R;
         uniform float2 size;
 
+        float3 unp(float2 q, float3 bg) {
+            half4 s = content.eval(q);
+            float a = float(s.a);
+
+            if (a < 0.003) return bg;
+
+            return float3(s.rgb) / a;
+        }
+
         half4 main(float2 p) {
             half4 c = content.eval(p);
             float a = float(c.a);
@@ -394,9 +403,11 @@ internal object ClearStyle {
             float3 bg = bgCol;
             float hb = hasBg;
 
-            // Respaldo: si la medición del fondo falló (el widget aún cargaba),
-            // el fondo se lee aquí mismo, de 4 puntos junto a los bordes. Si
-            // los 4 son opacos y del mismo color, ese es el fondo del widget
+            // Respaldo: si la medición del fondo falló (el widget aún cargaba)
+            // antes TODO lo dibujado se volvía blanco y el widget quedaba como
+            // un bloque blanco. Ahora el fondo se lee aquí mismo, de 4 puntos
+            // junto a los bordes: si son opacos y del mismo color, ese es el
+            // fondo del widget
             if (hb < 0.5) {
                 float ins = R * 0.9;
 
@@ -429,16 +440,24 @@ internal object ClearStyle {
                 }
             }
 
-            // Todo en blanco, con tanta intensidad como contraste tenga con
-            // el fondo del widget: el texto y los iconos salen blancos, los
-            // paneles quedan como un velo y el fondo propio desaparece (se ve
-            // el cristal). Sin fondo propio todo lo dibujado va en blanco.
-            // Solo se mira el color de cada punto (no sus vecinos), así los
-            // trazos gruesos de las letras no se cortan
             float k = 1.0;
 
             if (hb > 0.5) {
-                k = smoothstep(0.10, 1.2, distance(u, bg));
+                float e = R * 0.7071;
+                float3 avg = (
+                    unp(p + float2(R, 0.0), bg) + unp(p - float2(R, 0.0), bg) +
+                    unp(p + float2(0.0, R), bg) + unp(p - float2(0.0, R), bg) +
+                    unp(p + float2(e, e), bg) + unp(p - float2(e, e), bg) +
+                    unp(p + float2(e, -e), bg) + unp(p + float2(-e, e), bg)
+                ) / 8.0;
+
+                // Se aparta del fondo del widget Y de lo que tiene alrededor:
+                // paneles grandes (gráficas...) quedan transparentes y solo
+                // se ven sus marcas, textos e iconos
+                float d1 = distance(u, bg);
+                float d2 = distance(u, avg);
+
+                k = smoothstep(0.07, 0.26, d1) * smoothstep(0.03, 0.14, d2);
             }
 
             float oa = clamp(a * k * 1.15, 0.0, 1.0);

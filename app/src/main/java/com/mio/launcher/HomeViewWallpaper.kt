@@ -24,11 +24,21 @@ import kotlin.math.roundToInt
  * exactamente lo que se ve. Si el cristal no está listo (sin permiso de
  * archivos, Android < 13...) no dibuja nada y se ve el fondo del sistema.
  */
-// Desenfoque del wallpaper en Search y App Library (súbelo o bájalo aquí)
-private const val BACKDROP_BLUR_DP = 24f
+// Desenfoque del wallpaper en Spotlight y en la lista de App Library
+// (súbelo o bájalo aquí; antes 24, ahora un poco menos)
+private const val BACKDROP_BLUR_DP = 18f
 
-// Desenfoque del wallpaper SOLO en App Library (0 = fondo nítido)
+// Desenfoque del wallpaper SOLO en la pantalla principal de App Library
+// (0 = fondo nítido)
 private const val LIBRARY_BACKDROP_BLUR_DP = 0f
+
+// Velo oscuro de Spotlight sobre el fondo desenfocado; la lista de App
+// Library lleva el mismo
+internal const val BACKDROP_SCRIM = 0.18f
+
+// 0 → 1 mientras se abre la lista alfabética / búsqueda de App Library.
+// Suaviza el cambio para que el fondo no salte de nítido a desenfocado
+internal var libListBlurT = 0f
 
 // Único sitio que decide el desenfoque del wallpaper: se calcula una vez por
 // fotograma y gana el más fuerte, así dos pantallas no se pisan (parpadeo)
@@ -49,9 +59,20 @@ internal fun HomeView.syncWallpaperBlur() {
         0f
     }
 
+    // Lista alfabética (búsqueda) de App Library: mismo desenfoque que Spotlight
+    val listTarget = if (lib.open == LIB_ALL) 1f else 0f
+
+    if (kotlin.math.abs(libListBlurT - listTarget) > 0.01f) {
+        libListBlurT += (listTarget - libListBlurT) * 0.3f
+        invalidate()
+    } else {
+        libListBlurT = listTarget
+    }
+
     view.setBlur(
         maxOf(
             LIBRARY_BACKDROP_BLUR_DP * library,
+            BACKDROP_BLUR_DP * library * libListBlurT,
             BACKDROP_BLUR_DP * search.t,
             FOLDER_BLUR_DP * folder,
             26f * StackEditState.blur

@@ -429,7 +429,7 @@ private val sLoc = IntArray(2)
 private val sBmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
 // Desenfoque (sigma, dp) y saturación del fondo, como el Spotlight de iOS
-private const val S_BLUR_DP = 24f
+private const val S_BLUR_DP = 18f
 private const val S_SATURATION = 1.35f
 
 // Cuánto baja el contenido de arriba (cabecera y panel), en dp
@@ -3332,7 +3332,7 @@ internal fun HomeView.drawSearch(c: Canvas, t: Float) {
 
     // Velo ligero sobre el fondo desenfocado
     val scrim = when {
-        own -> 0.18f
+        own -> BACKDROP_SCRIM
         s.blurOk && !s.ownBlur -> 0.30f
         else -> 0.62f
     }

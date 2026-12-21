@@ -910,11 +910,24 @@ private fun HomeView.libEnsureMasks(areaTop: Float) {
     lib.maskEnd = holdEnd
 }
 
+private val libScrimPaint = Paint()
+
 internal fun HomeView.drawLibrary(c: Canvas, offX: Float) {
     val w = width.toFloat()
     val h = height.toFloat()
 
     lib.hits.clear()
+
+    // Lista alfabética: mismo velo oscuro que Spotlight sobre el fondo
+    // desenfocado
+    if (libListBlurT > 0.01f) {
+        libScrimPaint.color = Color.argb(
+            (255 * BACKDROP_SCRIM * libListBlurT).toInt().coerceIn(0, 255),
+            0, 0, 0
+        )
+
+        c.drawRect(offX, 0f, offX + w, h, libScrimPaint)
+    }
 
     // Cuánto de la biblioteca está a la vista mientras entra (0 → 1)
     libEnter = if (Motion.enabled()) {
