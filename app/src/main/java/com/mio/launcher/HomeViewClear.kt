@@ -443,21 +443,21 @@ internal object ClearStyle {
             float k = 1.0;
 
             if (hb > 0.5) {
-                // Antes también se exigía que el píxel se apartara de lo que
-                // tenía alrededor (media de 8 puntos a distancia R). Eso
-                // dejaba solo el CONTORNO de todo lo grueso: textos grandes
-                // huecos y con doble línea, y portadas o imágenes reducidas
-                // a su silueta con borde. Ahora solo cuenta cuánto se aparta
-                // del fondo del widget, de forma continua: el texto y los
-                // iconos (mucho contraste) quedan llenos y las imágenes
-                // conservan su detalle en blanco; lo de poco contraste
-                // (paneles, gráficas) queda tenue en vez de desaparecer
+                float e = R * 0.7071;
+                float3 avg = (
+                    unp(p + float2(R, 0.0), bg) + unp(p - float2(R, 0.0), bg) +
+                    unp(p + float2(0.0, R), bg) + unp(p - float2(0.0, R), bg) +
+                    unp(p + float2(e, e), bg) + unp(p - float2(e, e), bg) +
+                    unp(p + float2(e, -e), bg) + unp(p + float2(-e, e), bg)
+                ) / 8.0;
+
+                // Se aparta del fondo del widget Y de lo que tiene alrededor:
+                // paneles grandes (gráficas...) quedan transparentes y solo
+                // se ven sus marcas, textos e iconos
                 float d1 = distance(u, bg);
+                float d2 = distance(u, avg);
 
-                float present = smoothstep(0.07, 0.26, d1);
-                float strength = mix(0.12, 1.0, smoothstep(0.10, 0.50, d1));
-
-                k = present * strength;
+                k = smoothstep(0.07, 0.26, d1) * smoothstep(0.03, 0.14, d2);
             }
 
             float oa = clamp(a * k * 1.15, 0.0, 1.0);
@@ -479,6 +479,9 @@ internal object ClearStyle {
     )
 
     private val applied = WeakHashMap<ViewGroup, Applied>()
+
+    // PRUEBA: false = los widgets se ven con sus colores, sin el filtro Clear
+    private const val WIDGET_FILTER = false
 
     private fun buildEffect(
         a: Applied,
@@ -503,7 +506,7 @@ internal object ClearStyle {
      * al instante el último estilo conocido de ese widget.
      */
     fun restyleNow(host: ViewGroup) {
-        if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (!WIDGET_FILTER || !enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
 
         val old = applied[host] ?: return
         val child = host.getChildAt(0) ?: return
@@ -530,7 +533,7 @@ internal object ClearStyle {
     fun applyWidget(host: ViewGroup) {
         val child = host.getChildAt(0)
 
-        if (!enabled) {
+        if (!enabled || !WIDGET_FILTER) {
             applied.remove(host)
 
             child?.setLayerType(View.LAYER_TYPE_NONE, null)
