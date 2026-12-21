@@ -684,10 +684,26 @@ internal class WidgetLayer(
         if (!ClearStyle.enabled) return
 
         val home = w.home
-        val v = item.view ?: return
 
         if (item.stackLeader >= 0) return
-        if (v.visibility != View.VISIBLE || !w.baseRect(item, dr)) return
+
+        // La placa es de la pila entera: antes solo se dibujaba si el widget
+        // visible era el líder, y al mostrar otro miembro de la pila (p. ej.
+        // SleepTime o Explore) se quedaba sin fondo de cristal
+        var a = 0f
+
+        if (item.stack.size > 1) {
+            // No depende de qué miembro esté visible ni de su alfa: la placa
+            // es de la pila y siempre se dibuja entera
+            a = 1f
+        } else {
+            val sv = item.view
+
+            if (sv != null && sv.visibility == View.VISIBLE) a = sv.alpha
+        }
+
+        if (a < 0.02f) return
+        if (!w.baseRect(item, dr)) return
 
         val shift = w.pageShift(item)
 
@@ -708,10 +724,6 @@ internal class WidgetLayer(
         val path = widgetShape(width, height, radius)
 
         path.offset(left, top)
-
-        val a = v.alpha
-
-        if (a < 0.02f) return
 
         val layer = if (a < 0.99f) {
             c.saveLayerAlpha(
