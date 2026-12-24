@@ -87,7 +87,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
     // Tamaño normal de los iconos del inicio
     internal val baseIconSize =
-        (resources.displayMetrics.widthPixels * 0.1624f).toInt().toFloat()
+        (resources.displayMetrics.widthPixels * 0.159f).toInt().toFloat()
 
     // Los iconos se dibujan en el tamaño máximo (iconos grandes) para que no
     // se vean borrosos al crecer
@@ -102,6 +102,29 @@ class HomeView(internal val act: Activity) : View(act) {
     ) 1f else 0f
 
     internal var largeOn = largeP > 0.5f
+
+    // Movimiento del wallpaper con el giroscopio (interruptor en Customize)
+    internal var wallpaperMotion =
+        act.getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
+            .getBoolean("wallpaperMotion", true)
+        private set
+
+    // MainActivity arranca o detiene el sensor
+    internal var onWallpaperMotion: ((Boolean) -> Unit)? = null
+
+    internal fun changeWallpaperMotion(on: Boolean) {
+        if (on == wallpaperMotion) return
+
+        wallpaperMotion = on
+
+        act.getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("wallpaperMotion", on)
+            .apply()
+
+        onWallpaperMotion?.invoke(on)
+        invalidate()
+    }
     internal var scaleAnimating = false
     private var largeAnim: ValueAnimator? = null
 
@@ -290,7 +313,7 @@ class HomeView(internal val act: Activity) : View(act) {
         textAlign = Paint.Align.CENTER
         textSize = baseIconSize * 0.20f
         typeface = SfFont.medium()
-        letterSpacing = 0.05f
+        letterSpacing = 0.005f
         setShadowLayer(dp(2f), 0f, dp(0.5f), 0x73000000)
     }
 
@@ -308,9 +331,9 @@ class HomeView(internal val act: Activity) : View(act) {
 
     internal val searchText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = dp(11f)
+        textSize = dp(12f)
         typeface = SfFont.medium()
-        letterSpacing = 0.04f
+        letterSpacing = 0.02f
         setShadowLayer(dp(2f), 0f, dp(0.5f), 0x73000000)
     }
 
@@ -1210,7 +1233,7 @@ class HomeView(internal val act: Activity) : View(act) {
         // interior de ~0,0415 del ancho (0,26 del icono) en los cuatro lados
         // y los iconos del Dock alineados con las columnas del inicio. El
         // margen no crece con los iconos grandes (solo crece el icono)
-        val dockPad = baseIconSize * 0.26f
+        val dockPad = baseIconSize * 0.29f
         val dockH = dockIcon + 2f * dockPad
         // Layout nuevo (captura de iOS 26, ancho 1080): los iconos del Dock
         // tienen su propio paso (0,2204 del ancho, ya no van alineados con las
@@ -1226,7 +1249,7 @@ class HomeView(internal val act: Activity) : View(act) {
         )
         // En iOS el Dock queda a 0,0314 del ancho del borde inferior (sobre
         // el indicador de inicio), no por encima de la zona de gestos
-        val dockBottom = h - minOf(bottomInset + dp(4f), w * 0.0314f)
+        val dockBottom = h - minOf(bottomInset + dp(4f), w * 0.043f)
 
         dockRect.set(
             dockSide,
@@ -1250,7 +1273,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
         // Pill de Search: 0,463 del icono de alto, como en iOS 27
         pillH = baseIconSize * 0.461f
-        pillTop = dockRect.top - dp(18f) - pillH
+        pillTop = dockRect.top - w * 0.051f - pillH
 
         pillBorder.shader = LinearGradient(
             0f,
@@ -1275,7 +1298,7 @@ class HomeView(internal val act: Activity) : View(act) {
         // La cuadrícula no cambia con los iconos grandes: se calcula con el
         // Dock de tamaño normal
         val baseDockH = baseIconSize * (1f + 2f * 0.353f)
-        val basePillTop = dockBottom - baseDockH - dp(18f) - pillH
+        val basePillTop = dockBottom - baseDockH - w * 0.051f - pillH
         val availBottom = basePillTop - dp(12f)
         val avail = availBottom - availTop
 

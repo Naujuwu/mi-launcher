@@ -120,6 +120,21 @@ class MainActivity : Activity() {
                 widgets.root.dragOverlay.invalidate()
             }
         }
+
+        // Interruptor "Wallpaper Motion" de Customize
+        home.onWallpaperMotion = { on ->
+            if (on) {
+                parallax?.start()
+            } else {
+                parallax?.stop()
+
+                // El fondo (y el cristal) vuelven al centro
+                LiquidGlass.setParallax(0f, 0f)
+                wallpaperBackdrop?.invalidate()
+                widgets.layer.invalidate()
+                widgets.root.dragOverlay.invalidate()
+            }
+        }
     }
 
     override fun onStart() {
@@ -141,7 +156,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         onScreen = true
-        parallax?.start()
+        if (home.wallpaperMotion) parallax?.start()
 
         if (appsNeedReload()) home.reloadAppsAsync()
 

@@ -66,6 +66,10 @@ internal class CustomizeState {
     var sliderX0 = 0f
     var sliderX1 = 0f
     var dragSlider = false
+
+    // Fila "Wallpaper Motion"
+    val motion = RectF()
+    var pressMotion = false
 }
 
 private val CU_LABELS = arrayOf("Default", "Dark", "Clear", "Tinted")
@@ -205,7 +209,7 @@ private fun HomeView.layoutCustomize(t: Float): Float {
 
     val margin = dp(8f)
     val pw = w - margin * 2f
-    val ph = pw * 0.60f
+    val ph = pw * 0.71f
 
     val bottomGap = margin + min(bottomInset, dp(40f)) * 0.4f
     val restTop = h - bottomGap - ph
@@ -435,6 +439,52 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
 
     // Nivel de cristal: Clear <-> Tinted
     drawLevelSlider(c, left, labelY + pw * 0.135f, pw)
+
+    // Movimiento del wallpaper: activado / desactivado
+    drawMotionRow(c, left, labelY + pw * 0.245f, pw)
+}
+
+private fun HomeView.drawMotionRow(
+    c: Canvas,
+    left: Float,
+    cy: Float,
+    pw: Float
+) {
+    val cs = customize
+
+    cs.motion.set(left + pw * 0.05f, cy - pw * 0.05f, left + pw * 0.95f, cy + pw * 0.055f)
+
+    cuLabel.typeface = SfFont.regular()
+    cuLabel.color = Color.WHITE
+    cuLabel.textAlign = Paint.Align.LEFT
+
+    c.drawText(
+        "Wallpaper Motion",
+        left + pw * 0.08f,
+        cy - (cuLabel.ascent() + cuLabel.descent()) / 2f,
+        cuLabel
+    )
+
+    cuLabel.textAlign = Paint.Align.CENTER
+
+    // Interruptor estilo iOS
+    val sw = pw * 0.14f
+    val sh = pw * 0.066f
+    val x1 = left + pw * 0.92f
+    val x0 = x1 - sw
+
+    cuRect.set(x0, cy - sh / 2f, x1, cy + sh / 2f)
+
+    cuFill.color = if (wallpaperMotion) 0xFF34C759.toInt() else 0x59FFFFFF
+    c.drawRoundRect(cuRect, sh / 2f, sh / 2f, cuFill)
+    cuFill.color = Color.BLACK
+
+    val pad = sh * 0.08f
+    val tw = sw * 0.60f
+    val tl = if (wallpaperMotion) x1 - pad - tw else x0 + pad
+
+    cuRect.set(tl, cy - sh / 2f + pad, tl + tw, cy + sh / 2f - pad)
+    c.drawRoundRect(cuRect, sh / 2f, sh / 2f, cuSolid)
 }
 
 // ── Deslizador de nivel de cristal (Clear <-> Tinted) ──
@@ -963,6 +1013,7 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
         MotionEvent.ACTION_DOWN -> {
             cs.pressToggle = cs.open && cs.toggle.contains(e.x, e.y)
             cs.pressSun = cs.open && cs.sun.contains(e.x, e.y)
+            cs.pressMotion = cs.open && cs.motion.contains(e.x, e.y)
             cs.pressItem = if (cs.open) customizeItemAt(e.x, e.y) else -1
             cs.pressOutside = cs.open && !cs.panel.contains(e.x, e.y)
 
@@ -992,6 +1043,9 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
                     // Dim wallpaper: oscurece el fondo de pantalla
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     setDimWallpaper(!dimOn)
+                } else if (cs.pressMotion && cs.motion.contains(e.x, e.y)) {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    changeWallpaperMotion(!wallpaperMotion)
                 } else if (cs.pressItem >= 0 && hit == cs.pressItem) {
                     if (cs.selected != hit) {
                         cs.selected = hit
