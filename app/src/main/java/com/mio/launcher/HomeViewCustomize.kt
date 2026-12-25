@@ -74,6 +74,10 @@ internal class CustomizeState {
     // Light / Dark / Auto (solo con Clear)
     val tones = Array(3) { RectF() }
     var pressTone = -1
+
+    // Always / Auto (solo con Dark)
+    val modes = Array(2) { RectF() }
+    var pressMode = -1
 }
 
 private val CU_LABELS = arrayOf("Default", "Dark", "Clear", "Tinted")
@@ -167,6 +171,9 @@ internal fun HomeView.openCustomize() {
         cs.selected = iconStyle
     }
 
+    // Con Dark "Auto" sigue marcado Dark aunque ahora se vean los claros
+    if (darkAuto) cs.selected = 1
+
     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
 
     animateCustomize(1f)
@@ -213,7 +220,12 @@ private fun HomeView.layoutCustomize(t: Float): Float {
 
     val margin = dp(8f)
     val pw = w - margin * 2f
-    val ph = pw * (if (cs.selected == 2) 0.82f else 0.71f)
+    // El deslizador y Wallpaper Motion solo están en Default
+    val ph = pw * when (cs.selected) {
+        0 -> 0.71f
+        1, 2 -> 0.58f
+        else -> 0.48f
+    }
 
     val bottomGap = margin + min(bottomInset, dp(40f)) * 0.4f
     val restTop = h - bottomGap - ph
@@ -441,17 +453,55 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
         )
     }
 
-    val extra = if (cs.selected == 2) pw * 0.11f else 0f
-
     for (r in cs.tones) r.setEmpty()
+    for (r in cs.modes) r.setEmpty()
+
+    if (cs.selected == 1) drawDarkModes(c, left, labelY + pw * 0.11f, pw)
 
     if (cs.selected == 2) drawClearTones(c, left, labelY + pw * 0.11f, pw)
 
-    // Nivel de cristal: Clear <-> Tinted
-    drawLevelSlider(c, left, labelY + extra + pw * 0.135f, pw)
+    if (cs.selected == 0) {
+        // Nivel de cristal: Clear <-> Tinted
+        drawLevelSlider(c, left, labelY + pw * 0.135f, pw)
 
-    // Movimiento del wallpaper: activado / desactivado
-    drawMotionRow(c, left, labelY + extra + pw * 0.245f, pw)
+        // Movimiento del wallpaper: activado / desactivado
+        drawMotionRow(c, left, labelY + pw * 0.245f, pw)
+    } else {
+        // Ocultos: tampoco reciben toques
+        cs.slider.setEmpty()
+        cs.motion.setEmpty()
+    }
+}
+
+private fun HomeView.drawDarkModes(
+    c: Canvas,
+    left: Float,
+    cy: Float,
+    pw: Float
+) {
+    val names = arrayOf("Always", "Auto")
+
+    cuLabel.textSize = pw * 0.036f
+
+    for (i in names.indices) {
+        val cx = left + pw * (0.33f + i * 0.34f)
+        val selected = (i == 1) == darkAuto
+        val r = customize.modes[i]
+
+        r.set(cx - pw * 0.165f, cy - pw * 0.05f, cx + pw * 0.165f, cy + pw * 0.05f)
+
+        if (selected) c.drawRoundRect(r, r.height() / 2f, r.height() / 2f, cuPill)
+
+        cuLabel.typeface = if (selected) SfFont.bold() else SfFont.regular()
+        cuLabel.color = if (selected) Color.WHITE else 0x99FFFFFF.toInt()
+
+        c.drawText(
+            names[i],
+            cx,
+            cy - (cuLabel.ascent() + cuLabel.descent()) / 2f,
+            cuLabel
+        )
+    }
 }
 
 private fun HomeView.drawClearTones(
@@ -1058,6 +1108,8 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
             cs.pressSun = cs.open && cs.sun.contains(e.x, e.y)
             cs.pressTone =
                 if (cs.open) cs.tones.indexOfFirst { it.contains(e.x, e.y) } else -1
+            cs.pressMode =
+                if (cs.open) cs.modes.indexOfFirst { it.contains(e.x, e.y) } else -1
             cs.pressMotion = cs.open && cs.motion.contains(e.x, e.y)
             cs.pressItem = if (cs.open) customizeItemAt(e.x, e.y) else -1
             cs.pressOutside = cs.open && !cs.panel.contains(e.x, e.y)
@@ -1089,6 +1141,11 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     setDimWallpaper(!dimOn)
                 } else if (
+                    cs.pressMode >= 0 && cs.modes[cs.pressMode].contains(e.x, e.y)
+                ) {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    changeDarkAuto(cs.pressMode == 1)
+                } else if (
                     cs.pressTone >= 0 && cs.tones[cs.pressTone].contains(e.x, e.y)
                 ) {
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -1103,6 +1160,9 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
 
                         // Dark: fondo oscuro con el dibujo en sus colores.
                         // Clear: cristal con el dibujo en blanco
+                        // Elegir un estilo empieza siempre sin "Auto"
+                        if (darkAuto) changeDarkAuto(false, apply = false)
+
                         applyIconStyle(if (hit == 1 || hit == 2) hit else 0)
 
                         invalidate()

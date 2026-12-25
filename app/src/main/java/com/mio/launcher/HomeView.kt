@@ -233,6 +233,8 @@ class HomeView(internal val act: Activity) : View(act) {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration?) {
         super.onConfigurationChanged(newConfig)
         updateClearTone()
+
+        if (darkAuto) applyIconStyle(if (systemNight()) 1 else 0)
         invalidate()
     }
 
@@ -252,7 +254,34 @@ class HomeView(internal val act: Activity) : View(act) {
         return appIcon(ri, pm, 0)
     }
 
+    // Dark "Auto": iconos Dark con el tema oscuro del sistema y Default con
+    // el claro. false = "Always"
+    internal var darkAuto =
+        act.getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
+            .getBoolean("darkAuto", false)
+        private set
+
+    private fun systemNight(): Boolean =
+        resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+
+    internal fun changeDarkAuto(auto: Boolean, apply: Boolean = true) {
+        darkAuto = auto
+
+        act.getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("darkAuto", auto)
+            .apply()
+
+        if (apply) applyIconStyle(if (!auto || systemNight()) 1 else 0)
+        invalidate()
+    }
+
     init {
+        // El tema pudo cambiar con el launcher cerrado
+        if (darkAuto) iconStyle = if (systemNight()) 1 else 0
+
         updateClearTone()
         ClearStyle.enabled = iconStyle == 2
         ClearStyle.home = this
