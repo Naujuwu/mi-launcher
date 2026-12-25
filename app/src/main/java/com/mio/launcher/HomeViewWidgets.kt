@@ -741,9 +741,8 @@ internal class WidgetLayer(
             GLASS_KEY_CUSTOMIZE_CLEAR, GLASS_WALLPAPER, 0, path
         )
 
-        // Los widgets no llevan un dibujo opaco como los iconos, así que su
-        // placa lleva un velo más claro para que se lea como cristal
-        ClearStyle.drawTile(c, path, left, top, width, height, ok, 1f, 1.7f)
+        // Velo ahumado y filo de luz propios de los widgets (ref. iOS)
+        ClearStyle.drawWidgetPlate(c, path, left, top, width, height, ok)
 
         if (layer >= 0) c.restoreToCount(layer)
     }

@@ -89,6 +89,52 @@ internal object ClearStyle {
         tileStroke.shader = null
     }
 
+    // Placa de widget como en iOS: cristal ahumado, casi transparente (el
+    // fondo se sigue viendo con su color) y filo de luz solo en las esquinas
+    // de arriba-izquierda y abajo-derecha
+    fun drawWidgetPlate(
+        c: Canvas,
+        path: Path,
+        left: Float,
+        top: Float,
+        w: Float,
+        h: Float,
+        realGlass: Boolean
+    ) {
+        // Sin cristal real hace falta el velo claro de siempre
+        if (!realGlass) {
+            drawTile(c, path, left, top, w, h, false, 1f, 1.7f)
+            return
+        }
+
+        tileFill.shader = LinearGradient(
+            0f, top, 0f, top + h,
+            intArrayOf(0x1A000000, 0x26000000),
+            null,
+            Shader.TileMode.CLAMP
+        )
+
+        c.drawPath(path, tileFill)
+        tileFill.shader = null
+
+        // El recorte deja solo la mitad interior del trazo: filo fino y limpio
+        tileStroke.strokeWidth = (minOf(w, h) * 0.016f).coerceAtLeast(2f)
+        tileStroke.shader = LinearGradient(
+            left, top, left + w, top + h,
+            intArrayOf(
+                0x99FFFFFF.toInt(), 0x1FFFFFFF, 0x14FFFFFF, 0x66FFFFFF
+            ),
+            floatArrayOf(0f, 0.32f, 0.70f, 1f),
+            Shader.TileMode.CLAMP
+        )
+
+        c.save()
+        c.clipPath(path)
+        c.drawPath(path, tileStroke)
+        c.restore()
+        tileStroke.shader = null
+    }
+
     // ───────────── Iconos ─────────────
 
     private fun smooth(x: Float): Float {

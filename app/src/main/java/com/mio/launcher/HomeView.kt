@@ -227,7 +227,10 @@ class HomeView(internal val act: Activity) : View(act) {
         val pm = act.packageManager
         val mode = style
 
-        Thread {
+        // Corta la preparación de fondo para que este cambio vaya primero
+        iconGeneration++
+
+        iconWorker.execute {
             val icons = HashMap<String, Bitmap>()
 
             try {
@@ -258,10 +261,61 @@ class HomeView(internal val act: Activity) : View(act) {
                     apps[pkg] = item
                 }
 
-                reloadApps()
-                invalidate()
+                // Solo cambian los dibujos: no hace falta volver a leer
+                // todas las apps en el hilo principal
+                libBuild()
+                computeGeometry()
+                warmIconStyles()
             }
-        }.start()
+        }
+    }
+
+    // Iconos ya preparados en memoria, por app y estilo: volver a un estilo
+    // es inmediato. La fecha del APK descarta los de versiones anteriores
+    private val iconMemory =
+        java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Bitmap>>()
+
+    private val iconWorker =
+        java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    @Volatile private var iconGeneration = 0
+
+    // Prepara en segundo plano los estilos que no están a la vista
+    private fun warmIconStyles() {
+        val generation = ++iconGeneration
+        val current = iconStyle
+        val pm = act.packageManager
+
+        iconWorker.execute {
+            android.os.Process.setThreadPriority(
+                android.os.Process.THREAD_PRIORITY_BACKGROUND
+            )
+
+            try {
+                val intent = Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER)
+
+                val found = pm.queryIntentActivities(intent, 0)
+                    .filter { it.activityInfo.packageName != act.packageName }
+                    .distinctBy { it.activityInfo.packageName }
+
+                for (style in 0..2) {
+                    if (style == current) continue
+
+                    for (ri in found) {
+                        if (generation != iconGeneration) return@execute
+
+                        appIcon(ri, pm, style)
+                    }
+                }
+            } catch (e: Throwable) {
+                // Lo que falte se prepara al cambiar de estilo
+            } finally {
+                android.os.Process.setThreadPriority(
+                    android.os.Process.THREAD_PRIORITY_DEFAULT
+                )
+            }
+        }
     }
 
     // Opacidad de las etiquetas (se ocultan con los iconos grandes)
@@ -1048,6 +1102,7 @@ class HomeView(internal val act: Activity) : View(act) {
                 if (fresh != null) {
                     applyApps(fresh)
                     invalidate()
+                    warmIconStyles()
                 }
 
                 if (reloadAgain) {
@@ -1173,8 +1228,15 @@ class HomeView(internal val act: Activity) : View(act) {
         }
         val file = File(dir, "$pkg@$stamp@$iconPx@$buildStamp@$tag.png")
 
+        val key = "$pkg@$tag"
+
+        iconMemory[key]?.let { if (it.first == stamp) return it.second }
+
         // Un archivo a medias o dañado se descarta y el icono se vuelve a dibujar
-        if (stamp != 0L) IconDisk.read(file)?.let { return it }
+        if (stamp != 0L) IconDisk.read(file)?.let {
+            iconMemory[key] = stamp to it
+            return it
+        }
 
         var bmp = IconRenderer.roundedIcon(
             ri.loadIcon(pm), iconPx, squircle, style == 1
@@ -1190,6 +1252,8 @@ class HomeView(internal val act: Activity) : View(act) {
         }
 
         if (stamp != 0L) {
+            iconMemory[key] = stamp to bmp
+
             try {
                 dir.mkdirs()
 
