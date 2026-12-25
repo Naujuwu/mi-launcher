@@ -26,6 +26,9 @@ internal object ClearStyle {
     // true mientras el estilo Clear está activo (lo fija HomeView)
     @Volatile var enabled = false
 
+    // true = variante Clear Dark (cristal oscurecido)
+    @Volatile var dark = false
+
     // El inicio, para dibujar cristal líquido dentro de los widgets
     @Volatile var home: HomeView? = null
 
@@ -60,7 +63,9 @@ internal object ClearStyle {
 
         tileFill.shader = LinearGradient(
             0f, top, 0f, top + h,
-            if (realGlass) {
+            if (dark) {
+                intArrayOf(a(0x59000000, k), a(0x73000000, k))
+            } else if (realGlass) {
                 intArrayOf(a(0x30FFFFFF, kv), a(0x1AFFFFFF, kv))
             } else {
                 intArrayOf(a(0x59FFFFFF, kv), a(0x33FFFFFF, kv))
@@ -105,7 +110,8 @@ internal object ClearStyle {
 
         tileFill.shader = LinearGradient(
             0f, top, 0f, top + h,
-            intArrayOf(0x1A000000, 0x26000000),
+            if (dark) intArrayOf(0x66000000, 0x80000000.toInt())
+            else intArrayOf(0x1A000000, 0x26000000),
             null,
             Shader.TileMode.CLAMP
         )
@@ -129,6 +135,14 @@ internal object ClearStyle {
         c.drawPath(path, tileStroke)
         c.restore()
         tileStroke.shader = null
+    }
+
+    private val veilPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x59000000
+    }
+
+    fun drawVeil(c: Canvas, path: Path) {
+        c.drawPath(path, veilPaint)
     }
 
     // ───────────── Iconos ─────────────

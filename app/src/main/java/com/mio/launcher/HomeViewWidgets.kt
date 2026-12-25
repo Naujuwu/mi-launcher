@@ -4521,7 +4521,7 @@ internal class HomeWidgets(
         home.showRenameLabelDialog(
             shown.label.ifEmpty { "Widget" },
             "Widget",
-            pkg?.let { home.apps[it]?.icon },
+            pkg?.let { p -> home.apps[p]?.let { home.listIcon(p, it.icon) } },
             nameOf(shown),
             shown.label.ifEmpty { "Widget" },
             home.store.widgetNames.containsKey(shown.id)

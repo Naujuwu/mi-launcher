@@ -38,6 +38,11 @@ internal fun HomeView.drawFolderIcon(
         squirclePath(left, top, size)
     )
 
+    // Clear Dark: velo oscuro sobre el cristal de la carpeta
+    if (glassOk && clearIcons && ClearStyle.dark) {
+        ClearStyle.drawVeil(c, squirclePath(left, top, size))
+    }
+
     if (!glassOk) {
         folderIconBgPaint.shader = LinearGradient(
             left,

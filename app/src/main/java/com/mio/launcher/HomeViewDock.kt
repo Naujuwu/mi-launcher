@@ -315,6 +315,18 @@ internal fun HomeView.drawDock(c: Canvas) {
 }
 
 internal fun HomeView.drawDockIcons(c: Canvas) {
+    // Clear Dark: también se oscurece el cristal del dock
+    if (clearIcons && ClearStyle.dark) {
+        val rad = dockCornerRadius()
+
+        ClearStyle.drawVeil(
+            c,
+            android.graphics.Path().apply {
+                addRoundRect(dockRect, rad, rad, android.graphics.Path.Direction.CW)
+            }
+        )
+    }
+
     for (i in 0 until 4) {
         val slot = store.dock[i] ?: continue
 

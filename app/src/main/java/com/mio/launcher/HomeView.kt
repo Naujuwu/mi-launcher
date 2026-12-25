@@ -202,7 +202,58 @@ class HomeView(internal val act: Activity) : View(act) {
     internal val darkIcons: Boolean get() = iconStyle == 1
     internal val clearIcons: Boolean get() = iconStyle == 2
 
+    // Variante de Clear: 0 Light, 1 Dark, 2 Auto (sigue el tema del sistema)
+    internal var clearTone =
+        act.getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
+            .getInt("clearTone", 0)
+        private set
+
+    internal fun updateClearTone() {
+        val night = resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+
+        ClearStyle.dark = clearTone == 1 || (clearTone == 2 && night)
+    }
+
+    internal fun changeClearTone(tone: Int) {
+        if (tone == clearTone) return
+
+        clearTone = tone
+
+        act.getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putInt("clearTone", tone)
+            .apply()
+
+        updateClearTone()
+        invalidate()
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration?) {
+        super.onConfigurationChanged(newConfig)
+        updateClearTone()
+        invalidate()
+    }
+
+    // Icono a color para listas claras (hoja de widgets): el dibujo blanco de
+    // Clear no se ve sobre fondo blanco
+    internal fun listIcon(pkg: String, current: Bitmap): Bitmap {
+        if (!clearIcons) return current
+
+        iconMemory["$pkg@l"]?.let { return it.second }
+
+        val pm = act.packageManager
+        val intent = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .setPackage(pkg)
+        val ri = pm.queryIntentActivities(intent, 0).firstOrNull() ?: return current
+
+        return appIcon(ri, pm, 0)
+    }
+
     init {
+        updateClearTone()
         ClearStyle.enabled = iconStyle == 2
         ClearStyle.home = this
     }

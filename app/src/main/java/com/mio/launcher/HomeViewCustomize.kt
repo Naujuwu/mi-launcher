@@ -70,6 +70,10 @@ internal class CustomizeState {
     // Fila "Wallpaper Motion"
     val motion = RectF()
     var pressMotion = false
+
+    // Light / Dark / Auto (solo con Clear)
+    val tones = Array(3) { RectF() }
+    var pressTone = -1
 }
 
 private val CU_LABELS = arrayOf("Default", "Dark", "Clear", "Tinted")
@@ -209,7 +213,7 @@ private fun HomeView.layoutCustomize(t: Float): Float {
 
     val margin = dp(8f)
     val pw = w - margin * 2f
-    val ph = pw * 0.71f
+    val ph = pw * (if (cs.selected == 2) 0.82f else 0.71f)
 
     val bottomGap = margin + min(bottomInset, dp(40f)) * 0.4f
     val restTop = h - bottomGap - ph
@@ -437,11 +441,48 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
         )
     }
 
+    val extra = if (cs.selected == 2) pw * 0.11f else 0f
+
+    for (r in cs.tones) r.setEmpty()
+
+    if (cs.selected == 2) drawClearTones(c, left, labelY + pw * 0.11f, pw)
+
     // Nivel de cristal: Clear <-> Tinted
-    drawLevelSlider(c, left, labelY + pw * 0.135f, pw)
+    drawLevelSlider(c, left, labelY + extra + pw * 0.135f, pw)
 
     // Movimiento del wallpaper: activado / desactivado
-    drawMotionRow(c, left, labelY + pw * 0.245f, pw)
+    drawMotionRow(c, left, labelY + extra + pw * 0.245f, pw)
+}
+
+private fun HomeView.drawClearTones(
+    c: Canvas,
+    left: Float,
+    cy: Float,
+    pw: Float
+) {
+    val names = arrayOf("Light", "Dark", "Auto")
+
+    cuLabel.textSize = pw * 0.036f
+
+    for (i in names.indices) {
+        val cx = left + pw * (0.29f + i * 0.21f)
+        val selected = i == clearTone
+        val r = customize.tones[i]
+
+        r.set(cx - pw * 0.095f, cy - pw * 0.048f, cx + pw * 0.095f, cy + pw * 0.048f)
+
+        if (selected) c.drawRoundRect(r, r.height() / 2f, r.height() / 2f, cuPill)
+
+        cuLabel.typeface = if (selected) SfFont.bold() else SfFont.regular()
+        cuLabel.color = if (selected) Color.WHITE else 0x99FFFFFF.toInt()
+
+        c.drawText(
+            names[i],
+            cx,
+            cy - (cuLabel.ascent() + cuLabel.descent()) / 2f,
+            cuLabel
+        )
+    }
 }
 
 private fun HomeView.drawMotionRow(
@@ -865,6 +906,8 @@ private fun HomeView.drawStyleIcon(
 
         cuFill.shader = null
 
+        if (ClearStyle.dark) ClearStyle.drawVeil(c, squirclePath(left, top, size))
+
         cuStroke.strokeWidth = dp(1f)
         cuStroke.color = if (iconGlass) 0x59FFFFFF else 0x8CFFFFFF.toInt()
         c.drawPath(squirclePath(left, top, size), cuStroke)
@@ -1013,6 +1056,8 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
         MotionEvent.ACTION_DOWN -> {
             cs.pressToggle = cs.open && cs.toggle.contains(e.x, e.y)
             cs.pressSun = cs.open && cs.sun.contains(e.x, e.y)
+            cs.pressTone =
+                if (cs.open) cs.tones.indexOfFirst { it.contains(e.x, e.y) } else -1
             cs.pressMotion = cs.open && cs.motion.contains(e.x, e.y)
             cs.pressItem = if (cs.open) customizeItemAt(e.x, e.y) else -1
             cs.pressOutside = cs.open && !cs.panel.contains(e.x, e.y)
@@ -1043,6 +1088,11 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
                     // Dim wallpaper: oscurece el fondo de pantalla
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     setDimWallpaper(!dimOn)
+                } else if (
+                    cs.pressTone >= 0 && cs.tones[cs.pressTone].contains(e.x, e.y)
+                ) {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    changeClearTone(cs.pressTone)
                 } else if (cs.pressMotion && cs.motion.contains(e.x, e.y)) {
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     changeWallpaperMotion(!wallpaperMotion)

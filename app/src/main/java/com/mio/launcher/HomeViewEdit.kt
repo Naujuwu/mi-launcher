@@ -1020,7 +1020,7 @@ private fun HomeView.wsLoadApps() {
             val a = apps[pkg] ?: continue
 
             // Respeta el nombre personalizado (modo edición)
-            list.add(WidgetApp(pkg, appName(pkg), a.icon, a.label))
+            list.add(WidgetApp(pkg, appName(pkg), listIcon(pkg, a.icon), a.label))
         }
     } catch (e: Throwable) {
         // Sin acceso a los widgets: la lista queda vacía
