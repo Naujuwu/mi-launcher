@@ -359,6 +359,19 @@ private fun HomeView.paintGlass(
         blur = dp(cfg.surfaceBlurRadiusDp * cfg.blurRadiusScale)
     }
 
+    // Cuadros Clear (iconos y widgets): el filo lo dibuja solo ClearStyle,
+    // siguiendo la forma exacta. El del shader es un rectángulo redondeado y
+    // no coincidía (se veía un doble borde)
+    val ownRim = key == GLASS_KEY_CUSTOMIZE_CLEAR && !dock
+
+    for (s in listOfNotNull(shader, LiquidGlass.sceneShader)) {
+        s.setFloatUniform("hairW", if (ownRim) 0.001f else dp(cfg.edgeWidthDp))
+        s.setFloatUniform(
+            "specularStrength",
+            if (ownRim) 0f else cfg.specularStrength
+        )
+    }
+
     // Posición de esta vista en pantalla: el fondo se dibuja en coordenadas
     // de pantalla
     getLocationOnScreen(GlassDraw.loc)

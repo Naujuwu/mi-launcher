@@ -1,15 +1,17 @@
 package com.mio.launcher
 
+import android.appwidget.AppWidgetHostView
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
-import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import android.widget.TextView
 import java.util.WeakHashMap
 import kotlin.math.abs
 
@@ -18,13 +20,21 @@ import kotlin.math.abs
  *  1. Se quita el fondo del widget (así se ve el cristal de detrás).
  *  2. Las placas pequeñas (botones, fichas) quedan translúcidas.
  *  3. Textos, iconos y anillos pasan a blanco.
- * Las fotos a tamaño completo se dejan con sus colores.
+ * Las portadas y fotos conservan sus colores, aunque vengan pintadas dentro
+ * de la misma imagen que el resto (KWGT). Los widgets ilustrados de
+ * KEEP_COLORS no se tocan.
  * Todo se guarda para volver a Default / Dark sin recrear el widget.
  */
 internal object ClearWidgets {
 
     // Una vista es "fondo" si cubre al menos esta parte del widget
     private const val BIG = 0.6f
+
+    // Widgets que son una ilustración: se quedan tal cual. Añade paquetes aquí
+    private val KEEP_COLORS = setOf("com.duolingo")
+
+    // Tamaño de los bloques con los que se buscan fotos dentro de una imagen
+    private const val BLOCK = 16
 
     private class Saved {
         var background: Drawable? = null
@@ -33,6 +43,8 @@ internal object ClearWidgets {
         var image: Drawable? = null
         var cleared: Drawable? = null
         var imageAlpha = -1
+        var textColors: ColorStateList? = null
+        var filtered = false
     }
 
     private val saved = WeakHashMap<View, Saved>()
@@ -40,10 +52,14 @@ internal object ClearWidgets {
 
     fun apply(host: ViewGroup, on: Boolean) {
         val child = host.getChildAt(0) ?: return
+        val pkg = (host as? AppWidgetHostView)
+            ?.appWidgetInfo?.provider?.packageName
 
-        if (!on) {
+        // Ya no se usa un filtro sobre todo el widget (teñía las portadas)
+        child.setLayerType(View.LAYER_TYPE_NONE, null)
+
+        if (!on || pkg in KEEP_COLORS) {
             restore(child)
-            child.setLayerType(View.LAYER_TYPE_NONE, null)
             elevations.remove(host)?.let { host.elevation = it }
             return
         }
@@ -54,45 +70,26 @@ internal object ClearWidgets {
         if (host !in elevations) elevations[host] = host.elevation
         host.elevation = 0f
 
-        val photo = strip(child, child.width.toFloat() * child.height)
-
-        if (photo) {
-            child.setLayerType(View.LAYER_TYPE_NONE, null)
-            return
-        }
-
-        // Blanco: la opacidad sale de la original y de lo claro que era
-        val m = ColorMatrix(
-            floatArrayOf(
-                0f, 0f, 0f, 0f, 255f,
-                0f, 0f, 0f, 0f, 255f,
-                0f, 0f, 0f, 0f, 255f,
-                0.24f, 0.47f, 0.09f, 0.55f, 0f
-            )
-        )
-
-        val paint = Paint()
-        paint.colorFilter = ColorMatrixColorFilter(m)
-
-        child.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
+        style(child, child.width.toFloat() * child.height)
     }
 
-    // Devuelve true si el widget es una foto (no se debe teñir)
-    private fun strip(v: View, area: Float): Boolean {
+    private fun style(v: View, area: Float) {
         val big = v.width.toFloat() * v.height >= area * BIG
-        var photo = false
 
         stripBackground(v, big)
 
-        if (v is ImageView && big) photo = stripImage(v)
+        if (v is TextView && v.currentTextColor != Color.WHITE) {
+            val s = saved.getOrPut(v) { Saved() }
 
-        if (v is ViewGroup) {
-            for (i in 0 until v.childCount) {
-                if (strip(v.getChildAt(i), area)) photo = true
-            }
+            s.textColors = v.textColors
+            v.setTextColor(Color.WHITE)
         }
 
-        return photo
+        if (v is ImageView) styleImage(v, big)
+
+        if (v is ViewGroup) {
+            for (i in 0 until v.childCount) style(v.getChildAt(i), area)
+        }
     }
 
     private fun stripBackground(v: View, big: Boolean) {
@@ -112,35 +109,38 @@ internal object ClearWidgets {
         }
     }
 
-    private fun stripImage(v: ImageView): Boolean {
-        val d = v.drawable ?: return false
+    private fun styleImage(v: ImageView, big: Boolean) {
+        val d = v.drawable ?: return
         val s = saved.getOrPut(v) { Saved() }
 
         // Ya procesada en una pasada anterior
-        if (d === s.cleared) return false
+        if (d === s.cleared) return
 
         val src = (d as? BitmapDrawable)?.bitmap
 
-        // Forma o color plano usado como fondo
         if (src == null) {
-            if (s.imageAlpha < 0) s.imageAlpha = v.imageAlpha
-            v.imageAlpha = 0
-            return false
+            if (big) {
+                // Forma o color plano usado como fondo
+                if (s.imageAlpha < 0) s.imageAlpha = v.imageAlpha
+                v.imageAlpha = 0
+            } else {
+                // Icono vectorial: a blanco, con su misma transparencia
+                v.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
+                s.filtered = true
+            }
+            return
         }
 
-        val keyed = keyOut(src) ?: return true
-        val out = BitmapDrawable(v.resources, keyed)
+        val out = BitmapDrawable(v.resources, restyle(src, big) ?: return)
 
         s.image = d
         s.cleared = out
         v.setImageDrawable(out)
-
-        return false
     }
 
-    // Quita el fondo dibujado dentro de la imagen (liso o degradado vertical),
-    // tomando el color del borde de cada fila. null = es una foto
-    private fun keyOut(src: Bitmap): Bitmap? {
+    // Quita el fondo dibujado (si la imagen es grande) y pasa a blanco todo lo
+    // que no sea una foto. null = no hay nada que cambiar
+    private fun restyle(src: Bitmap, big: Boolean): Bitmap? {
         val bmp = src.copy(Bitmap.Config.ARGB_8888, false) ?: return null
         val w = bmp.width
         val h = bmp.height
@@ -148,41 +148,145 @@ internal object ClearWidgets {
 
         bmp.getPixels(px, 0, w, 0, 0, w, h)
 
-        var opaque = 0
-        var removed = 0
+        val photos = findPhotos(px, w, h)
+
+        // Toda la imagen es una foto
+        val covered = photos.sumOf { it.width() * it.height() }
+        if (covered > w * h * 0.7f) return null
+
+        val out = px.copyOf()
 
         for (y in 0 until h) {
             val row = y * w
-            var x = 0
+            var bg: Int? = null
 
-            while (x < w && Color.alpha(px[row + x]) < 200) x++
+            if (big) {
+                // Color del fondo de esta fila, tomado del borde
+                var x = 0
 
-            if (x >= w) continue
+                while (x < w && Color.alpha(px[row + x]) < 200) x++
 
-            val bg = px[row + (x + 3).coerceAtMost(w - 1)]
+                if (x < w) bg = px[row + (x + 3).coerceAtMost(w - 1)]
+            }
 
-            for (i in row until row + w) {
-                val p = px[i]
+            for (x in 0 until w) {
+                val p = px[row + x]
+                val a = Color.alpha(p)
 
-                if (Color.alpha(p) == 0) continue
+                if (a == 0) continue
 
-                opaque++
+                val isBg = bg != null && diff(p, bg) < 36
+                val photo = photos.firstOrNull { it.contains(x, y) }
 
-                val diff = abs(Color.red(p) - Color.red(bg)) +
-                    abs(Color.green(p) - Color.green(bg)) +
-                    abs(Color.blue(p) - Color.blue(bg))
+                out[row + x] = if (photo != null) {
+                    // Dentro de la portada solo se quita el fondo de las
+                    // esquinas redondeadas
+                    val edge = minOf(photo.width(), photo.height()) / 8
+                    val corner =
+                        (x - photo.left < edge || photo.right - x <= edge) &&
+                            (y - photo.top < edge || photo.bottom - y <= edge)
 
-                if (diff < 36) {
-                    px[i] = 0
-                    removed++
+                    if (corner && isBg) 0 else p
+                } else if (isBg) {
+                    0
+                } else {
+                    val lum = (0.299f * Color.red(p) +
+                        0.587f * Color.green(p) +
+                        0.114f * Color.blue(p)) / 255f
+
+                    val alpha = (a * (0.35f + 0.8f * lum).coerceAtMost(1f))
+
+                    Color.argb(alpha.toInt(), 255, 255, 255)
                 }
             }
         }
 
-        // Casi nada es fondo: es una foto. Muy pocos píxeles: nada que quitar
-        if (opaque > 0 && removed < opaque * 0.3f) return null
+        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+    }
 
-        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    private fun diff(a: Int, b: Int): Int =
+        abs(Color.red(a) - Color.red(b)) +
+            abs(Color.green(a) - Color.green(b)) +
+            abs(Color.blue(a) - Color.blue(b))
+
+    // Zonas con muchos colores distintos y sin un color dominante: portadas y
+    // fotos. El texto y los iconos planos no cumplen las dos cosas
+    private fun findPhotos(px: IntArray, w: Int, h: Int): List<Rect> {
+        val cols = w / BLOCK
+        val rows = h / BLOCK
+        val rich = BooleanArray(cols * rows)
+        val count = HashMap<Int, Int>()
+
+        for (i in rich.indices) {
+            val x0 = (i % cols) * BLOCK
+            val y0 = (i / cols) * BLOCK
+
+            count.clear()
+
+            for (y in y0 until y0 + BLOCK) {
+                for (x in x0 until x0 + BLOCK) {
+                    val p = px[y * w + x]
+
+                    if (Color.alpha(p) < 200) continue
+
+                    // 5 bits por canal
+                    val key = p and 0x00F8F8F8
+
+                    count[key] = (count[key] ?: 0) + 1
+                }
+            }
+
+            val top = count.values.maxOrNull() ?: 0
+
+            rich[i] = count.size > 24 && top < BLOCK * BLOCK * 0.35f
+        }
+
+        // Une los bloques vecinos en rectángulos
+        val found = ArrayList<Rect>()
+
+        for (start in rich.indices) {
+            if (!rich[start]) continue
+
+            rich[start] = false
+
+            val stack = ArrayList<Int>()
+            stack.add(start)
+
+            val r = Rect(start % cols, start / cols, start % cols, start / cols)
+
+            while (stack.isNotEmpty()) {
+                val i = stack.removeAt(stack.size - 1)
+                val x = i % cols
+                val y = i / cols
+
+                r.left = minOf(r.left, x)
+                r.top = minOf(r.top, y)
+                r.right = maxOf(r.right, x)
+                r.bottom = maxOf(r.bottom, y)
+
+                for (n in intArrayOf(i - 1, i + 1, i - cols, i + cols)) {
+                    if (n !in rich.indices || !rich[n]) continue
+                    if (abs(n % cols - x) > 1) continue
+
+                    rich[n] = false
+                    stack.add(n)
+                }
+            }
+
+            // Manchas pequeñas (un logo, un degradado suelto) no cuentan
+            if (r.width() >= 2 && r.height() >= 2) {
+                found.add(
+                    Rect(
+                        r.left * BLOCK,
+                        r.top * BLOCK,
+                        ((r.right + 1) * BLOCK).coerceAtMost(w),
+                        ((r.bottom + 1) * BLOCK).coerceAtMost(h)
+                    )
+                )
+            }
+        }
+
+        return found
     }
 
     private fun restore(v: View) {
@@ -209,6 +313,11 @@ internal object ClearWidgets {
                 }
 
                 if (s.imageAlpha >= 0) v.imageAlpha = s.imageAlpha
+                if (s.filtered) v.clearColorFilter()
+            }
+
+            if (v is TextView) {
+                s.textColors?.let { v.setTextColor(it) }
             }
         }
 
