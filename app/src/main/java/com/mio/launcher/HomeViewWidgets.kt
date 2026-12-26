@@ -1845,11 +1845,11 @@ internal class WidgetLayer(
             val ix = row.left + home.dp(36f)
 
             when (kind) {
-                WM_CONFIG -> SfSymbols.draw(c, "info.circle", ix, cy, home.dp(21f), color)
-                WM_STACK -> SfSymbols.draw(c, "square.stack", ix, cy, home.dp(21f), color)
-                WM_UNSTACK -> SfSymbols.draw(c, "rectangle.stack.badge.minus", ix, cy, home.dp(21f), color)
-                WM_EDIT_HOME -> SfSymbols.draw(c, "square.grid.2x2.fill", ix, cy, home.dp(20f), color)
-                WM_REMOVE -> SfSymbols.draw(c, "minus.circle", ix, cy, home.dp(22f), color)
+                WM_CONFIG -> SfSymbols.drawMenu(c, "info.circle", ix, cy, home.dp(20f), color)
+                WM_STACK -> SfSymbols.drawMenu(c, "square.stack", ix, cy, home.dp(20f), color)
+                WM_UNSTACK -> SfSymbols.drawMenu(c, "rectangle.stack.badge.minus", ix, cy, home.dp(20f), color)
+                WM_EDIT_HOME -> SfSymbols.drawMenu(c, "square.grid.2x2.fill", ix, cy, home.dp(20f), color)
+                WM_REMOVE -> SfSymbols.drawMenu(c, "minus.circle", ix, cy, home.dp(20f), color)
             }
 
             val fm = tp.fontMetrics

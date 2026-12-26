@@ -309,6 +309,50 @@ internal object SfSymbols {
         return if (extent > 0) extent.toFloat() else size
     }
 
+    // Corrección óptica: a igual caja, un cuadrado lleno se ve más grande
+    // que un círculo, y un "+" o una X más pesados
+    private val optical = mapOf(
+        "square.grid.2x2.fill" to 0.86f,
+        "pencil" to 0.92f,
+        "faceid" to 0.95f,
+        "xmark" to 0.80f,
+        "eye.fill" to 1.10f,
+        "eye.slash.fill" to 1.10f
+    )
+
+    /**
+     * Icono de una fila de menú: todos comparten la misma caja [box], sin
+     * grosor añadido, para que se vean del mismo tamaño.
+     */
+    fun drawMenu(
+        c: Canvas, name: String, cx: Float, cy: Float, box: Float, color: Int
+    ): Boolean =
+        drawFit(c, name, cx, cy, box * (optical[name] ?: 1f), color)
+
+    /**
+     * Iconos de tamaño de widget: los tres usan la MISMA escala (así el
+     * mediano sale más ancho y el grande más alto) y se apoyan en [base].
+     * [unit] es el ancho en px del pequeño.
+     */
+    fun drawWidgetSize(
+        c: Canvas, index: Int, cx: Float, base: Float, unit: Float, color: Int
+    ) {
+        val small = SfVectors.get("widget.small") ?: return
+        val name = when (index) {
+            0 -> "widget.small"
+            1 -> "widget.medium"
+            else -> "widget.large"
+        }
+        val icon = SfVectors.get(name) ?: return
+        val scale = unit / small.width
+        val box = kotlin.math.max(icon.width, icon.height) * scale
+
+        drawVector(
+            c, icon, cx, base - icon.height * scale / 2f, box,
+            color, 255, 0f, 0f, 0f, 0
+        )
+    }
+
     private val vectorPath = Path()
 
     /** Dibuja un icono vectorial con su lado mayor igual a [box] px. */

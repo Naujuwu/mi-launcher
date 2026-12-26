@@ -593,7 +593,9 @@ internal fun HomeView.drawEditMenu(c: Canvas) {
         val ix = row.left + dp(34f)
 
         when (i) {
-            EM_ADD_WIDGET -> drawIconAddWidget(c, ix, cy, s)
+            EM_ADD_WIDGET -> SfSymbols.drawMenu(
+                c, "widget.small.badge.plus", ix, cy, dp(22f), menu.text.color
+            )
             EM_CUSTOMIZE -> drawIconCustomize(c, ix, cy, s)
             EM_WALLPAPER -> drawIconWallpaper(c, ix, cy, s)
             EM_PAGES -> drawIconPages(c, ix, cy, s)
@@ -651,48 +653,6 @@ private fun HomeView.iconStroke(s: Float): Paint {
     emStroke.strokeWidth = s * 0.075f
 
     return emStroke
-}
-
-// Widget con un "+" en la esquina
-private fun HomeView.drawIconAddWidget(
-    c: Canvas,
-    cx: Float,
-    cy: Float,
-    s: Float
-) {
-    val p = iconStroke(s)
-
-    val l = cx - s * 0.50f
-    val t = cy - s * 0.20f
-    val bx = cx + s * 0.31f
-    val by = cy - s * 0.31f
-    val br = s * 0.19f
-
-    // El cuerpo se recorta alrededor de la insignia
-    c.save()
-
-    emPath.reset()
-    emPath.addCircle(bx, by, br + s * 0.09f, Path.Direction.CW)
-    c.clipOutPath(emPath)
-
-    emRect.set(l, t, l + s * 0.86f, t + s * 0.68f)
-    c.drawRoundRect(emRect, s * 0.15f, s * 0.15f, p)
-
-    c.restore()
-
-    // Cuadrito interior
-    emRect.set(l + s * 0.14f, t + s * 0.14f, l + s * 0.30f, t + s * 0.30f)
-    c.drawRoundRect(emRect, s * 0.04f, s * 0.04f, emFill)
-
-    // Insignia
-    c.drawCircle(bx, by, br, emFill)
-
-    emWhite.strokeWidth = s * 0.07f
-
-    val h = br * 0.5f
-
-    c.drawLine(bx - h, by, bx + h, by, emWhite)
-    c.drawLine(bx, by - h, bx, by + h, emWhite)
 }
 
 // Pantalla de apps con una brocha

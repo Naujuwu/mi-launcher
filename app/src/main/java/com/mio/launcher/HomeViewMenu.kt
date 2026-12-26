@@ -1244,32 +1244,32 @@ internal fun HomeView.drawAppMenu(c: Canvas) {
             }
 
             MENU_EDIT -> {
-                SfSymbols.draw(c, "square.grid.2x2.fill", ix, cy, dp(20f), glyphColor)
+                SfSymbols.drawMenu(c, "square.grid.2x2.fill", ix, cy, dp(20f), glyphColor)
             }
 
             MENU_RENAME -> {
-                SfSymbols.draw(c, "pencil", ix, cy, dp(20f), glyphColor, 255, 0.11f)
+                SfSymbols.drawMenu(c, "pencil", ix, cy, dp(20f), glyphColor)
             }
 
             MENU_REMOVE,
             MENU_REMOVE_FOLDER -> {
-                SfSymbols.draw(c, "minus.circle.fill", ix, cy, dp(23f), glyphColor)
+                SfSymbols.drawMenu(c, "minus.circle", ix, cy, dp(20f), glyphColor)
             }
 
             MENU_ADDHOME -> {
-                SfSymbols.draw(c, "plus", ix, cy, dp(18f), glyphColor, 255, 0.09f)
+                SfSymbols.drawMenu(c, "plus.circle.fill", ix, cy, dp(20f), glyphColor)
             }
 
             MENU_HIDE -> {
-                SfSymbols.draw(c, "eye.slash.fill", ix, cy, dp(16f), glyphColor)
+                SfSymbols.drawMenu(c, "eye.slash.fill", ix, cy, dp(20f), glyphColor)
             }
 
             MENU_UNHIDE -> {
-                SfSymbols.draw(c, "eye.fill", ix, cy, dp(15f), glyphColor)
+                SfSymbols.drawMenu(c, "eye.fill", ix, cy, dp(20f), glyphColor)
             }
 
             MENU_LOCK -> {
-                SfSymbols.draw(c, "faceid", ix, cy, dp(21f), glyphColor)
+                SfSymbols.drawMenu(c, "faceid", ix, cy, dp(20f), glyphColor)
             }
 
             MENU_PRIORITIZE -> {
@@ -1277,11 +1277,11 @@ internal fun HomeView.drawAppMenu(c: Canvas) {
             }
 
             MENU_CANCEL_DL -> {
-                SfSymbols.draw(c, "xmark", ix, cy, dp(17f), glyphColor)
+                SfSymbols.drawMenu(c, "xmark", ix, cy, dp(20f), glyphColor)
             }
 
             MENU_SHARE -> {
-                SfSymbols.draw(c, "square.and.arrow.up", ix, cy, dp(20f), glyphColor)
+                SfSymbols.drawMenu(c, "square.and.arrow.up", ix, cy, dp(20f), glyphColor)
             }
         }
 
@@ -1379,7 +1379,7 @@ internal fun HomeView.drawSizeRow(
         if (kind == SZ_APP) {
             drawAppGlyph(c, b.centerX(), base, u)
         } else {
-            drawSizeGlyph(c, b.centerX(), base, kind - 1, u)
+            SfSymbols.drawWidgetSize(c, kind - 1, b.centerX(), base, SZ_UNIT * u, ios.label)
         }
     }
 }
@@ -1409,50 +1409,6 @@ private fun drawAppGlyph(c: Canvas, cx: Float, base: Float, u: Float) {
                 c.drawRoundRect(szRect, rad - half, rad - half, szStroke)
             }
         }
-    }
-}
-
-// Icono de tamaño: 0 pequeño, 1 mediano, 2 grande
-private fun drawSizeGlyph(c: Canvas, cx: Float, base: Float, i: Int, u: Float) {
-    val ow = (if (i == 0) SZ_UNIT else if (i == 1) SZ_MED_W else SZ_LARGE_W) * u
-    val oh = (if (i == 2) SZ_LARGE_H else SZ_UNIT) * u
-
-    val sw = SZ_STROKE * u
-    val half = sw / 2f
-
-    // El tamaño exterior incluye el trazo
-    szRect.set(
-        cx - ow / 2f + half,
-        base - oh + half,
-        cx + ow / 2f - half,
-        base - half
-    )
-
-    szStroke.strokeWidth = sw
-
-    c.drawRoundRect(szRect, 11f * u, 11f * u, szStroke)
-
-    c.drawCircle(
-        szRect.left + 12f * u,
-        szRect.top + 12f * u,
-        4.3f * u,
-        szFill
-    )
-
-    val lines = if (i == 2) 3 else 1
-
-    szStroke.strokeWidth = 3.2f * u
-
-    for (k in 0 until lines) {
-        val y = szRect.bottom - 10f * u - k * 8f * u
-
-        c.drawLine(
-            szRect.left + 10f * u,
-            y,
-            szRect.right - 10f * u,
-            y,
-            szStroke
-        )
     }
 }
 
