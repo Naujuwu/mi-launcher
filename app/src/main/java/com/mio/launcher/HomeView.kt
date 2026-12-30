@@ -1274,7 +1274,13 @@ class HomeView(internal val act: Activity) : View(act) {
 
             if (fresh.containsKey(pkg)) continue
 
-            fresh[pkg] = known[pkg] ?: AppItem(
+            // Un icono provisional de descarga o uno vacío no se reutiliza:
+            // al terminar de instalar hay que leer el icono real
+            val previous = known[pkg]?.takeIf {
+                it !in InstallState.placeholders && !isBlankIcon(it.icon)
+            }
+
+            fresh[pkg] = previous ?: AppItem(
                 label,
                 pkg,
                 appIcon(ri, pm)
@@ -1288,6 +1294,40 @@ class HomeView(internal val act: Activity) : View(act) {
         act.packageManager.getApplicationInfo(pkg, 0).enabled
     } catch (e: Throwable) {
         false
+    }
+
+    // ¿Puede volver a aparecer una app instalada que ahora no sale en la
+    // lista? Si no tiene forma de abrirse, no está actualizándose y no es
+    // justo después de un reinicio o actualización, su casilla quedaría como
+    // un hueco fantasma
+    private fun mayComeBack(pkg: String): Boolean {
+        val window = 10 * 60 * 1000L
+
+        if (InstallState.byPkg.containsKey(pkg)) return true
+        if (android.os.SystemClock.elapsedRealtime() < window) return true
+
+        return try {
+            val pm = act.packageManager
+
+            pm.getLaunchIntentForPackage(pkg) != null ||
+                System.currentTimeMillis() -
+                pm.getPackageInfo(pkg, 0).lastUpdateTime < window
+        } catch (e: Throwable) {
+            false
+        }
+    }
+
+    // true si el dibujo es totalmente transparente (se mira una rejilla)
+    internal fun isBlankIcon(b: Bitmap): Boolean {
+        for (y in 1..23) {
+            for (x in 1..23) {
+                if ((b.getPixel(x * b.width / 24, y * b.height / 24) ushr 24) > 16) {
+                    return false
+                }
+            }
+        }
+
+        return true
     }
 
     private fun applyApps(fresh: LinkedHashMap<String, AppItem>) {
@@ -1308,7 +1348,8 @@ class HomeView(internal val act: Activity) : View(act) {
             // Tras un reinicio o una actualización la lista del sistema puede
             // venir incompleta: una app que sigue instalada no se quita del
             // inicio ni de su carpeta
-            pkg !in libHidden() && pkg !in libOffHome() && pkgStillThere(pkg)
+            pkg !in libHidden() && pkg !in libOffHome() &&
+                pkgStillThere(pkg) && mayComeBack(pkg)
         }
 
         store.save()
@@ -1373,7 +1414,7 @@ class HomeView(internal val act: Activity) : View(act) {
         iconMemory[key]?.let { if (it.first == stamp) return it.second }
 
         // Un archivo a medias o dañado se descarta y el icono se vuelve a dibujar
-        if (stamp != 0L) IconDisk.read(file)?.let {
+        if (stamp != 0L) IconDisk.read(file)?.takeUnless { isBlankIcon(it) }?.let {
             iconMemory[key] = stamp to it
             return it
         }
@@ -1382,10 +1423,19 @@ class HomeView(internal val act: Activity) : View(act) {
             ri.loadIcon(pm), iconPx, squircle, style == 1
         )
 
-        // Clear: solo el dibujo, en blanco (el cristal se pone al dibujar)
+        // A mitad de una actualización el sistema puede dar un icono vacío:
+        // se pone el genérico y NO se guarda, para leerlo bien la próxima vez
+        if (isBlankIcon(bmp)) {
+            return IconRenderer.roundedIcon(
+                pm.defaultActivityIcon, iconPx, squircle, style == 1
+            )
+        }
+
+        // Clear: solo el dibujo, en blanco (el cristal se pone al dibujar).
+        // Si no queda nada visible se conserva el icono original
         if (style == 2) {
             bmp = try {
-                ClearStyle.glyph(bmp, iconPx)
+                ClearStyle.glyph(bmp, iconPx).takeUnless { isBlankIcon(it) } ?: bmp
             } catch (e: Throwable) {
                 bmp
             }

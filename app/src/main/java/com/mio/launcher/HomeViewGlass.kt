@@ -336,7 +336,8 @@ private fun HomeView.paintGlass(
     mode: Int,
     slot: Long
 ): Boolean {
-    val shader = (if (isFrosted(key, bottom - top)) frostShader() else null)
+    // El dock usa el mismo cristal que carpetas y píldoras: nunca esmerilado
+    val shader = (if (!dock && isFrosted(key, bottom - top)) frostShader() else null)
         ?: LiquidGlass.shader
         ?: return false
     val cfg = LiquidGlass.config

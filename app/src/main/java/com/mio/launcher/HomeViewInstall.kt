@@ -199,6 +199,16 @@ internal fun HomeView.addInstallPlaceholders(fresh: MutableMap<String, AppItem>)
 
         val prev = apps[e.pkg]
 
+        // App instalada que se está actualizando y que por un momento no sale
+        // en la lista: conserva su icono en vez de uno provisional
+        if (
+            prev != null && prev !in InstallState.placeholders &&
+            !isBlankIcon(prev.icon) && isInstalled(e.pkg)
+        ) {
+            fresh[e.pkg] = prev
+            continue
+        }
+
         // Se reutiliza el marcador salvo que ahora ya tengamos el icono real
         val reuse = prev != null &&
             prev in InstallState.placeholders &&
@@ -220,9 +230,18 @@ internal fun HomeView.addInstallPlaceholders(fresh: MutableMap<String, AppItem>)
     InstallState.iconless = keepNoIcon
 }
 
+private fun HomeView.isInstalled(pkg: String): Boolean = try {
+    act.packageManager.getApplicationInfo(pkg, 0).enabled
+} catch (e: Throwable) {
+    false
+}
+
 private fun HomeView.placeholderIcon(e: InstallState.Entry): Bitmap {
-    val d = if (e.icon != null) {
-        BitmapDrawable(resources, e.icon)
+    // Un icono transparente de la tienda se trata como si no hubiera
+    val real = e.icon?.takeUnless { it.config != Bitmap.Config.HARDWARE && isBlankIcon(it) }
+
+    val d = if (real != null) {
+        BitmapDrawable(resources, real)
     } else {
         ColorDrawable(0xFFB9BEC6.toInt())
     }

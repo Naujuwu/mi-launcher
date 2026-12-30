@@ -1080,9 +1080,12 @@ internal fun HomeView.drawLibraryBar(c: Canvas) {
     val rad = barH / 2f
 
     // Cristal líquido (dentro de las páginas: solo refracta el fondo)
+    // Con las categorías a la vista, el mismo cristal que sus tarjetas; con
+    // la lista abierta, el esmerilado
     val barGlass = drawGlass(
         c, field.left, field.top, field.right, field.bottom, rad,
-        GLASS_KEY_LIB_BAR, GLASS_WALLPAPER, ox = offX
+        if (expanded) GLASS_KEY_LIB_BAR else GLASS_KEY_LIB_CARD,
+        GLASS_WALLPAPER, ox = offX
     )
 
     if (!barGlass) {
