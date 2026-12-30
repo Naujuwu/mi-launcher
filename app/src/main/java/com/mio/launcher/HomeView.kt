@@ -1839,8 +1839,18 @@ class HomeView(internal val act: Activity) : View(act) {
 
         if (!folderOpen) bgRecValid = false
 
+        GlassDraw.folderScene = null
+
         if (folderOpen) {
-            drawOpenFolder(canvas)
+            if (
+                menu.open && LiquidGlass.ready() &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                canvas.isHardwareAccelerated
+            ) {
+                drawFolderAsScene(canvas)
+            } else {
+                drawOpenFolder(canvas)
+            }
         }
 
         if (editMode) {
@@ -1889,7 +1899,36 @@ class HomeView(internal val act: Activity) : View(act) {
             drawAppMenu(canvas)
         }
 
+        GlassDraw.folderScene = null
+
         drawWidgetSheet(canvas)
+    }
+
+    // Graba fondo desenfocado + carpeta abierta para que el menú que va
+    // encima pueda refractarlos
+    private fun drawFolderAsScene(canvas: Canvas) {
+        val node = GlassDraw.folderSceneNode
+
+        node.setPosition(0, 0, width, height)
+
+        val wasRecording = LiquidGlass.recording
+
+        LiquidGlass.recording = true
+
+        val rc = node.beginRecording()
+
+        try {
+            bgNode?.let { rc.drawRenderNode(it) }
+            drawOpenFolder(rc)
+        } finally {
+            node.endRecording()
+            LiquidGlass.recording = wasRecording
+        }
+
+        // bgNode ya está en el canvas: aquí solo se añade la carpeta encima
+        drawOpenFolder(canvas)
+
+        GlassDraw.folderScene = node
     }
 
     internal val sqTmp = Path()

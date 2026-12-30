@@ -67,7 +67,7 @@ internal const val GLASS_KEY_PILL = 17
  * dibujar, así que se puede reutilizar el mismo shader para todas las
  * superficies del fotograma.
  */
-private object GlassDraw {
+internal object GlassDraw {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     val loc = IntArray(2)
 
@@ -111,6 +111,11 @@ private object GlassDraw {
     var dockUnder: RenderNode? = null
     val dockUnderNode = RenderNode("dockUnder")
     var dockShift = 0f
+
+    // Carpeta abierta con un menú encima: fondo + carpeta grabados, que es
+    // lo que el menú tiene DEBAJO (solo durante ese fotograma)
+    var folderScene: RenderNode? = null
+    val folderSceneNode = RenderNode("folderScene")
 
     fun node(slot: Long): RenderNode {
         if (nodes.size > 64 && !nodes.containsKey(slot)) nodes.clear()
@@ -453,6 +458,11 @@ private fun HomeView.sceneUsable(key: Int, mode: Int): Boolean {
     // Las superficies que se dibujan DENTRO de las páginas no pueden leerlas
     if (LiquidGlass.recording) return false
 
+    // Menú sobre una carpeta abierta: refracta la carpeta
+    if (GlassDraw.folderScene != null && mode == GLASS_FULL) {
+        return LiquidGlass.sceneShader != null
+    }
+
     // Solo vale la escena grabada en este mismo fotograma (en la pantalla
     // Search, por ejemplo, queda una escena vieja)
     if (LiquidGlass.pagesNode == null) return false
@@ -497,7 +507,8 @@ private fun HomeView.paintScene(
     slot: Long,
     key: Int
 ): Boolean {
-    val scene = LiquidGlass.pagesNode ?: return false
+    val folder = GlassDraw.folderScene
+    val scene = folder ?: LiquidGlass.pagesNode ?: return false
     val shader = LiquidGlass.sceneShader ?: return false
 
     val m = ceil(sceneBlur * 2f + strength + dp(6f)).toInt()
@@ -522,13 +533,18 @@ private fun HomeView.paintScene(
     rc.translate(-(nl + ox), -(nt + oy))
 
     // Los widgets viven en una capa DETRÁS del inicio: van primero
-    val widgetsOk = HomeWidgetsRegistry.get(this)?.captureScene(rc) ?: true
+    // (con carpeta abierta quedan tapados por el desenfoque: no se graban)
+    val widgetsOk = folder != null ||
+        (HomeWidgetsRegistry.get(this)?.captureScene(rc) ?: true)
 
     rc.drawRenderNode(scene)
 
     // Menús, Customize, etc. se dibujan encima del dock y la barra Search:
     // también se refractan (la pill es la única que no se ve a sí misma)
-    if (key != GLASS_KEY_PILL) {
+    if (folder != null) {
+        // El velo del menú también queda debajo del panel
+        drawMenuScrim(rc)
+    } else if (key != GLASS_KEY_PILL) {
         drawDockPillScene(
             rc,
             nl + ox, nt + oy,
