@@ -481,7 +481,8 @@ internal fun HomeView.showRenameAppDialog(pkg: String) {
         // Se vuelve a calcular el texto ajustado al ancho
         apps[pkg]?.shown = null
 
-        invalidate()
+        // La lista A-Z se reordena con el nombre nuevo
+        libBuild()
     }
 }
 

@@ -1,8 +1,7 @@
 package com.mio.launcher
 
-// Cristal líquido con la misma receta que Mi Messages (Liquido.kt y
-// Cristal.kt): desenfoque 3.5 dp, bisel de 22 dp, desplazamiento del 32 % del
-// bisel solo en el borde, luz arriba a la izquierda, velo oscuro y filo.
+// Cristal líquido: lente convexa de 24 dp en el borde (refracción y
+// dispersión de color), luz arriba a la izquierda, velo oscuro y filo.
 // La interfaz de uniforms del launcher se mantiene; los que no usa esta
 // receta quedan declarados para no tocar a quien los asigna.
 internal const val GLASS_AGSL = """
@@ -65,18 +64,41 @@ half4 main(float2 p) {
     float2 q = abs(c) - (size * 0.5 - float2(r));
     float dist = length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
 
-    float2 n = (q.x > 0.0 && q.y > 0.0)
-        ? normalize(q)
-        : (q.x > q.y ? float2(1.0, 0.0) : float2(0.0, 1.0));
+    // Lente: ancho del borde curvo que dobla la imagen
+    float halfMin = min(size.x, size.y) * 0.5;
+    float bezel = max(min(24.0 * dens, halfMin), 1.0);
+
+    // La normal usa esquinas al menos tan anchas como la lente, así no se
+    // marca una diagonal en las esquinas
+    float nr = min(max(r, bezel), halfMin);
+    float2 qn = abs(c) - (size * 0.5 - float2(nr));
+    float2 n = (qn.x > 0.0 && qn.y > 0.0)
+        ? normalize(qn)
+        : (qn.x > qn.y ? float2(1.0, 0.0) : float2(0.0, 1.0));
     n *= sign(c);
 
-    float bezel = max(min(22.0 * dens, size.y * 0.5), 1.0);
+    // Perfil de cristal convexo: plano en el centro, curva fuerte en el borde
     float t = clamp(1.0 + dist / bezel, 0.0, 1.0);
-    float2 at = p - n * (t * t * t * bezel * 0.32);
+    float bend = 1.0 - sqrt(max(1.0 - t * t, 0.0));
+    float2 at = p - n * (bend * bezel * 0.7);
+
+    // En el borde se desenfoca menos para que la refracción se vea
+    float rad = 4.0 * dens * blurK * (1.0 - 0.75 * t);
 
     float4 col = float4(content.eval(at));
     if (col.a < 0.999) {
-        col += wallBlur(at, 4.0 * dens * blurK) * (1.0 - col.a);
+        col += wallBlur(at, rad) * (1.0 - col.a);
+    }
+
+    // Dispersión de color en el borde, como un cristal real
+    if (t > 0.35) {
+        float2 off = n * (t * t * t * 3.0 * dens);
+        float4 base = float4(content.eval(at));
+        float4 red = float4(content.eval(at - off));
+        float4 blue = float4(content.eval(at + off));
+        float3 mid = base.rgb + wallAt(at).rgb * (1.0 - base.a);
+        col.r += red.r + wallAt(at - off).r * (1.0 - red.a) - mid.r;
+        col.b += blue.b + wallAt(at + off).b * (1.0 - blue.a) - mid.b;
     }
 
     float3 glass = col.rgb;

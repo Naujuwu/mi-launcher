@@ -707,8 +707,8 @@ internal fun HomeView.libBuild() {
 
     lib.allSorted = visible.sortedWith(
         compareBy<String>(
-            { libRank(libLetter(apps[it]?.label ?: it)) },
-            { libNorm(apps[it]?.label ?: it).lowercase() }
+            { libRank(libLetter(appName(it))) },
+            { libNorm(appName(it)).lowercase() }
         )
     )
 
@@ -1551,7 +1551,9 @@ private fun HomeView.drawLibraryList(c: Canvas, areaTop: Float): Float {
 
     for (pkg in list) {
         val app = apps[pkg] ?: continue
-        val letter = libLetter(app.label)
+        // El nombre que el usuario le haya puesto, igual que en el inicio
+        val name = appName(pkg)
+        val letter = libLetter(name)
 
         if (letter != last) {
             last = letter
@@ -1573,7 +1575,7 @@ private fun HomeView.drawLibraryList(c: Canvas, areaTop: Float): Float {
         drawInstallOverlay(c, pkg, side, top, il)
 
         c.drawText(
-            libFit(app.label, maxText, lib.rowText),
+            libFit(name, maxText, lib.rowText),
             textX,
             libBaseline(lib.rowText, y + rowH / 2f),
             lib.rowText
@@ -1650,14 +1652,19 @@ private fun HomeView.libComputeResults(): List<String> {
     val contains = ArrayList<String>()
 
     for (pkg in lib.allSorted) {
-        val label = libNorm(apps[pkg]?.label ?: continue).lowercase()
+        // Se busca por el nombre puesto por el usuario y por el original
+        val original = apps[pkg]?.label ?: continue
+        val names = listOf(appName(pkg), original)
+            .map { libNorm(it).lowercase() }
 
-        val wordHit = label.startsWith(q) ||
-            label.split(libWordSplit).any { it.startsWith(q) }
+        val wordHit = names.any { label ->
+            label.startsWith(q) ||
+                label.split(libWordSplit).any { it.startsWith(q) }
+        }
 
         if (wordHit) {
             starts.add(pkg)
-        } else if (label.contains(q)) {
+        } else if (names.any { it.contains(q) }) {
             contains.add(pkg)
         }
     }

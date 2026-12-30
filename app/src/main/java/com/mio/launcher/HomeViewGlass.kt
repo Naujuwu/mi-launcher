@@ -336,7 +336,9 @@ private fun HomeView.paintGlass(
     mode: Int,
     slot: Long
 ): Boolean {
-    val shader = LiquidGlass.shader ?: return false
+    val shader = (if (key == GLASS_KEY_LIB_BAR) libBarShader() else null)
+        ?: LiquidGlass.shader
+        ?: return false
     val cfg = LiquidGlass.config
 
     val w = right - left
@@ -426,7 +428,14 @@ private fun HomeView.paintGlass(
             dp(GlassDraw.homeSceneBlurDp) * cfg.blurRadiusScale
         } else {
             // Mismos niveles que Mi Messages: 3.5 dp, paneles 9 dp
-            dp(if (key == GLASS_KEY_CUSTOMIZE) 9f else 3.5f)
+            dp(
+                when (key) {
+                    GLASS_KEY_CUSTOMIZE -> 9f
+                    // Lo que pasa bajo la barra de App Library, esmerilado
+                    GLASS_KEY_LIB_BAR -> 10f
+                    else -> 3.5f
+                }
+            )
         }
 
         if (
@@ -546,7 +555,9 @@ private fun HomeView.paintScene(
 ): Boolean {
     val folder = GlassDraw.folderScene
     val scene = folder ?: LiquidGlass.pagesNode ?: return false
-    val shader = LiquidGlass.sceneShader ?: return false
+    val shader = (if (key == GLASS_KEY_LIB_BAR) libBarShader() else null)
+        ?: LiquidGlass.sceneShader
+        ?: return false
 
     val m = ceil(sceneBlur * 2f + strength + dp(6f)).toInt()
 
@@ -717,6 +728,31 @@ private fun HomeView.paintDockTile(
     return true
 }
 
+// Shader de la barra de App Library: el fondo ya va desenfocado (como se ve
+// detrás de las categorías) y el borde lo refracta. null → shader normal
+private fun HomeView.libBarShader(): RuntimeShader? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+
+    val bmp = LiquidGlass.wallpaper ?: return null
+    val scale = LiquidGlass.bgScale
+
+    if (bmp.isRecycled || scale <= 0f) return null
+
+    return try {
+        val shader = LibBarGlass.shaderFor(bmp, dp(22f) / scale)
+
+        LiquidGlass.applyOpticalConfig(shader)
+
+        shader.setFloatUniform("wall", LiquidGlass.wallX, LiquidGlass.wallY)
+        shader.setFloatUniform("scale", scale)
+        shader.setFloatUniform("hairW", dp(LiquidGlass.config.edgeWidthDp))
+
+        shader
+    } catch (e: Throwable) {
+        null
+    }
+}
+
 // Cuenta de cristal redonda (el "−" del modo edición)
 private fun HomeView.drawGlassBead(
     c: Canvas,
@@ -766,7 +802,12 @@ private fun HomeView.drawGlassBead(
 // El fondo de Search va desenfocado, así que este cristal refracta una copia
 // del wallpaper YA desenfocada (pequeña y calculada una sola vez). Con la
 // imagen nítida las tarjetas se verían más definidas que lo que las rodea.
-private object SearchGlass {
+private val SearchGlass = BlurredGlass()
+
+// Barra de App Library: su propia copia desenfocada del fondo
+private val LibBarGlass = BlurredGlass()
+
+private class BlurredGlass {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     val loc = IntArray(2)
 
