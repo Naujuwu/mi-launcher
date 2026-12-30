@@ -115,6 +115,9 @@ internal object GlassDraw {
     // Carpeta abierta con un menú encima: fondo + carpeta grabados, que es
     // lo que el menú tiene DEBAJO (solo durante ese fotograma)
     var folderScene: RenderNode? = null
+
+    // Se está dibujando el elemento arrastrado
+    var dragging = false
     val folderSceneNode = RenderNode("folderScene")
 
     fun node(slot: Long): RenderNode {
@@ -383,8 +386,9 @@ private fun HomeView.paintGlass(
 
     // Cuadro de un icono del dock: refracta el cristal del dock que tiene debajo
     if (
-        !dock && tint == 0 &&
-        key == GLASS_KEY_CUSTOMIZE_CLEAR &&
+        !dock &&
+        ((key == GLASS_KEY_CUSTOMIZE_CLEAR && tint == 0) ||
+            key == GLASS_KEY_FOLDER) &&
         GlassDraw.dockUnder != null &&
         !LiquidGlass.recording
     ) {
@@ -394,12 +398,28 @@ private fun HomeView.paintGlass(
                 min(bevel, minDim / 2f), strength, blur, slot
             )
         ) {
+            // Carpeta con iconos Dark: su tinte va encima del cristal
+            if (tint != 0) {
+                val paint = GlassDraw.paint
+
+                paint.shader = null
+                paint.color = tint
+
+                if (path != null) {
+                    c.drawPath(path, paint)
+                } else {
+                    c.drawRoundRect(left, top, right, bottom, r, r, paint)
+                }
+
+                paint.color = Color.BLACK
+            }
+
             return true
         }
     }
 
     // Con escena: el cristal refracta también el inicio que tiene debajo
-    if (!dock && tint == 0 && sceneUsable(key, mode)) {
+    if (!dock && (tint == 0 || GlassDraw.dragging) && sceneUsable(key, mode)) {
         val sceneBlur = if (
             GlassDraw.homeScene && GlassDraw.homeSceneBlurDp > 0f
         ) {
@@ -415,6 +435,22 @@ private fun HomeView.paintGlass(
                 min(bevel, minDim / 2f), strength, blur, sceneBlur, slot, key
             )
         ) {
+            // Carpeta Dark arrastrada: su tinte va encima
+            if (tint != 0) {
+                val paint = GlassDraw.paint
+
+                paint.shader = null
+                paint.color = tint
+
+                if (path != null) {
+                    c.drawPath(path, paint)
+                } else {
+                    c.drawRoundRect(left, top, right, bottom, r, r, paint)
+                }
+
+                paint.color = Color.BLACK
+            }
+
             return true
         }
     }
@@ -478,7 +514,7 @@ private fun HomeView.sceneUsable(key: Int, mode: Int): Boolean {
     // aparte: la escena sin desenfocar no coincidiría con lo que se ve
     if (openFolderId != null || StackEditState.blur > 0.01f) return false
 
-    if (mode == GLASS_WALLPAPER) {
+    if (mode == GLASS_WALLPAPER && !GlassDraw.dragging) {
         return key == GLASS_KEY_LIB_BAR || key == GLASS_KEY_LIB_X
     }
 

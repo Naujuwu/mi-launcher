@@ -374,13 +374,54 @@ internal fun HomeView.drawDragged(c: Canvas) {
     if (store.isFolderSlot(slot)) {
         val k = 1.15f
 
-        drawFolderIcon(
-            c,
-            slot,
-            dragX - iconSize * k / 2f,
-            dragY + k * (-iconSize / 2f - dp(8f)),
-            iconSize * k
+        // Refracta lo que va pasando por debajo, no solo el wallpaper
+        GlassDraw.dragging = true
+
+        try {
+            drawFolderIcon(
+                c,
+                slot,
+                dragX - iconSize * k / 2f,
+                dragY + k * (-iconSize / 2f - dp(8f)),
+                iconSize * k
+            )
+        } finally {
+            GlassDraw.dragging = false
+        }
+
+        return
+    }
+
+    // Icono Clear: igual que la carpeta, crece por tamaño (sin escalar el
+    // canvas) para que el cristal quede alineado con lo que hay debajo
+    val clearApp = if (clearIcons) apps[slot] else null
+
+    if (clearApp != null) {
+        val sz = iconSize * 1.15f
+        val l = dragX - sz / 2f
+        val t = dragY + 1.15f * (-iconSize / 2f - dp(8f))
+        val path = squirclePath(l, t, sz)
+
+        GlassDraw.dragging = true
+
+        val glass = try {
+            drawGlass(
+                c, l, t, l + sz, t + sz, sz * 0.24f,
+                GLASS_KEY_CUSTOMIZE_CLEAR, GLASS_WALLPAPER, 0, path
+            )
+        } finally {
+            GlassDraw.dragging = false
+        }
+
+        iconPaint.alpha = 225
+
+        ClearStyle.drawTile(c, path, l, t, sz, sz, glass, 0.9f)
+
+        ClearStyle.drawGlyph(
+            c, clearApp.icon, RectF(l, t, l + sz, t + sz), iconPaint
         )
+
+        iconPaint.alpha = 255
 
         return
     }
