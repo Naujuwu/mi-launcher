@@ -349,6 +349,11 @@ internal class HomeRoot(
                 return
             }
 
+            // Con el panel "Customize" nada de esta capa (etiquetas, "−",
+            // tiradores) se pinta encima de él
+            val keep = canvas.save()
+            w.home.clipOutCustomizePanel(canvas)
+
             // Paso 1: lo de los demás widgets (etiquetas, puntos, botones)
             w.layer.drawOverlayDecorations(canvas, false)
 
@@ -360,6 +365,9 @@ internal class HomeRoot(
 
             // Paso 4: todo lo del widget sujeto va por encima del resto
             w.layer.drawOverlayDecorations(canvas, true)
+
+            canvas.restoreToCount(keep)
+
             w.layer.drawWidgetMenu(canvas)
         }
     }
@@ -4603,9 +4611,12 @@ internal class HomeWidgets(
 
             if (cur == null || cur.bottom != ct || cur.right != layer.width) {
                 layer.clipBounds = Rect(0, 0, layer.width, ct)
+                // El recorte de la capa de arriba sigue al panel
+                root.dragOverlay.invalidate()
             }
         } else if (layer.clipBounds != null) {
             layer.clipBounds = null
+            root.dragOverlay.invalidate()
         }
 
         // Carpeta abierta: mismo radio que el desenfoque del resto del inicio

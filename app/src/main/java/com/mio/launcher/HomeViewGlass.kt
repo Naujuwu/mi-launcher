@@ -336,7 +336,7 @@ private fun HomeView.paintGlass(
     mode: Int,
     slot: Long
 ): Boolean {
-    val shader = (if (key == GLASS_KEY_LIB_BAR) libBarShader() else null)
+    val shader = (if (isFrosted(key, bottom - top)) frostShader() else null)
         ?: LiquidGlass.shader
         ?: return false
     val cfg = LiquidGlass.config
@@ -428,14 +428,8 @@ private fun HomeView.paintGlass(
             dp(GlassDraw.homeSceneBlurDp) * cfg.blurRadiusScale
         } else {
             // Mismos niveles que Mi Messages: 3.5 dp, paneles 9 dp
-            dp(
-                when (key) {
-                    GLASS_KEY_CUSTOMIZE -> 9f
-                    // Lo que pasa bajo la barra de App Library, esmerilado
-                    GLASS_KEY_LIB_BAR -> 10f
-                    else -> 3.5f
-                }
-            )
+            // Lo de debajo (apps, widgets) se esmerila en paneles y menús
+            dp(if (isFrosted(key, bottom - top)) 12f else 3.5f)
         }
 
         if (
@@ -555,7 +549,7 @@ private fun HomeView.paintScene(
 ): Boolean {
     val folder = GlassDraw.folderScene
     val scene = folder ?: LiquidGlass.pagesNode ?: return false
-    val shader = (if (key == GLASS_KEY_LIB_BAR) libBarShader() else null)
+    val shader = (if (isFrosted(key, bottom - top)) frostShader() else null)
         ?: LiquidGlass.sceneShader
         ?: return false
 
@@ -728,9 +722,16 @@ private fun HomeView.paintDockTile(
     return true
 }
 
-// Shader de la barra de App Library: el fondo ya va desenfocado (como se ve
-// detrás de las categorías) y el borde lo refracta. null → shader normal
-private fun HomeView.libBarShader(): RuntimeShader? {
+// Superficies grandes que deben esmerilar también el fondo de pantalla: la
+// barra de App Library, "Customize", los menús y los diálogos
+private fun HomeView.isFrosted(key: Int, height: Float): Boolean =
+    key == GLASS_KEY_LIB_BAR ||
+        key == GLASS_KEY_CUSTOMIZE ||
+        (key == -1 && height > dp(80f))
+
+// Shader esmerilado: el fondo ya va desenfocado y el borde lo refracta.
+// null → shader normal
+private fun HomeView.frostShader(): RuntimeShader? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
 
     val bmp = LiquidGlass.wallpaper ?: return null
@@ -739,7 +740,7 @@ private fun HomeView.libBarShader(): RuntimeShader? {
     if (bmp.isRecycled || scale <= 0f) return null
 
     return try {
-        val shader = LibBarGlass.shaderFor(bmp, dp(22f) / scale)
+        val shader = FrostGlass.shaderFor(bmp, dp(22f) / scale)
 
         LiquidGlass.applyOpticalConfig(shader)
 
@@ -804,8 +805,8 @@ private fun HomeView.drawGlassBead(
 // imagen nítida las tarjetas se verían más definidas que lo que las rodea.
 private val SearchGlass = BlurredGlass()
 
-// Barra de App Library: su propia copia desenfocada del fondo
-private val LibBarGlass = BlurredGlass()
+// Paneles y menús del inicio: su propia copia desenfocada del fondo
+private val FrostGlass = BlurredGlass()
 
 private class BlurredGlass {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
