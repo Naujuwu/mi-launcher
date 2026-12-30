@@ -405,7 +405,8 @@ private fun HomeView.paintGlass(
         ) {
             dp(GlassDraw.homeSceneBlurDp) * cfg.blurRadiusScale
         } else {
-            (minDim * 0.18f).coerceIn(dp(4f), dp(14f)) * cfg.blurRadiusScale
+            // Mismos niveles que Mi Messages: 3.5 dp, paneles 9 dp
+            dp(if (key == GLASS_KEY_CUSTOMIZE) 9f else 3.5f)
         }
 
         if (
@@ -861,7 +862,7 @@ internal fun HomeView.drawSearchSceneGlass(
         val shader = SearchGlass.shaderFor(bmp, dp(24f) / scale)
         val minDim = min(r.width(), r.height())
         val strength = dp(14f)
-        val sceneBlur = (minDim * 0.18f).coerceIn(dp(4f), dp(14f))
+        val sceneBlur = dp(3.5f)
         val m = ceil(sceneBlur * 2f + strength + dp(6f)).toInt()
 
         val nl = floor(r.left).toInt() - m

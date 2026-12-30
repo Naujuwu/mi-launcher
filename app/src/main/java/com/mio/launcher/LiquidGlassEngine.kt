@@ -171,6 +171,20 @@ internal object LiquidGlass {
         shader.setFloatUniform("dispersion", c.chromaticDispersionPx)
         shader.setFloatUniform("fresnelStrength", c.fresnelStrength)
         shader.setFloatUniform("bodyBlur", c.bodyBlur)
+
+        // Receta de Mi Messages; el deslizador Clear <-> Tinted la escala
+        val extra = glassLevel - LiquidGlassConfig.GLASS_LEVEL_DEFAULT
+
+        shader.setFloatUniform(
+            "dens",
+            android.content.res.Resources.getSystem().displayMetrics.density
+        )
+        shader.setFloatUniform("blurK", (1f + extra).coerceAtLeast(0.6f))
+        shader.setFloatUniform(
+            "veil",
+            (75f / 255f + extra * (if (extra < 0f) 0.8f else 0.35f))
+                .coerceIn(0.05f, 0.6f)
+        )
     }
 
     fun install(
