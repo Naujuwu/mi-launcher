@@ -238,6 +238,15 @@ private fun HomeView.layoutCustomize(t: Float): Float {
     return pw * 0.52f * 0.19f
 }
 
+// Borde superior del panel con el estilo elegido AHORA. El panel cambia de
+// alto al cambiar de estilo y customize.panel puede tener aún el alto
+// anterior hasta que se vuelva a dibujar
+internal fun HomeView.customizeTop(): Float {
+    layoutCustomize(customize.t)
+
+    return customize.panel.top
+}
+
 // El inicio no se dibuja bajo el panel (ahí va el cristal con su desenfoque)
 internal fun HomeView.clipOutCustomizePanel(c: Canvas) {
     val t = customize.t

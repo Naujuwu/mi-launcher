@@ -4606,7 +4606,7 @@ internal class HomeWidgets(
 
         // Panel "Customize": los widgets no se dibujan encima del panel
         if (home.customize.t > 0.001f) {
-            val ct = home.customize.panel.top.toInt().coerceIn(0, layer.height)
+            val ct = home.customizeTop().toInt().coerceIn(0, layer.height)
             val cur = layer.clipBounds
 
             if (cur == null || cur.bottom != ct || cur.right != layer.width) {
