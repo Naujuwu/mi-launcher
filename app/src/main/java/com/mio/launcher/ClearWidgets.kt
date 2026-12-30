@@ -50,6 +50,21 @@ internal object ClearWidgets {
     private val saved = WeakHashMap<View, Saved>()
     private val elevations = WeakHashMap<View, Float>()
 
+    // Color con el que se tiñó cada widget, para rehacerlo si cambia
+    private val tints = WeakHashMap<View, Int>()
+
+    // En Tinted los elementos de color (títulos, iconos, anillos) toman el
+    // color elegido; lo blanco o gris sigue blanco
+    private fun colored(c: Int): Boolean {
+        val mx = maxOf(Color.red(c), Color.green(c), Color.blue(c))
+        val mn = minOf(Color.red(c), Color.green(c), Color.blue(c))
+
+        return mx > 90 && (mx - mn) > mx * 0.35f
+    }
+
+    private fun accent(): Int =
+        if (ClearStyle.tint != 0) ClearStyle.tint else Color.WHITE
+
     fun apply(host: ViewGroup, on: Boolean) {
         val child = host.getChildAt(0) ?: return
         val pkg = (host as? AppWidgetHostView)
@@ -59,6 +74,7 @@ internal object ClearWidgets {
         child.setLayerType(View.LAYER_TYPE_NONE, null)
 
         if (!on || pkg in KEEP_COLORS) {
+            tints.remove(host)
             restore(child)
             elevations.remove(host)?.let { host.elevation = it }
             return
@@ -70,6 +86,11 @@ internal object ClearWidgets {
         if (host !in elevations) elevations[host] = host.elevation
         host.elevation = 0f
 
+        val before = tints.put(host, ClearStyle.tint)
+
+        // Cambió el color: se parte otra vez del widget original
+        if (before != null && before != ClearStyle.tint) restore(child)
+
         style(child, child.width.toFloat() * child.height)
     }
 
@@ -78,11 +99,15 @@ internal object ClearWidgets {
 
         stripBackground(v, big)
 
-        if (v is TextView && v.currentTextColor != Color.WHITE) {
-            val s = saved.getOrPut(v) { Saved() }
+        if (v is TextView) {
+            val original = saved[v]?.textColors ?: v.textColors
+            val target =
+                if (colored(original.defaultColor)) accent() else Color.WHITE
 
-            s.textColors = v.textColors
-            v.setTextColor(Color.WHITE)
+            if (v.currentTextColor != target) {
+                saved.getOrPut(v) { Saved() }.textColors = original
+                v.setTextColor(target)
+            }
         }
 
         if (v is ImageView) styleImage(v, big)
@@ -125,7 +150,7 @@ internal object ClearWidgets {
                 v.imageAlpha = 0
             } else {
                 // Icono vectorial: a blanco, con su misma transparencia
-                v.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
+                v.setColorFilter(accent(), PorterDuff.Mode.SRC_IN)
                 s.filtered = true
             }
             return
@@ -196,7 +221,12 @@ internal object ClearWidgets {
 
                     val alpha = (a * (0.35f + 0.8f * lum).coerceAtMost(1f))
 
-                    Color.argb(alpha.toInt(), 255, 255, 255)
+                    val c = if (colored(p)) accent() else Color.WHITE
+
+                    Color.argb(
+                        alpha.toInt(),
+                        Color.red(c), Color.green(c), Color.blue(c)
+                    )
                 }
             }
         }

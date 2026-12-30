@@ -29,6 +29,9 @@ internal object ClearStyle {
     // true = variante Clear Dark (cristal oscurecido)
     @Volatile var dark = false
 
+    // Color de Tinted (0 = Clear sin color)
+    @Volatile var tint = 0
+
     // El inicio, para dibujar cristal líquido dentro de los widgets
     @Volatile var home: HomeView? = null
 
@@ -65,6 +68,9 @@ internal object ClearStyle {
             0f, top, 0f, top + h,
             if (dark) {
                 intArrayOf(a(0x59000000, k), a(0x73000000, k))
+            } else if (tint != 0) {
+                val rgb = tint and 0x00FFFFFF
+                intArrayOf(a(0x5C000000 or rgb, kv), a(0x40000000 or rgb, kv))
             } else if (realGlass) {
                 intArrayOf(a(0x30FFFFFF, kv), a(0x1AFFFFFF, kv))
             } else {
@@ -111,6 +117,10 @@ internal object ClearStyle {
         tileFill.shader = LinearGradient(
             0f, top, 0f, top + h,
             if (dark) intArrayOf(0x66000000, 0x80000000.toInt())
+            else if (tint != 0) intArrayOf(
+                0x40000000 or (tint and 0x00FFFFFF),
+                0x33000000 or (tint and 0x00FFFFFF)
+            )
             else intArrayOf(0x1A000000, 0x26000000),
             null,
             Shader.TileMode.CLAMP

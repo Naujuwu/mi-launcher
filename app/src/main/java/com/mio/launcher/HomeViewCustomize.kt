@@ -67,6 +67,12 @@ internal class CustomizeState {
     var sliderX1 = 0f
     var dragSlider = false
 
+    // Tinted: deslizadores de tono e intensidad, y cuál se arrastra (-1 = no)
+    val tintBars = Array(2) { RectF() }
+    var tintX0 = 0f
+    var tintX1 = 0f
+    var dragTint = -1
+
     // Fila "Wallpaper Motion"
     val motion = RectF()
     var pressMotion = false
@@ -167,9 +173,7 @@ internal fun HomeView.openCustomize() {
     cs.pressOutside = false
 
     // La marca de selección refleja el modo de iconos guardado
-    if (cs.selected == 0 || cs.selected == 1 || cs.selected == 2) {
-        cs.selected = iconStyle
-    }
+    cs.selected = iconStyle
 
     // Con Dark "Auto" sigue marcado Dark aunque ahora se vean los claros
     if (darkAuto) cs.selected = 1
@@ -224,7 +228,7 @@ private fun HomeView.layoutCustomize(t: Float): Float {
     val ph = pw * when (cs.selected) {
         0 -> 0.71f
         1, 2 -> 0.58f
-        else -> 0.48f
+        else -> 0.77f
     }
 
     val bottomGap = margin + min(bottomInset, dp(40f)) * 0.4f
@@ -467,7 +471,14 @@ internal fun HomeView.drawCustomize(c: Canvas, t: Float) {
 
     if (cs.selected == 1) drawDarkModes(c, left, labelY + pw * 0.11f, pw)
 
-    if (cs.selected == 2) drawClearTones(c, left, labelY + pw * 0.11f, pw)
+    if (cs.selected >= 2) drawClearTones(c, left, labelY + pw * 0.11f, pw)
+
+    for (r in cs.tintBars) r.setEmpty()
+
+    if (cs.selected == 3) {
+        drawTintBar(c, 0, left, labelY + pw * 0.215f, pw)
+        drawTintBar(c, 1, left, labelY + pw * 0.310f, pw)
+    }
 
     if (cs.selected == 0) {
         // Nivel de cristal: Clear <-> Tinted
@@ -585,6 +596,69 @@ private fun HomeView.drawMotionRow(
 
     cuRect.set(tl, cy - sh / 2f + pad, tl + tw, cy + sh / 2f - pad)
     c.drawRoundRect(cuRect, sh / 2f, sh / 2f, cuSolid)
+}
+
+// ── Deslizadores de color (Tinted) ──
+
+private fun HomeView.drawTintBar(
+    c: Canvas,
+    index: Int,
+    left: Float,
+    cy: Float,
+    pw: Float
+) {
+    val cs = customize
+    val x0 = left + pw * 0.10f
+    val x1 = left + pw * 0.90f
+    val h = pw * 0.055f
+    val r = h / 2f
+
+    cs.tintX0 = x0 + r
+    cs.tintX1 = x1 - r
+    cs.tintBars[index].set(x0, cy - pw * 0.045f, x1, cy + pw * 0.045f)
+
+    val colors = if (index == 0) {
+        IntArray(7) {
+            Color.HSVToColor(floatArrayOf(it * 60f, tintSat * 0.85f, 1f))
+        }
+    } else {
+        intArrayOf(
+            Color.WHITE,
+            Color.HSVToColor(floatArrayOf(tintHue * 360f, 0.85f, 1f))
+        )
+    }
+
+    cuFill.shader = LinearGradient(
+        cs.tintX0, 0f, cs.tintX1, 0f, colors, null, Shader.TileMode.CLAMP
+    )
+
+    cuRect.set(x0, cy - r, x1, cy + r)
+    c.drawRoundRect(cuRect, r, r, cuFill)
+    cuFill.shader = null
+
+    val v = if (index == 0) tintHue else tintSat
+    val tx = cs.tintX0 + v * (cs.tintX1 - cs.tintX0)
+
+    c.drawCircle(tx, cy, r + dp(2f), cuSolid)
+
+    cuFill.color = tintColor()
+    c.drawCircle(tx, cy, r - dp(2f), cuFill)
+    cuFill.color = Color.BLACK
+}
+
+private fun HomeView.setTintFromX(x: Float, save: Boolean) {
+    val cs = customize
+    val span = cs.tintX1 - cs.tintX0
+
+    if (span <= 1f || cs.dragTint < 0) return
+
+    val v = ((x - cs.tintX0) / span).coerceIn(0f, 1f)
+
+    changeTint(
+        if (cs.dragTint == 0) v else tintHue,
+        if (cs.dragTint == 1) v else tintSat,
+        save
+    )
 }
 
 // ── Deslizador de nivel de cristal (Clear <-> Tinted) ──
@@ -939,8 +1013,8 @@ private fun HomeView.drawStyleIcon(
     top: Float,
     size: Float
 ) {
-    // Clear: cuadro de cristal que desenfoca y refracta lo que hay debajo
-    if (style == 2) {
+    // Clear y Tinted: cristal que desenfoca y refracta lo que hay debajo
+    if (style >= 2) {
         val iconGlass = drawGlass(
             c, left, top, left + size, top + size, size * 0.24f,
             GLASS_KEY_CUSTOMIZE_CLEAR, GLASS_WALLPAPER, 0,
@@ -967,19 +1041,17 @@ private fun HomeView.drawStyleIcon(
 
         if (ClearStyle.dark) ClearStyle.drawVeil(c, squirclePath(left, top, size))
 
+        // Tinted: velo del color elegido
+        if (style == 3 && !ClearStyle.dark) {
+            cuFill.color = (tintColor() and 0x00FFFFFF) or 0x4D000000
+            c.drawPath(squirclePath(left, top, size), cuFill)
+            cuFill.color = Color.BLACK
+        }
+
         cuStroke.strokeWidth = dp(1f)
         cuStroke.color = if (iconGlass) 0x59FFFFFF else 0x8CFFFFFF.toInt()
         c.drawPath(squirclePath(left, top, size), cuStroke)
         cuStroke.color = Color.WHITE
-    }
-
-    // Tinted: cristal debajo del fondo azul (que queda algo translúcido)
-    if (style == 3) {
-        drawGlass(
-            c, left, top, left + size, top + size, size * 0.24f,
-            GLASS_KEY_CUSTOMIZE_TINT, GLASS_WALLPAPER, 0,
-            squirclePath(left, top, size)
-        )
     }
 
     val bmp = if (sample == null) {
@@ -990,12 +1062,20 @@ private fun HomeView.drawStyleIcon(
         // Dark: exactamente el icono que se verá en el inicio
         sampleDark
     } else {
-        cuStyled(sample, style) ?: sample
+        // Tinted usa el dibujo de Clear teñido
+        cuStyled(sample, 2) ?: sample
     }
 
     if (bmp != null) {
         cuRect.set(left, top, left + size, top + size)
+
+        if (style == 3) {
+            cuIcon.colorFilter =
+                android.graphics.LightingColorFilter(tintColor(), 0)
+        }
+
         c.drawBitmap(bmp, null, cuRect, cuIcon)
+        cuIcon.colorFilter = null
         return
     }
 
@@ -1129,17 +1209,29 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
                 cs.pressOutside = false
                 setLevelFromX(e.x, false)
             }
+
+            cs.dragTint =
+                if (cs.open) cs.tintBars.indexOfFirst { it.contains(e.x, e.y) }
+                else -1
+
+            if (cs.dragTint >= 0) {
+                cs.pressOutside = false
+                setTintFromX(e.x, false)
+            }
         }
 
         MotionEvent.ACTION_MOVE -> {
             if (cs.dragSlider) setLevelFromX(e.x, false)
+            if (cs.dragTint >= 0) setTintFromX(e.x, false)
         }
 
         MotionEvent.ACTION_UP -> {
             if (cs.open) {
                 val hit = customizeItemAt(e.x, e.y)
 
-                if (cs.dragSlider) {
+                if (cs.dragTint >= 0) {
+                    setTintFromX(e.x, true)
+                } else if (cs.dragSlider) {
                     setLevelFromX(e.x, true)
                 } else if (cs.pressToggle && cs.toggle.contains(e.x, e.y)) {
                     // Iconos grandes: alterna tamaño y etiquetas
@@ -1172,7 +1264,7 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
                         // Elegir un estilo empieza siempre sin "Auto"
                         if (darkAuto) changeDarkAuto(false, apply = false)
 
-                        applyIconStyle(if (hit == 1 || hit == 2) hit else 0)
+                        applyIconStyle(hit)
 
                         invalidate()
                     }
@@ -1187,9 +1279,14 @@ internal fun HomeView.handleCustomizeTouch(e: MotionEvent): Boolean {
             cs.pressSun = false
             cs.pressOutside = false
             cs.dragSlider = false
+            cs.dragTint = -1
         }
 
         MotionEvent.ACTION_CANCEL -> {
+            if (cs.dragTint >= 0) changeTint(tintHue, tintSat, true)
+
+            cs.dragTint = -1
+
             if (cs.dragSlider) {
                 LiquidGlass.setGlassLevel(context, LiquidGlass.glassLevel, true)
             }

@@ -193,6 +193,7 @@ class HomeView(internal val act: Activity) : View(act) {
         .getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
         .let { p ->
             when {
+                p.getBoolean("tintedIcons", false) -> 3
                 p.getBoolean("clearIcons", false) -> 2
                 p.getBoolean("darkIcons", false) -> 1
                 else -> 0
@@ -200,7 +201,62 @@ class HomeView(internal val act: Activity) : View(act) {
         }
 
     internal val darkIcons: Boolean get() = iconStyle == 1
-    internal val clearIcons: Boolean get() = iconStyle == 2
+    // Tinted es Clear (mismo cristal y dibujo) con color: comparte todo
+    internal val clearIcons: Boolean get() = iconStyle >= 2
+    internal val tintedIcons: Boolean get() = iconStyle == 3
+
+    // Color de Tinted: tono (0..1) e intensidad (0..1)
+    internal var tintHue =
+        act.getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
+            .getFloat("tintHue", 0.6f)
+        private set
+
+    internal var tintSat =
+        act.getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
+            .getFloat("tintSat", 0.6f)
+        private set
+
+    internal fun tintColor(): Int = android.graphics.Color.HSVToColor(
+        floatArrayOf(tintHue * 360f, tintSat * 0.85f, 1f)
+    )
+
+    private fun syncClearStyle() {
+        ClearStyle.enabled = iconStyle >= 2
+        ClearStyle.tint = if (iconStyle == 3) tintColor() else 0
+    }
+
+    // Mientras se arrastra el deslizador (save = false) cambian el cristal y
+    // la muestra; al soltar se vuelven a teñir iconos y widgets
+    internal fun changeTint(hue: Float, sat: Float, save: Boolean) {
+        tintHue = hue.coerceIn(0f, 1f)
+        tintSat = sat.coerceIn(0f, 1f)
+        syncClearStyle()
+
+        if (save) {
+            act.getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putFloat("tintHue", tintHue)
+                .putFloat("tintSat", tintSat)
+                .apply()
+
+            applyIconStyle(3, force = true)
+        }
+
+        invalidate()
+    }
+
+    private fun tintIcon(src: Bitmap): Bitmap {
+        val out = Bitmap.createBitmap(
+            src.width, src.height, Bitmap.Config.ARGB_8888
+        )
+
+        val p = android.graphics.Paint()
+        p.colorFilter = android.graphics.LightingColorFilter(tintColor(), 0)
+
+        android.graphics.Canvas(out).drawBitmap(src, 0f, 0f, p)
+
+        return out
+    }
 
     // Variante de Clear: 0 Light, 1 Dark, 2 Auto (sigue el tema del sistema)
     internal var clearTone =
@@ -283,22 +339,23 @@ class HomeView(internal val act: Activity) : View(act) {
         if (darkAuto) iconStyle = if (systemNight()) 1 else 0
 
         updateClearTone()
-        ClearStyle.enabled = iconStyle == 2
+        syncClearStyle()
         ClearStyle.home = this
     }
 
     internal fun applyDarkIcons(on: Boolean) = applyIconStyle(if (on) 1 else 0)
 
-    internal fun applyIconStyle(style: Int) {
-        if (style == iconStyle) return
+    internal fun applyIconStyle(style: Int, force: Boolean = false) {
+        if (style == iconStyle && !force) return
 
         iconStyle = style
-        ClearStyle.enabled = style == 2
+        syncClearStyle()
 
         act.getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
             .edit()
             .putBoolean("darkIcons", style == 1)
             .putBoolean("clearIcons", style == 2)
+            .putBoolean("tintedIcons", style == 3)
             .apply()
 
         // Los widgets pasan a cristal blanco (o vuelven a como eran)
@@ -1292,6 +1349,9 @@ class HomeView(internal val act: Activity) : View(act) {
         pm: PackageManager,
         style: Int = iconStyle
     ): Bitmap {
+        // Tinted: el dibujo de Clear (ya en caché) multiplicado por el color
+        if (style == 3) return tintIcon(appIcon(ri, pm, 2))
+
         val pkg = ri.activityInfo.packageName
 
         val stamp = try {
