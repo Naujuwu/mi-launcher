@@ -69,6 +69,14 @@ internal class MenuItem(
 internal class MenuState(density: Float, val ios: IosColors) {
     var open = false
 
+    // Animación "gota" del menú
+    var morphP = 1f
+    var closing = false
+    var morphPkg: String? = null
+    var morphAnim: android.animation.ValueAnimator? = null
+    val morphRect = RectF()
+    val morphPath = android.graphics.Path()
+
     // El dedo que abrió el menú sigue pulsado
     var gesture = false
 
@@ -471,6 +479,8 @@ internal fun HomeView.openAppMenu(
 
     menu.open = true
     menu.gesture = true
+    menu.morphPkg = pkg
+    startMenuMorph(true)
 
     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     invalidate()
@@ -484,6 +494,11 @@ internal fun HomeView.refreshWidgetLabels() {
 }
 
 internal fun HomeView.closeAppMenu() {
+    // Los diálogos se cierran sin morph
+    if (menu.open && !menu.alert && menu.items.isNotEmpty()) {
+        startMenuMorph(false)
+    }
+
     menu.open = false
     menu.gesture = false
     menu.alert = false
@@ -1178,16 +1193,21 @@ internal fun HomeView.drawAppMenu(c: Canvas) {
         return
     }
 
-    val pkg = menu.pkg ?: return
+    val pkg = (if (menu.closing) menu.morphPkg else menu.pkg) ?: return
 
     // Sin desenfoque ni oscurecido: el icono pulsado crece un poco
     val r = menu.icon
     val app = apps[pkg]
 
-    c.save()
-    c.scale(1.08f, 1.08f, r.centerX(), r.centerY())
+    val pop = 1f + 0.08f * menu.morphP
 
-    if (store.isFolderSlot(pkg)) {
+    c.save()
+    c.scale(pop, pop, r.centerX(), r.centerY())
+
+    // Si al cerrar empieza un arrastre, el icono ya lo lleva el dedo
+    if (menu.closing && mode != MODE_NONE) {
+        // nada
+    } else if (store.isFolderSlot(pkg)) {
         drawSlot(c, pkg, r.left, r.top, r.width(), false)
     } else if (app != null) {
         if (r.width() >= iconSize * 0.8f) {
@@ -1199,22 +1219,24 @@ internal fun HomeView.drawAppMenu(c: Canvas) {
 
     c.restore()
 
-    // Panel de cristal
-    val rad = dp(28f)
+    // Panel de cristal, transformándose desde el icono
+    drawMorphPanel(c, { cv, rad ->
+        val box = menu.morphRect
 
-    val glassOk = drawGlassSurface(c, menu.panel, rad)
+        if (drawGlassSurface(cv, box, rad)) {
+            // Velo encima del cristal para leer el texto
+            val oldAlpha = menu.panelGlass.alpha
+            menu.panelGlass.alpha = GLASS_VEIL_ALPHA
+            cv.drawRoundRect(box, rad, rad, menu.panelGlass)
+            menu.panelGlass.alpha = oldAlpha
+        } else {
+            cv.drawRoundRect(box, rad, rad, menu.panelGlass)
+            cv.drawRoundRect(box, rad, rad, menu.panelBorder)
+        }
+    }) { cv -> drawMenuRows(cv) }
+}
 
-    if (glassOk) {
-        // Velo encima del cristal para leer el texto
-        val oldAlpha = menu.panelGlass.alpha
-        menu.panelGlass.alpha = GLASS_VEIL_ALPHA
-        c.drawRoundRect(menu.panel, rad, rad, menu.panelGlass)
-        menu.panelGlass.alpha = oldAlpha
-    } else {
-        c.drawRoundRect(menu.panel, rad, rad, menu.panelGlass)
-        c.drawRoundRect(menu.panel, rad, rad, menu.panelBorder)
-    }
-
+private fun HomeView.drawMenuRows(c: Canvas) {
     for (i in menu.items.indices) {
         val item = menu.items[i]
         val row = menu.rows[i]

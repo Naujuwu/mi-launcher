@@ -1002,10 +1002,10 @@ class HomeView(internal val act: Activity) : View(act) {
     // Oscurece todo menos el widget sostenido (el icono sostenido se vuelve
     // a dibujar encima, en drawAppMenu)
     internal fun drawMenuScrim(c: Canvas) {
-        val f = menuScrimFraction()
+        val f = if (menu.closing && !menu.open) menu.morphP else menuScrimFraction()
 
         // scrimStart == 0 significa que no hay ningún menú abierto
-        if (scrimStart == 0L) return
+        if (scrimStart == 0L && !menu.closing) return
 
         if (f > 0f) {
             scrimPaint.color = (MENU_SCRIM_ALPHA * f).toInt() shl 24
@@ -1984,7 +1984,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
         if (folderOpen) {
             if (
-                menu.open && LiquidGlass.ready() &&
+                (menu.open || menu.closing) && LiquidGlass.ready() &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 canvas.isHardwareAccelerated
             ) {
@@ -2036,7 +2036,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
         drawMenuScrim(canvas)
 
-        if (menu.open) {
+        if (menu.open || menu.closing) {
             drawAppMenu(canvas)
         }
 
