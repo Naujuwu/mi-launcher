@@ -4,6 +4,8 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.graphics.Canvas
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
@@ -18,12 +20,13 @@ import kotlin.math.sin
 // borroso, y se asienta en el panel. Al cerrar hace el camino inverso.
 
 // Ajusta aquí la velocidad y la forma
-private const val MORPH_OPEN_MS = 340L
-private const val MORPH_CLOSE_MS = 260L
+internal const val MORPH_OPEN_MS = 340L
+internal const val MORPH_CLOSE_MS = 260L
 private const val MORPH_SWELL = 0.07f      // cuánto se infla a mitad de camino
 private const val MORPH_BLUR_DP = 14f      // desenfoque inicial del contenido
 
 private var morphNode: RenderNode? = null
+private var folderNode: RenderNode? = null
 
 private fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
 
@@ -77,20 +80,35 @@ internal fun HomeView.startMenuMorph(opening: Boolean) {
     a.start()
 }
 
-/**
- * Dibuja el panel del menú en el punto [menu.morphP] de la transformación.
- * [surface] pinta el cristal en el rectángulo dado y [content] las filas en
- * sus coordenadas finales.
- */
+// Inflado a mitad de camino (1 al empezar y al terminar)
+internal fun morphSwell(p: Float): Float =
+    1f + MORPH_SWELL * sin(PI.toFloat() * p.coerceIn(0f, 1f))
+
 internal fun HomeView.drawMorphPanel(
     c: Canvas,
     surface: (Canvas, Float) -> Unit,
     content: (Canvas) -> Unit
+) = drawMorph(
+    c, menu.morphP, menu.icon, menu.panel,
+    menu.morphRect, menu.morphPath, surface, content
+)
+
+/**
+ * Transforma la gota [src] en el panel [dst] según [progress] (0 → 1).
+ * [surface] pinta el cristal en [r] y [content] dibuja el contenido en
+ * las coordenadas finales del panel.
+ */
+internal fun HomeView.drawMorph(
+    c: Canvas,
+    progress: Float,
+    src: RectF,
+    dst: RectF,
+    r: RectF,
+    path: Path,
+    surface: (Canvas, Float) -> Unit,
+    content: (Canvas) -> Unit
 ) {
-    val p = menu.morphP.coerceIn(0f, 1f)
-    val src = menu.icon
-    val dst = menu.panel
-    val r = menu.morphRect
+    val p = progress.coerceIn(0f, 1f)
 
     if (p >= 1f) {
         r.set(dst)
@@ -99,10 +117,10 @@ internal fun HomeView.drawMorphPanel(
         return
     }
 
-    val swell = 1f + MORPH_SWELL * sin(PI.toFloat() * p)
+    val swell = morphSwell(p)
     val move = easeOut(p)
 
-    val w = mix(src.width(), dst.width(), easeOut(p)) * swell
+    val w = mix(src.width(), dst.width(), move) * swell
     val h = mix(src.height(), dst.height(), smooth(p)) * swell
     val cx = mix(src.centerX(), dst.centerX(), move)
     val cy = mix(src.centerY(), dst.centerY(), move)
@@ -112,31 +130,69 @@ internal fun HomeView.drawMorphPanel(
     // De gota redonda a las esquinas del panel
     val rad = mix(min(w, h) / 2f, dp(28f), smooth(p))
 
-    // La gota aparece enseguida y se funde al volver al icono
-    val bodyAlpha = (255 * smooth(p / 0.18f)).toInt()
+    // La gota aparece enseguida y se funde al volver a su origen
     val layer = c.saveLayerAlpha(
-        0f, 0f, width.toFloat(), height.toFloat(), bodyAlpha
+        0f, 0f, width.toFloat(), height.toFloat(),
+        (255 * smooth(p / 0.18f)).toInt()
     )
 
     surface(c, rad)
 
-    menu.morphPath.rewind()
-    menu.morphPath.addRoundRect(r, rad, rad, android.graphics.Path.Direction.CW)
+    path.rewind()
+    path.addRoundRect(r, rad, rad, Path.Direction.CW)
 
     c.save()
-    c.clipPath(menu.morphPath)
+    c.clipPath(path)
 
     val scale = mix(0.65f, 1f, move) * swell
-    val alpha = smooth((p - 0.12f) / 0.45f)
 
     c.translate(cx, cy)
     c.scale(scale, scale)
     c.translate(-dst.centerX(), -dst.centerY())
 
-    val blur = dp(MORPH_BLUR_DP) * (1f - smooth(p / 0.85f))
+    drawBlurred(
+        c, "menu",
+        dp(MORPH_BLUR_DP) * (1f - smooth(p / 0.85f)),
+        smooth((p - 0.12f) / 0.45f),
+        content
+    )
 
+    c.restore()
+    c.restoreToCount(layer)
+}
+
+// Contenido de la carpeta: borroso mientras el panel crece o se encoge
+internal fun HomeView.drawFolderMorphContent(
+    c: Canvas,
+    p: Float,
+    content: (Canvas) -> Unit
+) {
+    if (p >= 0.999f) {
+        content(c)
+        return
+    }
+
+    drawBlurred(
+        c, "folder",
+        dp(MORPH_BLUR_DP) * (1f - smooth(p / 0.9f)),
+        smooth((p - 0.1f) / 0.5f),
+        content
+    )
+}
+
+private fun HomeView.drawBlurred(
+    c: Canvas,
+    key: String,
+    blur: Float,
+    alpha: Float,
+    content: (Canvas) -> Unit
+) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && c.isHardwareAccelerated) {
-        val node = morphNode ?: RenderNode("menuMorph").also { morphNode = it }
+        val node = if (key == "menu") {
+            morphNode ?: RenderNode("menuMorph").also { morphNode = it }
+        } else {
+            folderNode ?: RenderNode("folderMorph").also { folderNode = it }
+        }
 
         node.setPosition(0, 0, width, height)
         content(node.beginRecording())
@@ -159,7 +215,4 @@ internal fun HomeView.drawMorphPanel(
         content(c)
         c.restoreToCount(l)
     }
-
-    c.restore()
-    c.restoreToCount(layer)
 }

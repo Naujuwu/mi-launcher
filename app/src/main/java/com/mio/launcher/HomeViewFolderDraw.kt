@@ -329,7 +329,10 @@ internal fun HomeView.drawOpenFolder(c: Canvas) {
 
     // El cristal esmerilado sigue al panel mientras crece
     fdMatrix.reset()
-    fdMatrix.setScale(sc, sc, folderPanel.centerX(), folderPanel.centerY())
+    fdMatrix.setScale(
+        sc * morphSwell(p), sc * morphSwell(p),
+        folderPanel.centerX(), folderPanel.centerY()
+    )
     fdMatrix.postTranslate(
         cx - folderPanel.centerX(),
         cy - folderPanel.centerY()
@@ -340,7 +343,8 @@ internal fun HomeView.drawOpenFolder(c: Canvas) {
     val outer = c.save()
 
     c.translate(cx, cy)
-    c.scale(sc, sc)
+    // La gota se infla un poco a mitad de camino
+    c.scale(sc * morphSwell(p), sc * morphSwell(p))
     c.translate(-folderPanel.centerX(), -folderPanel.centerY())
 
     // La capa cubre solo el panel, el título de arriba y los puntos de abajo.
@@ -467,162 +471,164 @@ private fun HomeView.drawOpenFolderBody(c: Canvas, glass: Boolean) {
 
     val pageCount = max(1, (folder.apps.size + 8) / 9)
 
-    if (renameEdit == null) {
-        // Título a la izquierda, justo encima del panel
-        folderTitlePaint.textAlign = Paint.Align.LEFT
+    drawFolderMorphContent(c, folderProgress.coerceIn(0f, 1f)) { c ->
+        if (renameEdit == null) {
+            // Título a la izquierda, justo encima del panel
+            folderTitlePaint.textAlign = Paint.Align.LEFT
 
-        c.drawText(
-            fitFolderTitle(
-                folder.name,
-                folderPanel.width() * (1f - FOLDER_INSET * 2f)
-            ),
-            folderPanel.left + folderPanel.width() * FOLDER_INSET,
-            folderTitleBaseline(),
-            folderTitlePaint
-        )
-    }
+            c.drawText(
+                fitFolderTitle(
+                    folder.name,
+                    folderPanel.width() * (1f - FOLDER_INSET * 2f)
+                ),
+                folderPanel.left + folderPanel.width() * FOLDER_INSET,
+                folderTitleBaseline(),
+                folderTitlePaint
+            )
+        }
 
-    val gridTop = folderGridTop()
+        val gridTop = folderGridTop()
 
-    val cellW = folderPanel.width() * 0.30f
-    val cellH = folderCellH()
+        val cellW = folderPanel.width() * 0.30f
+        val cellH = folderCellH()
 
-    val icon = folderIconSize()
-
-    c.save()
-    c.clipPath(
-        folderPanelPath()
-    )
-
-    for (
-        page in max(0, folderPage - 1)..
-            min(pageCount - 1, folderPage + 1)
-    ) {
-        val translation =
-            (page - folderPage) * folderPanel.width() +
-                folderPageOffset
+        val icon = folderIconSize()
 
         c.save()
-        c.translate(translation, 0f)
+        c.clipPath(
+            folderPanelPath()
+        )
 
-        for (i in 0 until 9) {
-            val appIndex = page * 9 + i
+        for (
+            page in max(0, folderPage - 1)..
+                min(pageCount - 1, folderPage + 1)
+        ) {
+            val translation =
+                (page - folderPage) * folderPanel.width() +
+                    folderPageOffset
 
-            if (appIndex >= folder.apps.size) break
+            c.save()
+            c.translate(translation, 0f)
 
-            val pkg = folder.apps[appIndex]
-            val app = apps[pkg] ?: continue
+            for (i in 0 until 9) {
+                val appIndex = page * 9 + i
 
-            if (pkg == folderDragPkg) continue
+                if (appIndex >= folder.apps.size) break
 
-            val col = i % 3
-            val row = i / 3
+                val pkg = folder.apps[appIndex]
+                val app = apps[pkg] ?: continue
 
-            val cx = folderPanel.left +
-                folderPanel.width() * 0.20f +
-                col * cellW
+                if (pkg == folderDragPkg) continue
 
-            val left = cx - icon / 2f
-            val top = gridTop + row * cellH
+                val col = i % 3
+                val row = i / 3
 
-            fdIconRect.set(left, top, left + icon, top + icon)
+                val cx = folderPanel.left +
+                    folderPanel.width() * 0.20f +
+                    col * cellW
 
-            drawClearIconTile(c, left, top, icon)
+                val left = cx - icon / 2f
+                val top = gridTop + row * cellH
 
-            c.drawBitmap(
-                app.icon,
-                null,
-                fdIconRect,
-                iconPaint
-            )
+                fdIconRect.set(left, top, left + icon, top + icon)
 
-            // Progreso de descarga / actualización dentro de la carpeta
-            drawInstallOverlay(c, pkg, left, top, icon)
+                drawClearIconTile(c, left, top, icon)
 
-            drawBadge(c, pkg, left, top, icon)
-
-            // Modo edición: "−" en cada app de la carpeta
-            if (editMode) drawEditBadge(c, left, top, icon)
-
-            // Nombre completo: si no cabe se reduce un poco la letra antes
-            // de recortar con "…"
-            // Con iconos grandes las etiquetas se ocultan
-            val labelA = labelAlphaInt()
-
-            if (labelA > 0) {
-                val fitted = cachedFolderLabel(appName(pkg), cellW - dp(2f))
-                val labelSize = folderLabelPaint.textSize
-
-                folderLabelPaint.textSize = labelSize * fitted.scale
-                folderLabelPaint.alpha = labelA
-
-                c.drawText(
-                    fitted.text,
-                    cx,
-                    top + icon + folderPanel.width() * 0.056f,
-                    folderLabelPaint
+                c.drawBitmap(
+                    app.icon,
+                    null,
+                    fdIconRect,
+                    iconPaint
                 )
 
-                folderLabelPaint.alpha = 255
-                folderLabelPaint.textSize = labelSize
+                // Progreso de descarga / actualización dentro de la carpeta
+                drawInstallOverlay(c, pkg, left, top, icon)
+
+                drawBadge(c, pkg, left, top, icon)
+
+                // Modo edición: "−" en cada app de la carpeta
+                if (editMode) drawEditBadge(c, left, top, icon)
+
+                // Nombre completo: si no cabe se reduce un poco la letra antes
+                // de recortar con "…"
+                // Con iconos grandes las etiquetas se ocultan
+                val labelA = labelAlphaInt()
+
+                if (labelA > 0) {
+                    val fitted = cachedFolderLabel(appName(pkg), cellW - dp(2f))
+                    val labelSize = folderLabelPaint.textSize
+
+                    folderLabelPaint.textSize = labelSize * fitted.scale
+                    folderLabelPaint.alpha = labelA
+
+                    c.drawText(
+                        fitted.text,
+                        cx,
+                        top + icon + folderPanel.width() * 0.056f,
+                        folderLabelPaint
+                    )
+
+                    folderLabelPaint.alpha = 255
+                    folderLabelPaint.textSize = labelSize
+                }
             }
+
+            c.restore()
         }
 
         c.restore()
-    }
 
-    c.restore()
+        if (pageCount > 1) {
+            val dotGap = folderPanel.width() * 0.058f
+            val dotR = folderPanel.width() * 0.014f
 
-    if (pageCount > 1) {
-        val dotGap = folderPanel.width() * 0.058f
-        val dotR = folderPanel.width() * 0.014f
+            val startX = folderPanel.centerX() -
+                (pageCount - 1) * dotGap / 2f
 
-        val startX = folderPanel.centerX() -
-            (pageCount - 1) * dotGap / 2f
+            for (i in 0 until pageCount) {
+                folderDotPaint.color =
+                    if (i == folderPage) {
+                        Color.WHITE
+                    } else {
+                        0x80FFFFFF.toInt()
+                    }
 
-        for (i in 0 until pageCount) {
-            folderDotPaint.color =
-                if (i == folderPage) {
-                    Color.WHITE
-                } else {
-                    0x80FFFFFF.toInt()
-                }
-
-            c.drawCircle(
-                startX + i * dotGap,
-                folderPanel.bottom - folderPanel.width() * 0.056f,
-                dotR,
-                folderDotPaint
-            )
+                c.drawCircle(
+                    startX + i * dotGap,
+                    folderPanel.bottom - folderPanel.width() * 0.056f,
+                    dotR,
+                    folderDotPaint
+                )
+            }
         }
-    }
 
-    val dragged = folderDragPkg
+        val dragged = folderDragPkg
 
-    if (dragged != null) {
-        val app = apps[dragged]
+        if (dragged != null) {
+            val app = apps[dragged]
 
-        if (app != null) {
-            val size = folderIconSize()
+            if (app != null) {
+                val size = folderIconSize()
 
-            c.save()
-            c.scale(1.15f, 1.15f, dragX, dragY)
+                c.save()
+                c.scale(1.15f, 1.15f, dragX, dragY)
 
-            drawClearIconTile(c, dragX - size / 2f, dragY - size / 2f, size)
+                drawClearIconTile(c, dragX - size / 2f, dragY - size / 2f, size)
 
-            c.drawBitmap(
-                app.icon,
-                null,
-                RectF(
-                    dragX - size / 2f,
-                    dragY - size / 2f,
-                    dragX + size / 2f,
-                    dragY + size / 2f
-                ),
-                iconPaint
-            )
+                c.drawBitmap(
+                    app.icon,
+                    null,
+                    RectF(
+                        dragX - size / 2f,
+                        dragY - size / 2f,
+                        dragX + size / 2f,
+                        dragY + size / 2f
+                    ),
+                    iconPaint
+                )
 
-            c.restore()
+                c.restore()
+            }
         }
     }
 }

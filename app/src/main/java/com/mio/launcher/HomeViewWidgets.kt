@@ -1797,16 +1797,29 @@ internal class WidgetLayer(
     // Menú de cristal que sale al mantener pulsado un widget o una pila:
     // fila de tamaños y las opciones (Edit, Edit Stack, Edit Home Screen, Remove)
     internal fun drawWidgetMenu(c: Canvas) {
-        val leader = w.menuLeader ?: return
+        val leader = w.menuLeader
         val home = w.home
 
-        val p = w.mPanel
-        val rad = home.dp(28f)
-        val t = w.menuT
-        val sc = 0.9f + 0.1f * t
+        if (leader == null && !w.mClosing) return
 
-        c.save()
-        c.scale(sc, sc, w.mPivotX, w.mPivotY)
+        if (leader != null) {
+            w.mSelKind = when {
+                leader.cw == 2 && leader.ch == 2 -> SZ_SMALL
+                leader.cw == 4 && leader.ch == 2 -> SZ_MEDIUM
+                leader.cw == 4 && leader.ch == 4 -> SZ_LARGE
+                else -> -1
+            }
+        }
+
+        home.drawMorph(
+            c, w.menuT, w.mSource, w.mPanel, w.mBox, w.mPath,
+            { cv, rad -> drawWidgetMenuSurface(cv, rad) }
+        ) { cv -> drawWidgetMenuContent(cv) }
+    }
+
+    private fun drawWidgetMenuSurface(c: Canvas, rad: Float) {
+        val home = w.home
+        val p = w.mBox
 
         // Cristal líquido sobre el inicio y los widgets de debajo; sin escena,
         // el panel plano de siempre
@@ -1830,15 +1843,13 @@ internal class WidgetLayer(
             c.drawRoundRect(p, rad, rad, home.menu.panelBorder)
         }
 
-        // Fila de tamaños (con la app primero, si el widget tiene app)
-        val selKind = when {
-            leader.cw == 2 && leader.ch == 2 -> SZ_SMALL
-            leader.cw == 4 && leader.ch == 2 -> SZ_MEDIUM
-            leader.cw == 4 && leader.ch == 4 -> SZ_LARGE
-            else -> -1
-        }
+    }
 
-        home.drawSizeRow(c, w.mSizeBtns, w.mSizeKinds, selKind)
+    private fun drawWidgetMenuContent(c: Canvas) {
+        val home = w.home
+
+        // Fila de tamaños (con la app primero, si el widget tiene app)
+        home.drawSizeRow(c, w.mSizeBtns, w.mSizeKinds, w.mSelKind)
 
         // Opciones
         for (i in w.mRows.indices) {
@@ -1869,8 +1880,6 @@ internal class WidgetLayer(
                 tp
             )
         }
-
-        c.restore()
     }
 
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -2065,6 +2074,12 @@ internal class HomeWidgets(
     // ── Menú contextual de un widget o pila ──
     internal var menuLeader: WidgetItem? = null
     internal var menuT = 0f
+    internal var mClosing = false
+    internal var mSelKind = -1
+    internal val mSource = RectF()
+    internal val mBox = RectF()
+    internal val mPath = Path()
+    private var mAnim: android.animation.ValueAnimator? = null
     internal val mPanel = RectF()
     internal val mSizeBtns = ArrayList<RectF>()
     internal val mSizeKinds = ArrayList<Int>()
@@ -3305,9 +3320,16 @@ internal class HomeWidgets(
             Shader.TileMode.CLAMP
         )
 
+        // La gota nace en el borde del panel pegado al widget
+        val half = home.iconSize / 2f
+        val sx = if (leftSide) left + half else left + panelW - half
+        val sy = if (below) top - half / 2f else top + panelH + half / 2f
+        mSource.set(sx - half, sy - half, sx + half, sy + half)
+
         mPop = pop
         menuT = 0f
         menuLeader = item
+        animateMenu(true)
 
         // El widget (y todo lo suyo) pasa por encima del resto de la pantalla
         root.promoteDraggedView(activeOf(item))
@@ -3317,11 +3339,38 @@ internal class HomeWidgets(
         root.dragOverlay.invalidate()
     }
 
+    private fun animateMenu(opening: Boolean) {
+        val from = if (opening) 0f else menuT
+        val to = if (opening) 1f else 0f
+
+        mAnim?.cancel()
+        mClosing = false
+        menuT = to
+
+        if (!Motion.enabled()) return
+
+        mClosing = !opening
+        menuT = from
+
+        val a = android.animation.ValueAnimator.ofFloat(from, to)
+        a.duration = if (opening) MORPH_OPEN_MS else MORPH_CLOSE_MS
+        a.interpolator = android.view.animation.LinearInterpolator()
+
+        a.addUpdateListener {
+            menuT = it.animatedValue as Float
+            if (menuT <= 0f) mClosing = false
+            root.dragOverlay.invalidate()
+        }
+
+        mAnim = a
+        a.start()
+    }
+
     internal fun closeMenu() {
         val leaving = menuLeader ?: return
 
         menuLeader = null
-        menuT = 0f
+        animateMenu(false)
 
         root.restoreDraggedView(activeOf(leaving))
 
@@ -4573,15 +4622,6 @@ internal class HomeWidgets(
             (home.editMode || home.openFolderId != null || home.menu.open)
         ) {
             closeMenu()
-        }
-
-        if (menuLeader != null && menuT < 1f) {
-            menuT += (1f - menuT) * 0.4f
-
-            if (1f - menuT < 0.02f) menuT = 1f
-
-            home.invalidate()
-            root.dragOverlay.invalidate()
         }
 
         // Con Editar páginas / Edit Wallpaper los widgets se desvanecen; con una

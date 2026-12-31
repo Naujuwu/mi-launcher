@@ -462,7 +462,8 @@ private fun HomeView.animateEditMenu(to: Float) {
 
     val a = ValueAnimator.ofFloat(editMenuProgress, to)
 
-    Motion.standard(a, entering = to > 0f)
+    a.duration = if (to > 0f) MORPH_OPEN_MS else MORPH_CLOSE_MS
+    a.interpolator = android.view.animation.LinearInterpolator()
 
     a.addUpdateListener {
         editMenuProgress = it.animatedValue as Float
@@ -529,33 +530,24 @@ internal fun HomeView.drawEditMenu(c: Canvas) {
     // El "+" del icono de widget es el hueco: del color del panel
     emWhite.color = if (ios.dark) 0xFF2C2C2E.toInt() else 0xFFFFFFFF.toInt()
 
-    // La píldora crece hasta ser el menú
-    emBox.set(
-        pill.left,
-        pill.top,
-        pill.right + (editMenuRect.right - pill.right) * p,
-        pill.bottom + (editMenuRect.bottom - pill.bottom) * p
-    )
+    // La píldora se transforma en el menú como una gota
+    drawMorph(c, p, pill, editMenuRect, emBox, emPath, { cv, rad ->
+        val gl = drawGlassSurface(cv, emBox, rad)
 
-    val rad = pill.height() / 2f + (dp(28f) - pill.height() / 2f) * p
+        if (!gl) {
+            cv.drawRoundRect(emBox, rad, rad, menu.panelFill)
+        }
 
-    val gl = drawGlassSurface(c, emBox, rad)
+        // Con cristal, un velo permite leer el texto del menú
+        emGlass.alpha = (
+            (if (gl) GLASS_VEIL_ALPHA else 255) * kotlin.math.min(1f, p * 2.5f)
+            ).toInt()
+        cv.drawRoundRect(emBox, rad, rad, emGlass)
 
-    if (!gl) {
-        c.drawRoundRect(emBox, rad, rad, menu.panelFill)
-    }
-
-    // Con cristal, un velo permite leer el texto del menú
-    emGlass.alpha = (
-        (if (gl) GLASS_VEIL_ALPHA else 255) * kotlin.math.min(1f, p * 2.5f)
-        ).toInt()
-    c.drawRoundRect(emBox, rad, rad, emGlass)
-
-    if (!gl) {
-        c.drawRoundRect(emBox, rad, rad, menu.panelBorder)
-    }
-
-    val fm = menu.text.fontMetrics
+        if (!gl) {
+            cv.drawRoundRect(emBox, rad, rad, menu.panelBorder)
+        }
+    }) { cv -> drawEditMenuRows(cv) }
 
     // El icono del pincel se desvanece al empezar a crecer
     val labelAlpha = 1f - p * 3f
@@ -571,19 +563,10 @@ internal fun HomeView.drawEditMenu(c: Canvas) {
             (255 * labelAlpha).toInt()
         )
     }
+}
 
-    // Las filas aparecen cuando el menú ya va tomando forma
-    val rowsAlpha = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
-
-    if (rowsAlpha <= 0f) return
-
-    c.save()
-
-    emPath.reset()
-    emPath.addRoundRect(emBox, rad, rad, Path.Direction.CW)
-    c.clipPath(emPath)
-
-    c.saveLayerAlpha(emBox, (255 * rowsAlpha).toInt())
+private fun HomeView.drawEditMenuRows(c: Canvas) {
+    val fm = menu.text.fontMetrics
 
     val s = dp(20f)
 
@@ -609,8 +592,6 @@ internal fun HomeView.drawEditMenu(c: Canvas) {
         )
     }
 
-    c.restore()
-    c.restore()
 }
 
 // Toques con el menú de "Edit" abierto: tocar una fila la ejecuta,
