@@ -536,7 +536,7 @@ private fun HomeView.drawClearTones(
 
     for (i in names.indices) {
         val cx = left + pw * (0.29f + i * 0.21f)
-        val selected = i == clearTone
+        val selected = i == toneNow
         val r = customize.tones[i]
 
         r.set(cx - pw * 0.095f, cy - pw * 0.048f, cx + pw * 0.095f, cy + pw * 0.048f)
@@ -1039,11 +1039,13 @@ private fun HomeView.drawStyleIcon(
 
         cuFill.shader = null
 
-        if (ClearStyle.dark) ClearStyle.drawVeil(c, squirclePath(left, top, size))
+        if (style == 2 && ClearStyle.dark) {
+            ClearStyle.drawVeil(c, squirclePath(left, top, size))
+        }
 
         // Tinted: velo del color elegido
-        if (style == 3 && !ClearStyle.dark) {
-            cuFill.color = (tintColor() and 0x00FFFFFF) or 0x4D000000
+        if (style == 3) {
+            cuFill.color = tintBackground()
             c.drawPath(squirclePath(left, top, size), cuFill)
             cuFill.color = Color.BLACK
         }
@@ -1071,7 +1073,9 @@ private fun HomeView.drawStyleIcon(
 
         if (style == 3) {
             cuIcon.colorFilter =
-                android.graphics.LightingColorFilter(tintColor(), 0)
+                android.graphics.LightingColorFilter(
+                    if (ClearStyle.tint != 0) ClearStyle.tint else tintColor(), 0
+                )
         }
 
         c.drawBitmap(bmp, null, cuRect, cuIcon)

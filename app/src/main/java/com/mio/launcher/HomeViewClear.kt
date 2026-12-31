@@ -32,6 +32,86 @@ internal object ClearStyle {
     // Color de Tinted (0 = Clear sin color)
     @Volatile var tint = 0
 
+    // Fondo de Tinted para iconos, carpetas y widgets
+    @Volatile var tintBg = 0
+
+    // Cuadro o placa de Tinted: fondo del color y filo del mismo tono
+    fun drawTinted(
+        c: Canvas,
+        path: Path,
+        w: Float,
+        h: Float,
+        alpha: Float
+    ) {
+        val k = alpha.coerceIn(0f, 1f)
+
+        tileFill.shader = null
+        tileFill.color = a(tintBg, k)
+        c.drawPath(path, tileFill)
+        tileFill.color = Color.BLACK
+
+        tileStroke.shader = null
+        tileStroke.color = a(0x59000000 or (tint and 0x00FFFFFF), k)
+        tileStroke.strokeWidth = (minOf(w, h) * 0.014f).coerceAtLeast(1f)
+        c.drawPath(path, tileStroke)
+        tileStroke.color = Color.BLACK
+    }
+
+    /**
+     * Dibujo de Tinted: la forma es la de Clear, pero cada zona conserva la
+     * claridad del icono original, así se ven los detalles (pétalos, aros)
+     * en tonos del mismo color en vez de una silueta plana.
+     */
+    fun tintedGlyph(colored: Bitmap, glyph: Bitmap, ink: Int): Bitmap {
+        val w = glyph.width
+        val h = glyph.height
+        val g = IntArray(w * h)
+        val s = IntArray(w * h)
+
+        glyph.getPixels(g, 0, w, 0, 0, w, h)
+
+        val src = if (colored.width == w && colored.height == h) colored
+        else Bitmap.createScaledBitmap(colored, w, h, true)
+
+        src.getPixels(s, 0, w, 0, 0, w, h)
+
+        fun lum(p: Int): Float =
+            (0.299f * Color.red(p) + 0.587f * Color.green(p) +
+                0.114f * Color.blue(p)) / 255f
+
+        var lo = 1f
+        var hi = 0f
+
+        for (i in g.indices) {
+            if ((g[i] ushr 24) < 140) continue
+
+            val l = lum(s[i])
+            if (l < lo) lo = l
+            if (l > hi) hi = l
+        }
+
+        val range = hi - lo
+
+        for (i in g.indices) {
+            val al = g[i] ushr 24
+
+            if (al == 0) continue
+
+            // Dibujo de un solo tono: color pleno
+            val k = if (range < 0.15f) 1f
+            else 0.55f + 0.45f * ((lum(s[i]) - lo) / range).coerceIn(0f, 1f)
+
+            g[i] = Color.argb(
+                (al * 1.25f).toInt().coerceAtMost(255),
+                (Color.red(ink) * k).toInt(),
+                (Color.green(ink) * k).toInt(),
+                (Color.blue(ink) * k).toInt()
+            )
+        }
+
+        return Bitmap.createBitmap(g, w, h, Bitmap.Config.ARGB_8888)
+    }
+
     // El inicio, para dibujar cristal líquido dentro de los widgets
     @Volatile var home: HomeView? = null
 
@@ -64,13 +144,15 @@ internal object ClearStyle {
         val k = alpha.coerceIn(0f, 1f)
         val kv = k * veil
 
+        if (tint != 0) {
+            drawTinted(c, path, w, h, k)
+            return
+        }
+
         tileFill.shader = LinearGradient(
             0f, top, 0f, top + h,
             if (dark) {
                 intArrayOf(a(0x59000000, k), a(0x73000000, k))
-            } else if (tint != 0) {
-                val rgb = tint and 0x00FFFFFF
-                intArrayOf(a(0x5C000000 or rgb, kv), a(0x40000000 or rgb, kv))
             } else if (realGlass) {
                 intArrayOf(a(0x30FFFFFF, kv), a(0x1AFFFFFF, kv))
             } else {
@@ -108,6 +190,11 @@ internal object ClearStyle {
         h: Float,
         realGlass: Boolean
     ) {
+        if (tint != 0) {
+            drawTinted(c, path, w, h, 1f)
+            return
+        }
+
         // Sin cristal real hace falta el velo claro de siempre
         if (!realGlass) {
             drawTile(c, path, left, top, w, h, false, 1f, 1.7f)
@@ -117,10 +204,6 @@ internal object ClearStyle {
         tileFill.shader = LinearGradient(
             0f, top, 0f, top + h,
             if (dark) intArrayOf(0x66000000, 0x80000000.toInt())
-            else if (tint != 0) intArrayOf(
-                0x40000000 or (tint and 0x00FFFFFF),
-                0x33000000 or (tint and 0x00FFFFFF)
-            )
             else intArrayOf(0x1A000000, 0x26000000),
             null,
             Shader.TileMode.CLAMP

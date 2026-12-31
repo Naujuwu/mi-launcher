@@ -38,8 +38,13 @@ internal fun HomeView.drawFolderIcon(
         squirclePath(left, top, size)
     )
 
+    // Tinted: la carpeta lleva el mismo fondo teñido que los iconos
+    if (ClearStyle.tint != 0) {
+        ClearStyle.drawTinted(c, squirclePath(left, top, size), size, size, 0.8f)
+    }
+
     // Clear Dark: velo oscuro sobre el cristal de la carpeta
-    if (glassOk && clearIcons && ClearStyle.dark) {
+    if (glassOk && clearIcons && ClearStyle.dark && ClearStyle.tint == 0) {
         ClearStyle.drawVeil(c, squirclePath(left, top, size))
     }
 

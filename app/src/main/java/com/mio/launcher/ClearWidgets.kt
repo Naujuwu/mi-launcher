@@ -53,17 +53,29 @@ internal object ClearWidgets {
     // Color con el que se tiñó cada widget, para rehacerlo si cambia
     private val tints = WeakHashMap<View, Int>()
 
-    // En Tinted los elementos de color (títulos, iconos, anillos) toman el
-    // color elegido; lo blanco o gris sigue blanco
-    private fun colored(c: Int): Boolean {
-        val mx = maxOf(Color.red(c), Color.green(c), Color.blue(c))
-        val mn = minOf(Color.red(c), Color.green(c), Color.blue(c))
-
-        return mx > 90 && (mx - mn) > mx * 0.35f
-    }
-
     private fun accent(): Int =
         if (ClearStyle.tint != 0) ClearStyle.tint else Color.WHITE
+
+    // Como en iOS, Tinted tiñe todo el texto (respetando su transparencia);
+    // Clear lo deja blanco
+    private fun textTarget(original: Int): Int =
+        if (ClearStyle.tint == 0) Color.WHITE
+        else (ClearStyle.tint and 0x00FFFFFF) or
+            (maxOf(Color.alpha(original), 0x99) shl 24)
+
+    // Portadas, mapas y fotos en Tinted: su claridad en el color elegido
+    private fun tintPixel(p: Int): Int {
+        val l = 0.25f + 0.75f * (0.299f * Color.red(p) +
+            0.587f * Color.green(p) + 0.114f * Color.blue(p)) / 255f
+        val t = ClearStyle.tint
+
+        return Color.argb(
+            Color.alpha(p),
+            (Color.red(t) * l).toInt(),
+            (Color.green(t) * l).toInt(),
+            (Color.blue(t) * l).toInt()
+        )
+    }
 
     fun apply(host: ViewGroup, on: Boolean) {
         val child = host.getChildAt(0) ?: return
@@ -101,8 +113,7 @@ internal object ClearWidgets {
 
         if (v is TextView) {
             val original = saved[v]?.textColors ?: v.textColors
-            val target =
-                if (colored(original.defaultColor)) accent() else Color.WHITE
+            val target = textTarget(original.defaultColor)
 
             if (v.currentTextColor != target) {
                 saved.getOrPut(v) { Saved() }.textColors = original
@@ -131,6 +142,10 @@ internal object ClearWidgets {
             s.background = d
             s.backgroundAlpha = d.alpha
             d.alpha = 64
+
+            if (ClearStyle.tint != 0) {
+                d.setColorFilter(ClearStyle.tint, PorterDuff.Mode.SRC_IN)
+            }
         }
     }
 
@@ -177,7 +192,7 @@ internal object ClearWidgets {
 
         // Toda la imagen es una foto
         val covered = photos.sumOf { it.width() * it.height() }
-        if (covered > w * h * 0.7f) return null
+        if (covered > w * h * 0.7f && ClearStyle.tint == 0) return null
 
         val out = px.copyOf()
 
@@ -211,7 +226,9 @@ internal object ClearWidgets {
                         (x - photo.left < edge || photo.right - x <= edge) &&
                             (y - photo.top < edge || photo.bottom - y <= edge)
 
-                    if (corner && isBg) 0 else p
+                    if (corner && isBg) 0
+                    else if (ClearStyle.tint != 0) tintPixel(p)
+                    else p
                 } else if (isBg) {
                     0
                 } else {
@@ -221,7 +238,7 @@ internal object ClearWidgets {
 
                     val alpha = (a * (0.35f + 0.8f * lum).coerceAtMost(1f))
 
-                    val c = if (colored(p)) accent() else Color.WHITE
+                    val c = accent()
 
                     Color.argb(
                         alpha.toInt(),
@@ -334,6 +351,7 @@ internal object ClearWidgets {
                     v.setPadding(l, t, r, b)
                 } else {
                     bg.alpha = s.backgroundAlpha
+                    bg.clearColorFilter()
                 }
             }
 
