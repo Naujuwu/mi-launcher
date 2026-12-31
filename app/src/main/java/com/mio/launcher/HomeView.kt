@@ -217,12 +217,35 @@ class HomeView(internal val act: Activity) : View(act) {
         private set
 
     internal fun tintColor(): Int = android.graphics.Color.HSVToColor(
-        floatArrayOf(tintHue * 360f, tintSat * 0.85f, 1f)
+        floatArrayOf(tintHue * 360f, tintSat * 0.92f, 1f)
+    )
+
+    // Color de dibujos y textos: en Light va más oscuro para que se lea
+    private fun tintInk(): Int =
+        if (ClearStyle.dark) {
+            tintColor()
+        } else {
+            android.graphics.Color.HSVToColor(
+                floatArrayOf(tintHue * 360f, maxOf(tintSat, 0.45f) * 0.95f, 0.72f)
+            )
+        }
+
+    // Fondo de iconos y widgets: el mismo tono, muy oscuro (Dark) o muy
+    // pálido (Light)
+    internal fun tintBackground(): Int = android.graphics.Color.HSVToColor(
+        if (ClearStyle.dark) 0xEB else 0xE0,
+        floatArrayOf(
+            tintHue * 360f,
+            if (ClearStyle.dark) tintSat * 0.92f else tintSat * 0.18f,
+            if (ClearStyle.dark) 0.24f else 1f
+        )
     )
 
     private fun syncClearStyle() {
         ClearStyle.enabled = iconStyle >= 2
-        ClearStyle.tint = if (iconStyle == 3) tintColor() else 0
+        updateClearTone()
+        ClearStyle.tint = if (iconStyle == 3) tintInk() else 0
+        ClearStyle.tintBg = if (iconStyle == 3) tintBackground() else 0
     }
 
     // Mientras se arrastra el deslizador (save = false) cambian el cristal y
@@ -245,18 +268,6 @@ class HomeView(internal val act: Activity) : View(act) {
         invalidate()
     }
 
-    private fun tintIcon(src: Bitmap): Bitmap {
-        val out = Bitmap.createBitmap(
-            src.width, src.height, Bitmap.Config.ARGB_8888
-        )
-
-        val p = android.graphics.Paint()
-        p.colorFilter = android.graphics.LightingColorFilter(tintColor(), 0)
-
-        android.graphics.Canvas(out).drawBitmap(src, 0f, 0f, p)
-
-        return out
-    }
 
     // Variante de Clear: 0 Light, 1 Dark, 2 Auto (sigue el tema del sistema)
     internal var clearTone =
@@ -264,31 +275,47 @@ class HomeView(internal val act: Activity) : View(act) {
             .getInt("clearTone", 0)
         private set
 
+    // Tinted recuerda su propia variante; como en iOS, empieza en Dark
+    private var tintTone =
+        act.getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
+            .getInt("tintTone", 1)
+
+    internal val toneNow: Int get() = if (iconStyle == 3) tintTone else clearTone
+
     internal fun updateClearTone() {
         val night = resources.configuration.uiMode and
             android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
 
-        ClearStyle.dark = clearTone == 1 || (clearTone == 2 && night)
+        ClearStyle.dark = toneNow == 1 || (toneNow == 2 && night)
     }
 
     internal fun changeClearTone(tone: Int) {
-        if (tone == clearTone) return
+        if (tone == toneNow) return
 
-        clearTone = tone
+        if (iconStyle == 3) tintTone = tone else clearTone = tone
 
         act.getSharedPreferences("launcher_ui", android.content.Context.MODE_PRIVATE)
             .edit()
-            .putInt("clearTone", tone)
+            .putInt(if (iconStyle == 3) "tintTone" else "clearTone", tone)
             .apply()
 
-        updateClearTone()
+        syncClearStyle()
+
+        // Los iconos teñidos cambian de color con la variante
+        if (iconStyle == 3) applyIconStyle(3, force = true)
         invalidate()
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration?) {
         super.onConfigurationChanged(newConfig)
-        updateClearTone()
+
+        val wasDark = ClearStyle.dark
+        syncClearStyle()
+
+        if (tintedIcons && wasDark != ClearStyle.dark) {
+            applyIconStyle(3, force = true)
+        }
 
         if (darkAuto) applyIconStyle(if (systemNight()) 1 else 0)
         invalidate()
@@ -1391,7 +1418,11 @@ class HomeView(internal val act: Activity) : View(act) {
         style: Int = iconStyle
     ): Bitmap {
         // Tinted: el dibujo de Clear (ya en caché) multiplicado por el color
-        if (style == 3) return tintIcon(appIcon(ri, pm, 2))
+        if (style == 3) {
+            return ClearStyle.tintedGlyph(
+                appIcon(ri, pm, 0), appIcon(ri, pm, 2), ClearStyle.tint
+            )
+        }
 
         val pkg = ri.activityInfo.packageName
 
