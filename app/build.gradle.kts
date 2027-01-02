@@ -30,6 +30,12 @@ android {
         versionName = "0.1.$build"
     }
 
+    // Las fuentes van sin comprimir en el APK: Android las usa directamente
+    // desde el archivo en vez de copiar cada una entera a la RAM
+    androidResources {
+        noCompress += listOf("ttf", "otf")
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
