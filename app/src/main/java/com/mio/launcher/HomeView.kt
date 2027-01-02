@@ -444,8 +444,31 @@ class HomeView(internal val act: Activity) : View(act) {
 
     @Volatile private var iconGeneration = 0
 
-    // Prepara en segundo plano los estilos que no están a la vista
+    // En RAM solo quedan los iconos del estilo a la vista; los demás
+    // estilos se leen del disco al cambiar
+    private fun trimIconMemory() {
+        val keep = HashSet<String>()
+
+        when (iconStyle) {
+            1 -> keep.add("d")
+            2 -> keep.add("c")
+            3 -> {
+                keep.add("l")
+                keep.add("c")
+            }
+            else -> keep.add("l")
+        }
+
+        // Las listas claras usan el icono a color con el estilo Clear
+        if (clearIcons) keep.add("l")
+
+        iconMemory.keys.removeAll { it.substringAfterLast('@') !in keep }
+    }
+
+    // Deja en disco (no en RAM) los estilos que no están a la vista
     private fun warmIconStyles() {
+        trimIconMemory()
+
         val generation = ++iconGeneration
         val current = iconStyle
         val pm = act.packageManager
@@ -469,7 +492,9 @@ class HomeView(internal val act: Activity) : View(act) {
                     for (ri in found) {
                         if (generation != iconGeneration) return@execute
 
-                        appIcon(ri, pm, style)
+                        if (!iconFile(ri, style).exists()) {
+                            appIcon(ri, pm, style, remember = false)
+                        }
                     }
                 }
             } catch (e: Throwable) {
@@ -1410,12 +1435,30 @@ class HomeView(internal val act: Activity) : View(act) {
         }
     }
 
+    private fun apkStamp(ri: ResolveInfo): Long = try {
+        File(ri.activityInfo.applicationInfo.sourceDir).lastModified()
+    } catch (e: Throwable) {
+        0L
+    }
+
+    private fun styleTag(style: Int): String = when (style) {
+        1 -> "d"
+        2 -> "c"
+        else -> "l"
+    }
+
+    private fun iconFile(ri: ResolveInfo, style: Int): File = File(
+        File(act.cacheDir, "icons"),
+        "${ri.activityInfo.packageName}@${apkStamp(ri)}@$iconPx@$buildStamp@${styleTag(style)}.png"
+    )
+
     // Icono ya dibujado de una app: se lee de la caché en disco si existe;
     // si no, se dibuja (lo costoso) y se guarda para las próximas veces
     private fun appIcon(
         ri: ResolveInfo,
         pm: PackageManager,
-        style: Int = iconStyle
+        style: Int = iconStyle,
+        remember: Boolean = true
     ): Bitmap {
         // Tinted: el dibujo de Clear (ya en caché) multiplicado por el color
         if (style == 3) {
@@ -1426,19 +1469,11 @@ class HomeView(internal val act: Activity) : View(act) {
 
         val pkg = ri.activityInfo.packageName
 
-        val stamp = try {
-            File(ri.activityInfo.applicationInfo.sourceDir).lastModified()
-        } catch (e: Throwable) {
-            0L
-        }
+        val stamp = apkStamp(ri)
 
         val dir = File(act.cacheDir, "icons")
-        val tag = when (style) {
-            1 -> "d"
-            2 -> "c"
-            else -> "l"
-        }
-        val file = File(dir, "$pkg@$stamp@$iconPx@$buildStamp@$tag.png")
+        val tag = styleTag(style)
+        val file = iconFile(ri, style)
 
         val key = "$pkg@$tag"
 
@@ -1446,7 +1481,7 @@ class HomeView(internal val act: Activity) : View(act) {
 
         // Un archivo a medias o dañado se descarta y el icono se vuelve a dibujar
         if (stamp != 0L) IconDisk.read(file)?.takeUnless { isBlankIcon(it) }?.let {
-            iconMemory[key] = stamp to it
+            if (remember) iconMemory[key] = stamp to it
             return it
         }
 
@@ -1473,7 +1508,7 @@ class HomeView(internal val act: Activity) : View(act) {
         }
 
         if (stamp != 0L) {
-            iconMemory[key] = stamp to bmp
+            if (remember) iconMemory[key] = stamp to bmp
 
             try {
                 dir.mkdirs()
